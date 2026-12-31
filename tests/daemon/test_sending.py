@@ -66,6 +66,9 @@ def test_ntfy_gets_the_message(ntfy):
     send("ntfy", by_ntfy(ntfy, ntfy_token="tk_secret"), Mail("Pump\nroom", ""))
     assert ntfy.headers[1]["Authorization"] == "Bearer tk_secret"
     assert ntfy.got[1]["title"] == ntfy.got[1]["message"] == "Pump room" and "tags" not in ntfy.got[1]
+    # Touched, it opens a page
+    send("ntfy", by_ntfy(ntfy), Mail("Hops", "Now", link="https://192.168.1.20/devices/f1"))
+    assert ntfy.got[2]["click"] == "https://192.168.1.20/devices/f1" and "click" not in ntfy.got[1]
 
 
 def test_what_is_too_long_for_ntfy_is_cut_between_two_letters(ntfy):
@@ -152,6 +155,9 @@ def test_an_email(mail_server):
     # An Action's own recipients
     send("email", by_email(server), Mail("Dosed", "10 ml", to=("three@example.org",)))
     assert server.to[1] == ["three@example.org"]
+    send("email", by_email(server), Mail("Hops", "Now", link="https://192.168.1.20/devices/f1"))
+    lines = server.got[2].get_content().replace("\r\n", "\n").rstrip("\n")
+    assert lines == "Now\n\nhttps://192.168.1.20/devices/f1"
 
 
 @pytest.mark.parametrize("how", ["tls", "starttls"])

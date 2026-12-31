@@ -771,7 +771,9 @@ class DeviceMethods:
             self._keep(option, kept)
         over_in = calc.over_in(program, record_of(kept, self._now()))
         if not answer.stands.finished:
-            found["missed"] = [one.plain() for one in missed_of(kept)]
+            again = {task.id: task.again for step in program.steps for task in step.tasks}
+            missed = (dataclasses.replace(one, again=again.get(one.task, 0.0)) for one in missed_of(kept))
+            found["missed"] = [one.plain() for one in missed]
         return found | told | ({"over_in": over_in.plain()} if over_in is not None else {})
 
     def _change(

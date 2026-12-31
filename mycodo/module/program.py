@@ -36,6 +36,8 @@ class Missed:
     name: str = ""
     # The round, from 1: in a program that repeats, the same can be to do again by now
     round: int = 1
+    # Seconds after which it's told of again until it's done. 0: once is enough
+    again: float = 0.0
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -44,6 +46,7 @@ class Missed:
             "number": self.number,
             "name": self.name,
             "round": self.round,
+            "again": self.again,
         }
 
     @classmethod
@@ -55,6 +58,7 @@ class Missed:
                 int(one.get("number") or 0),
                 str(one.get("name") or ""),
                 int(one.get("round") or 1),
+                float(one.get("again") or 0.0),
             )
             for one in (found if isinstance(found, list | tuple) else ())
             if isinstance(one, Mapping) and isinstance(one.get("task"), str)

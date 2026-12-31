@@ -21,6 +21,7 @@ from mycodo.methods import (
     Cycle,
     Does,
     End,
+    Ended,
     Ends,
     How,
     Is,
@@ -226,7 +227,8 @@ def test_for_so_long_ends_in_the_middle_of_a_round():
     assert value(so_long, after(START, 2500), place=over).value == pytest.approx(20 + 10 * 500 / 600)
     # The step it was in then isn't among those it passed
     last = over_in(so_long, over.record)
-    assert last == Passed("a", 0, 1, over.record.entered, after(START, 2000), "Up") and last not in over.passed
+    assert last == Passed("a", 0, 1, over.record.entered, after(START, 2000), "Up", ended=Ended.PROGRAM)
+    assert last not in over.passed
     assert over_in(so_long, stands(so_long, begin(START), after(START, 1999)).record) is None
     assert over_in(dataclasses.replace(so_long, steps=so_long.steps[1:]), over.record) is None
 
@@ -537,7 +539,8 @@ def test_a_step_that_waits_stands_at_its_end_until_the_user_says_next():
 
     gone_on = next_step(WAITS, waiting.record, after(START, 5000))
     assert (gone_on.index, gone_on.waiting, gone_on.time) == (1, False, 600.0)
-    assert gone_on.passed == (Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000), "Heat"),)
+    heated = Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000), "Heat", ended=Ended.NEXT)
+    assert gone_on.passed == (heated,)
     assert gone_on.record.entered == after(START, 5000)
     assert gone_on.ends == after(START, 5300)
     assert value(READER, after(START, 5000), by=gone_on).value == 2.0

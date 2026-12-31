@@ -59,6 +59,8 @@ UNSURE_AGAIN = (600.0, 3600.0)
 # A message that's sent more than so many seconds late says when it's from
 LATE = 300.0
 HOUR = 3600.0
+# Messages about what somebody has to do, which are counted apart, and how many of them are sent in an hour at most
+NEEDED, NEEDED_MOST = "needed", 60
 # Messages that wait at most, and devices named in one
 QUEUE_MOST, LINES_MOST = 200, 20
 # Seconds between looks while there's something to look after
@@ -203,7 +205,7 @@ class Notifier:
         self._queue: list[Waiting] = []
         self._ways = {way: _Way() for way in WAYS}
         # When messages were written in the last hour, about devices and by Actions
-        self._sent: dict[str, deque[float]] = {"devices": deque(), "actions": deque()}
+        self._sent: dict[str, deque[float]] = {"devices": deque(), "actions": deque(), NEEDED: deque()}
         self._gathers: float | None = None
         self._not_before = math.inf
         self._wake = asyncio.Event()
@@ -483,7 +485,12 @@ class Notifier:
         sent = self._sent[what]
         while sent and sent[0] <= now - HOUR:
             sent.popleft()
-        return len(sent) < int(self._settings["most"] or 1)
+        return len(sent) < (NEEDED_MOST if what == NEEDED else int(self._settings["most"] or 1))
+
+    def _link(self, device_id: str = "") -> str:
+        """The page a message opens: a device's, or Mycodo's first. Nothing when it isn't known where that is."""
+        address = str(self._settings["address"] or "")
+        return f"{address}/devices/{device_id}" if address and device_id else address
 
     def _when(self, at: float, now: float) -> str:
         """A time as a message says it. Nothing while the system's clock isn't right."""
@@ -524,6 +531,8 @@ class Notifier:
             lines.append(f"{what} came and went before you could be told.")
         output = any(self._devices.get(one, ("", ""))[1] == DeviceKind.OUTPUT for one in new)
         look = {"priority": 4 if output else 3, "tag": "warning" if wrong else "white_check_mark"}
+        told_of = [*wrong, *(over.device for over in overs)]
+        look["link"] = self._link(told_of[0] if len(told_of) == 1 else "")
         full = Mail(", ".join(titles), "\n".join(lines), **look)  # type: ignore[arg-type]
         short = Mail(", ".join(plain), "What it is, is on Mycodo's pages.", **look)  # type: ignore[arg-type]
         self._sent["devices"].append(now)
@@ -538,7 +547,7 @@ class Notifier:
 
     def _named(self, mail: Mail) -> Mail:
         name = self._settings["name"]
-        return Mail(f"{name}: {mail.title}", mail.text, mail.priority, mail.tag, mail.to) if name else mail
+        return replace(mail, title=f"{name}: {mail.title}") if name else mail
 
     def _put(self, one: Waiting) -> None:
         self._queue.append(one)
@@ -605,10 +614,21 @@ class Notifier:
     # What Actions want sent
 
     def send(
-        self, device: tuple[str, str], text: str, title: str = "", by: Iterable[str] = (), to: Sequence[str] = ()
+        self,
+        device: tuple[str, str],
+        text: str,
+        title: str = "",
+        by: Iterable[str] = (),
+        to: Sequence[str] = (),
+        needed: str = "",
+        page: str = "",
     ) -> str:
         """Queue a message of a device's, given by its ID and name. Returns a line that says how it's sent. Raises
-        ModuleError when it isn't."""
+        ModuleError when it isn't.
+
+        :param needed: ``now`` or ``soon`` when somebody has something to do. Those are counted apart
+        :param page: the device whose page it opens, when that's another
+        """
         set_up = [way for way in WAYS if self._settings[way]]
         ways = list(dict.fromkeys(by)) or set_up
         for way in ways:
@@ -623,13 +643,17 @@ class Notifier:
         except ValueError as error:
             raise ModuleError(f"Not sent: {error}") from None
         now = self._now()
-        if not self._may_send("actions", now):
-            most = self._settings["most"]
-            raise ModuleError(f"Not sent: {most} messages in an hour is the most, as set on the Notifications page")
-        self._sent["actions"].append(now)
+        what = NEEDED if needed else "actions"
+        if not self._may_send(what, now):
+            most = f"{self._settings['most']} messages in an hour is the most, as set on the Notifications page"
+            if needed:
+                most = f"{NEEDED_MOST} messages in an hour about what's to do is the most"
+            raise ModuleError(f"Not sent: {most}")
+        self._sent[what].append(now)
         text, title = text[:TEXT_MOST], title.strip()[: sending.TITLE_MOST] or device[1]
         for way in ways:
-            mail = Mail(title, text, to=others if way == EMAIL else ())
+            link, priority = self._link(page or device[0]), 4 if needed == "now" else 3
+            mail = Mail(title, text, priority, to=others if way == EMAIL else (), link=link)
             self._put(Waiting(way, self._named(mail), now, device=device))
         return f"To be sent by {' and '.join(_NAMES[way] for way in ways)}"
 
@@ -750,13 +774,7 @@ class Notifier:
         """The message as it's sent now: one that waited says when it's from."""
         if now - one.at < LATE or not (from_then := self._when(one.at, now)):
             return one.mail
-        return Mail(
-            one.mail.title,
-            f"{one.mail.text}\n\nThis is from {from_then}. It couldn't be sent before.",
-            one.mail.priority,
-            one.mail.tag,
-            one.mail.to,
-        )
+        return replace(one.mail, text=f"{one.mail.text}\n\nThis is from {from_then}. It couldn't be sent before.")
 
     async def _send_now(self, way: str, mail: Mail) -> None:
         settings = dict(self._settings)
@@ -837,7 +855,8 @@ class Notifier:
             try:
                 said = one["mail"]
                 to = tuple(str(address) for address in said["to"])
-                mail = Mail(str(said["title"]), str(said["text"]), int(said["priority"]), str(said["tag"]), to)
+                look, link = (int(said["priority"]), str(said["tag"])), str(said.get("link") or "")
+                mail = Mail(str(said["title"]), str(said["text"]), *look, to, link)
                 device = (str(one["device"][0]), str(one["device"][1])) if one["device"] else None
                 devices, overs = tuple(str(told) for told in one["devices"]), tuple(over_of(o) for o in one["overs"])
                 about = About(devices, overs, bool(one["ended"]), bool(one["sent"]))

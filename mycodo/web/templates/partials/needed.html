@@ -1,0 +1,7 @@
+{# When somebody is needed next in a program that runs, and for what. Needs run (a ShownProgram) #}
+{% if run.needed %}
+{% set one = run.needed %}
+{% set what = one.task or (_('"Next step"') if one.next_step else _("Somebody should be there: %(step)s", step=one.step)) %}
+<p class="needed{% if not one.left and not one.earliest %} needed-now{% endif %}"><span class="muted">{{ _("You're needed") }}</span> <b>{% if one.left and one.earliest %}{{ _("in %(time)s at the earliest", time=one.left) }}{% elif one.left %}{{ _("in %(time)s", time=one.left) }}{% elif one.earliest %}{{ _("as soon as it goes on") }}{% else %}{{ _("now") }}{% endif %}</b>: {{ what }}{% if one.left and not one.attended %} <span class="muted">({{ one.step }})</span>{% endif %}</p>
+{% elif run.not_needed %}<p class="needed muted">{{ _("You're not needed until it's finished") }}</p>
+{% endif %}

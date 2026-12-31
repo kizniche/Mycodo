@@ -40,6 +40,7 @@ from mycodo.methods.types import (
     Counts,
     Does,
     End,
+    Ended,
     Ends,
     Is,
     MethodError,
@@ -52,6 +53,7 @@ from mycodo.methods.types import (
     Record,
     Repeat,
     Side,
+    Soon,
     Step,
     Task,
     ToDo,
@@ -66,6 +68,8 @@ DAY = 86400.0
 SHORTEST_ROUND = 1.0
 # How many steps a place is walked through at once. What's left is walked the next time it's asked.
 MOST_WALKED = 100_000
+# How many steps are looked through at most for what comes soon
+MOST_AHEAD = 200
 
 
 def nominal(step: Step) -> float:
@@ -920,7 +924,9 @@ def place(
                 behind = True
                 break
             walked += 1
-            passed.append(_passed(program, record, index, now, _step_time(step, record, now, days)))
+            did = next(task.text for task in step.tasks if task.ends and task.id in soak.done)
+            had = _step_time(step, record, now, days)
+            passed.append(_passed(program, record, index, now, had, ended=Ended.DONE, by=did))
             record = _after(program, dataclasses.replace(record, waiting=False), index, now)
             continue
         longest = _too_long_at(step, record)
@@ -935,7 +941,8 @@ def place(
                 behind = True
                 break
             walked += 1
-            passed.append(_passed(program, record, index, now))
+            did = ", ".join(task.text for task in step.tasks if task.waits and task.id in soak.done)
+            passed.append(_passed(program, record, index, now, ended=Ended.DONE, by=did))
             record = _after(program, record, index, now)
             continue
         ends, over = None, False
@@ -951,8 +958,9 @@ def place(
                 behind = True
                 break
             walked += 1
-            had = None if record.waiting else _step_time(step, record, longest, days)
-            passed.append(dataclasses.replace(_passed(program, record, index, longest, had), overdue=True))
+            its_time = None if record.waiting else _step_time(step, record, longest, days)
+            over_now = _passed(program, record, index, longest, its_time, ended=Ended.LONGEST)
+            passed.append(dataclasses.replace(over_now, overdue=True))
             record = _after(program, dataclasses.replace(record, waiting=False), index, longest)
             continue
         if ends is None or not comes:
@@ -970,7 +978,8 @@ def place(
             behind = True
             break
         walked += 1
-        passed.append(_passed(program, record, index, ends))
+        reached_only = counts_near(step) and nominal(step) == 0
+        passed.append(_passed(program, record, index, ends, ended=Ended.REACHED if reached_only else Ended.TIME))
         record = _after(program, record, index, ends)
         if whole_rounds and record.finished is None and record.number == 0:
             skipped = _rounds_to_skip(program, record, now)
@@ -1010,9 +1019,20 @@ def _was_reached(program: Program, record: Record, index: int) -> bool:
     return near and Soak.of_more(record.more).reached
 
 
-def _passed(program: Program, record: Record, index: int, left: datetime.datetime, had: float | None = None) -> Passed:
+def _passed(
+    program: Program,
+    record: Record,
+    index: int,
+    left: datetime.datetime,
+    had: float | None = None,
+    *,
+    ended: Ended,
+    by: str = "",
+) -> Passed:
     """
     :param had: the step's time as it was left. None: it was over, so everything that's to do in it had come
+    :param ended: what ended it
+    :param by: and what was done for that
     """
     step, reached = program.steps[index], _was_reached(program, record, index)
     done = Soak.of_more(record.more).done
@@ -1021,7 +1041,7 @@ def _passed(program: Program, record: Record, index: int, left: datetime.datetim
         for task in step.tasks
         if task.id not in done and not task.ends and (had is None or has_come(program, record, index, task, had))
     )
-    return Passed(step.id, index, record.round, record.entered, left, step.name, reached, undone)
+    return Passed(step.id, index, record.round, record.entered, left, step.name, reached, undone, ended=ended, by=by)
 
 
 def has_come(program: Program, record: Record, index: int, task: Task, step_time: float) -> bool:
@@ -1046,8 +1066,72 @@ def _to_do(
         due, wanted = has_come(program, record, index, task, step_time), comes_at(step, task, record)
         at = _time_is(step, record, wanted, days) if by_the_clock and not due else None
         left = None if due or step.counted is Counted.DAYS else max(wanted - step_time, 0.0)
-        found.append(ToDo(task.id, task.text, due, task.id in done, task.waits, at, left, task.ends))
+        found.append(ToDo(task.id, task.text, due, task.id in done, task.waits, at, left, task.ends, task.again))
     return tuple(found)
+
+
+def soon(program: Program, found: Place, now: datetime.datetime) -> tuple[tuple[Soon, ...], float | None]:
+    """What's to do that comes so soon that it's told of now, and the seconds until there's more of that. None: there
+    isn't, or that isn't known yet.
+
+    It looks ahead through steps whose time is known: not past one that waits for something, or for somebody.
+    """
+    every = [task.heads_up for step in program.steps for task in step.tasks]
+    most, index = max(every, default=0.0), found.index
+    if most <= 0 or found.what is not Is.VALUE or found.frozen or found.waiting or found.cut or found.behind:
+        return (), None
+    step, near = program.steps[index], counts_near(program.steps[index])
+    if near and not found.counting:
+        return (), None
+    told: list[Soon] = []
+    later: list[float] = []
+
+    def see(task: Task, at: int, round: int, left: float) -> None:
+        if task.heads_up > 0 and left > 0:
+            its = program.steps[at]
+            if left <= task.heads_up:
+                told.append(Soon(task.id, task.text, its.id, at + 1, its.name, round + 1, left))
+            else:
+                later.append(left - task.heads_up)
+
+    tasks, round = {task.id: task for task in step.tasks}, found.record.round
+    for one in found.to_do:
+        left = one.left if one.left is not None else (one.at - now).total_seconds() if one.at is not None else None
+        if left is not None and not (one.due or one.done):
+            see(tasks[one.task], index, round, left)
+    done: Collection[str] = Soak.of_more(found.record.more).done
+    ends = found.left if near else (found.ends - now).total_seconds() if found.ends is not None else None
+    if program.repeat is Repeat.UNTIL and program.until is not None:
+        over: float | None = (program.until - now).total_seconds()
+    else:
+        over = program.lasts - found.time if program.repeat is Repeat.FOR else None
+    for _ in range(MOST_AHEAD):
+        if ends is None or _isnt_known(step, done) or (over is not None and ends >= over):
+            break
+        if ends - most >= min(later, default=ends + 1.0):
+            # What comes after that is told of later than something before it
+            break
+        index, done = index + 1, ()
+        if index == len(program.steps):
+            index, round = 0, round + 1
+            if program.repeat is Repeat.ONCE or (program.repeat is Repeat.TIMES and round >= program.times):
+                break
+        step = program.steps[index]
+        if counts_near(step):
+            # What's to do in it comes once its value is reached
+            break
+        in_days = step.counted is Counted.DAYS
+        for task in step.tasks:
+            after = task.after if task.of is Of.BEGIN else max(nominal(step) - task.after, 0.0)
+            if after == 0 or not in_days:
+                see(task, index, round, ends + after)
+        ends = None if in_days else ends + nominal(step)
+    return tuple(sorted(told, key=lambda one: one.left)), min(later, default=None)
+
+
+def _isnt_known(step: Step, done: Collection[str]) -> bool:
+    """Whether a step can end at another time than its length says: it waits for somebody, or can be over before."""
+    return step.ends is Ends.USER or any(task.ends or (task.waits and task.id not in done) for task in step.tasks)
 
 
 def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: datetime.datetime, days: _Days) -> Place:
@@ -1143,7 +1227,8 @@ def over_in(program: Program, record: Record) -> Passed | None:
     # It can be over in the middle of it, and then not everything that's to do in it had come. Its moment and its time
     # were rounded, each for itself.
     in_days = program.steps[index].counted is Counted.DAYS
-    return _passed(program, record, index, record.finished, record.days * DAY if in_days else record.counted + 0.001)
+    had = record.days * DAY if in_days else record.counted + 0.001
+    return _passed(program, record, index, record.finished, had, ended=Ended.PROGRAM)
 
 
 def _days_of(record: Record, at: datetime.datetime, day_begins: datetime.time | None) -> _Days:
@@ -1390,9 +1475,10 @@ def done(
     if found.cut:
         # It stands until somebody says that it goes on, and is over then
         return _then(found.passed, program, after, at, day_begins)
-    if any(one.id == task and one.ends for one in program.steps[found.index].tasks):
+    ends = next((one for one in program.steps[found.index].tasks if one.id == task and one.ends), None)
+    if ends is not None:
         now = at.astimezone(UTC)
-        left = _passed(program, after, found.index, now, found.step_time)
+        left = _passed(program, after, found.index, now, found.step_time, ended=Ended.DONE, by=ends.text)
         after = _after(program, dataclasses.replace(after, waiting=False), found.index, now)
         return _then((*found.passed, left), program, after, at, day_begins)
     return _then(found.passed, program, after, at, day_begins)
@@ -1406,7 +1492,7 @@ def next_step(
     if not _runs(found):
         return found
     now = at.astimezone(UTC)
-    left = _passed(program, found.record, found.index, now, found.step_time)
+    left = _passed(program, found.record, found.index, now, found.step_time, ended=Ended.NEXT)
     after = _after(program, dataclasses.replace(found.record, waiting=False), found.index, now)
     return _then((*found.passed, left), program, after, at, day_begins)
 

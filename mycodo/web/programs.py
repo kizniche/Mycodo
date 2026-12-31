@@ -142,6 +142,22 @@ class Ahead:
     finishes: datetime | None = None
 
 
+@dataclass(frozen=True)
+class Needed:
+    """What somebody is needed for next."""
+
+    # Something to do, by its text, or nothing where it's one of the two below
+    task: str = ""
+    # "Next step" is waited for, or somebody should be there while a step lasts
+    next_step: bool = False
+    attended: bool = False
+    step: str = ""
+    # In how long, in words. Nothing: now
+    left: str = ""
+    # Something before it can take longer
+    earliest: bool = False
+
+
 @dataclass
 class ShownProgram:
     """A run as its widgets show it."""
@@ -194,6 +210,9 @@ class ShownProgram:
     comes_on: bool = False
     # The program's ID, which what's set in it is meant for
     method_id: str = ""
+    # What somebody is needed for next, and that it's for nothing any more
+    needed: Needed | None = None
+    not_needed: bool = False
 
     @property
     def by_hand(self) -> str:
@@ -654,7 +673,56 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         # Without a time where it comes as the next step begins: how long that is isn't known when this one waits
         soon = at is None or (at - run.now).total_seconds() < 1
         found.later.append(ahead_of if soon or at is None else dataclasses.replace(ahead_of, left=_in(at, run.now)))
+    if not (found.cut or found.frozen):
+        found.needed = _needed(run, found, to_come)
+        # In the rounds to come it's as in this one
+        found.not_needed = found.needed is None and (
+            program.repeat is Repeat.ONCE or not any(_needs_somebody(step) for step in program.steps)
+        )
     return found
+
+
+def _needs_somebody(step: Step) -> bool:
+    return step.attended or step.ends is Ends.USER or bool(step.tasks)
+
+
+def _needed(run: RunNow, found: ShownProgram, to_come: Ahead) -> Needed | None:
+    """What somebody is needed for next in this round: something to do, "Next step", or to be there while a step
+    lasts. None: nothing."""
+    program, now = run.program, run.now
+    step = program.steps[found.number - 1]
+    if found.due:
+        return Needed(task=found.due[0].text, step=found.step)
+    if found.waits_for_you:
+        return Needed(next_step=True, step=found.step)
+    if step.attended:
+        return Needed(attended=True, step=found.step)
+    # When each is at the earliest, the step it's in, and whether that's the step of now
+    comes: list[tuple[datetime, Needed, int, bool]] = []
+    for one in _to_do_here(run):
+        if not (one.due or one.done) and (one.at is not None or one.left is not None):
+            at = one.at or now + timedelta(seconds=one.left or 0.0)
+            comes.append((at, Needed(task=one.text, step=found.step), found.number, True))
+    for task in _tasks_ahead(run, to_come.steps):
+        if task.at is not None:
+            comes.append((task.at, Needed(task=task.text, step=task.step), task.number, False))
+    for one_step in to_come.steps:
+        its, name = program.steps[one_step.number - 1], _named(program, one_step.number - 1)
+        if its.attended and not one_step.now:
+            comes.append((one_step.begin, Needed(attended=True, step=name), one_step.number, False))
+        if its.ends is Ends.USER:
+            comes.append((one_step.end, Needed(next_step=True, step=name), one_step.number, one_step.now))
+    if not comes:
+        return None
+    # Of two at the same time, what's to do says more than that somebody should be there
+    at, needed, number, here = min(comes, key=lambda one: (one[0], one[1].attended))
+    before = program.steps[found.number - 1 : number - 1]
+    waits = bool(found.why) or (not here and any(_holds_up(one) for one in before))
+    if not here and calc.counts_near(program.steps[number - 1]) and needed.task:
+        # It comes once its step has reached its value
+        waits = True
+    left = _in(at, now) if (at - now).total_seconds() >= 1 else ""
+    return dataclasses.replace(needed, left=left, earliest=waits)
 
 
 # The drawing

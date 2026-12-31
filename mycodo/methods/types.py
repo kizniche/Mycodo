@@ -309,6 +309,24 @@ class Repeat(StrEnum):
     FOREVER = "forever"
 
 
+class Ended(StrEnum):
+    """What ended a step of a program."""
+
+    # Its time was over, and what it waits for was there or done before that
+    TIME = "time"
+    # It only waited for a value, and that was reached
+    REACHED = "reached"
+    # Something was done that it waited for, or that ends it: by a user, or by what a sensor said
+    DONE = "done"
+    SENSOR = "sensor"
+    # A user said "Next step"
+    NEXT = "next"
+    # It had lasted the longest it can
+    LONGEST = "longest"
+    # The program was over in the middle of it
+    PROGRAM = "program"
+
+
 @dataclass(frozen=True, slots=True)
 class Task:
     """Something the user does in a step: add the hops, water the plants."""
@@ -326,6 +344,9 @@ class Task:
     by: str | None = None
     to: Value = None
     side: Side = Side.ABOVE
+    # Seconds before it comes that it's told of, and after which it's told of again until it's done. 0: not
+    heads_up: float = 0.0
+    again: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -561,6 +582,9 @@ class Passed:
     undone: tuple[tuple[str, str], ...] = ()
     # It was over since it lasted the longest it can
     overdue: bool = False
+    # What ended it, and what was done for that, where something was
+    ended: Ended = Ended.TIME
+    by: str = ""
 
     def plain(self) -> dict[str, Any]:
         entered = self.entered.isoformat() if self.entered else None
@@ -574,6 +598,8 @@ class Passed:
             "reached": self.reached,
             "undone": [list(one) for one in self.undone],
             "overdue": self.overdue,
+            "ended": self.ended.value,
+            "by": self.by,
         }
 
     @classmethod
@@ -592,6 +618,8 @@ class Passed:
             data.get("reached") is True,
             tuple((str(one[0]), str(one[1])) for one in listed(data.get("undone")) if len(listed(one)) == 2),
             data.get("overdue") is True,
+            Ended(data["ended"]) if data.get("ended") in set(Ended) else Ended.TIME,
+            str(data.get("by") or ""),
         )
 
 
@@ -617,6 +645,8 @@ class ToDo:
     left: float | None = None
     # The step is over once it's done
     ends: bool = False
+    # Seconds after which it's told of again until it's done. 0: once is enough
+    again: float = 0.0
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -628,6 +658,7 @@ class ToDo:
             "at": self.at.isoformat() if self.at else None,
             "left": self.left,
             "ends": self.ends,
+            "again": self.again,
         }
 
     @classmethod
@@ -641,6 +672,37 @@ class ToDo:
             _when(data.get("at")),
             _number(data.get("left")),
             data.get("ends") is True,
+            _number(data.get("again")) or 0.0,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Soon:
+    """Something to do that comes soon enough to be told of now: in the step a program is in, or in one after it."""
+
+    task: str
+    text: str
+    # The step it's in: its ID, its number from 1 and its name. And the round, from 1.
+    step: str
+    number: int
+    name: str
+    round: int
+    # Seconds until it comes
+    left: float
+
+    def plain(self) -> dict[str, Any]:
+        return {name: getattr(self, name) for name in ("task", "text", "step", "number", "name", "round", "left")}
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "Soon":
+        return cls(
+            str(data.get("task") or ""),
+            str(data.get("text") or ""),
+            str(data.get("step") or ""),
+            _whole(data.get("number")),
+            str(data.get("name") or ""),
+            _whole(data.get("round")) or 1,
+            _number(data.get("left")) or 0.0,
         )
 
 
@@ -778,6 +840,9 @@ class Stands:
     attended: bool = False
     # The program's values that a user set for this step, by their IDs, "" for its own: they aren't what it says
     own: tuple[str, ...] = ()
+    # What comes soon enough to be told of now, and in how many seconds there's more of that, if it's known
+    soon: tuple[Soon, ...] = ()
+    soon_in: float | None = None
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -814,6 +879,8 @@ class Stands:
             "longest_left": self.longest_left,
             "attended": self.attended,
             "own": list(self.own),
+            "soon": [one.plain() for one in self.soon],
+            "soon_in": self.soon_in,
         }
 
     @classmethod
@@ -852,6 +919,8 @@ class Stands:
             longest_left=_number(data.get("longest_left")),
             attended=data.get("attended") is True,
             own=tuple(str(one) for one in listed(data.get("own"))),
+            soon=tuple(Soon.from_plain(one) for one in listed(data.get("soon")) if isinstance(one, Mapping)),
+            soon_in=_number(data.get("soon_in")),
         )
 
 

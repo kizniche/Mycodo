@@ -786,6 +786,11 @@ _PROGRAM: list[dict[str, Any]] = [
     }
     | _AROUND,
     _shown("show_step", "Show the step", "Which one it's in, what's left of it, and what it waits for."),
+    _shown(
+        "show_needed",
+        "Show when you're needed next",
+        'For something to do, for "Next step", or for a step where somebody should be there.',
+    ),
     _shown("show_next", "Show what comes next", "The step after this one, and when the program ends."),
     _shown(
         "controls", "Enable Controls", f"Freeze, Stop, Resume, Previous step, Next step and more time. {_ONLY_FOR_SOME}"

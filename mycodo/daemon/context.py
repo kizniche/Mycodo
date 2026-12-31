@@ -689,7 +689,7 @@ class DeviceContext:
         # Starts the device's Actions, on the loop, and says whether they were started: its lists'
         self.on_actions: Callable[[str, Mapping[str, Any]], bool] | None = None
         # Has a message sent to the user, on the loop, and says how it's sent
-        self.on_message: Callable[[str, str, Sequence[str], Sequence[str]], str] | None = None
+        self.on_message: Callable[[str, str, Sequence[str], Sequence[str], str], str] | None = None
         # Starts lists of them one after the other
         self.on_actions_in_order: Callable[[Sequence[tuple[str, Mapping[str, Any]]]], None] | None = None
         self.on_end_actions: Callable[[], None] | None = None
@@ -1018,14 +1018,18 @@ class DeviceContext:
             raise ModuleError(f"{self.device.name} has no Actions to end")
         self._started(end)
 
-    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+    def send_message(
+        self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = (), needed: str = ""
+    ) -> str:
         send = self.on_message
         if send is None:
             raise ModuleError("No message can be sent here")
         if isinstance(by, str) or isinstance(to, str):
             raise ModuleError('send_message() takes lists: by=["email"]')
+        if needed not in ("", "now", "soon"):
+            raise ModuleError('send_message() has needed="now" or needed="soon"')
         ways, recipients = [str(one) for one in by], [str(one) for one in to]
-        return self._started(lambda: send(str(text), str(title), ways, recipients))
+        return self._started(lambda: send(str(text), str(title), ways, recipients, str(needed)))
 
     def _started(self, start: Callable[[], T]) -> T:
         """Have the loop start Actions, or something else of a moment, and wait until it has."""

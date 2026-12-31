@@ -503,10 +503,13 @@ class FakeContext:
         """Doesn't wait: a test runs at once."""
         self.slept.append(seconds)
 
-    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+    def send_message(
+        self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = (), needed: str = ""
+    ) -> str:
         if self.cant_send:
             raise ModuleError(self.cant_send)
-        self.messages.append({"text": text, "title": title, "by": list(by), "to": list(to)})
+        said = {"text": text, "title": title, "by": list(by), "to": list(to)}
+        self.messages.append(said | ({"needed": needed} if needed else {}))
         return "To be sent"
 
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:

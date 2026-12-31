@@ -22,6 +22,7 @@ No measurement isn't a wrong one: nothing counts then, whatever the program says
 import dataclasses
 import datetime
 from collections.abc import Mapping
+from dataclasses import replace
 
 from mycodo.methods.program import (
     MOST_WALKED,
@@ -39,7 +40,7 @@ from mycodo.methods.program import (
     waits_by,
 )
 from mycodo.methods.soak import NOT_YET, PLACED, Soak
-from mycodo.methods.types import Away, Is, Place, Program, Record, Side, Task
+from mycodo.methods.types import Away, Ended, Is, Place, Program, Record, Side, Task
 
 # Seconds it has to be away for its time to start over: one wrong reading in 55 minutes isn't that
 AWAY_FOR = 60.0
@@ -110,6 +111,8 @@ def _ticked(
         if task.id not in due or its is None or not _says_done(task, its.value):
             continue
         after = done(program, found.record, task.id, at, day_begins)
+        by_it = [replace(one, ended=Ended.SENSOR) if one.ended is Ended.DONE else one for one in after.passed]
+        after = replace(after, passed=tuple(by_it))
         found = dataclasses.replace(after, passed=(*found.passed, *after.passed))
         # In a program that repeats, the same step can begin again by that
         if found.what is not Is.VALUE or (found.record.step, found.record.round) != here:

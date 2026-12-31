@@ -222,6 +222,10 @@ class PointStored(_Stored):
     after: _Number = 0.0
 
 
+# Seconds after which something to do is told of again, at least
+AGAIN_LEAST = 60.0
+
+
 class TaskStored(_Stored):
     # What it's marked as done by. One that's new gets one.
     id: str = Field("", max_length=64)
@@ -237,6 +241,15 @@ class TaskStored(_Stored):
     by: str | None = None
     to: _Value = None
     side: Side = Side.ABOVE
+    # Seconds before it comes that it's told of, and after which it's told of again until it's done. 0: not
+    heads_up: _Number = 0.0
+    again: _Number = 0.0
+
+    @model_validator(mode="after")
+    def _not_too_often(self) -> "TaskStored":
+        if 0 < self.again < AGAIN_LEAST:
+            raise ValueError("again is 60 seconds at least, or 0")
+        return self
 
 
 class StepStored(_Stored):

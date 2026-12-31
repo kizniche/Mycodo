@@ -95,7 +95,7 @@ class Questions:
                 [(str(which), _named(values)) for which, values in lists]
             ),
             "end_actions": context.end_actions,
-            "send_message": lambda text, title, by, to: context.send_message(text, title, by, to),
+            "send_message": lambda text, title, by, to, needed: context.send_message(text, title, by, to, needed),
             "clock_right": lambda: context.clock_right,
             "on_time": lambda: context.on_time,
             "stand_down": context.stand_down,

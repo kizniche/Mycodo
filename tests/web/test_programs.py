@@ -173,6 +173,50 @@ def test_what_is_to_do_is_due_then_done_or_missed(run):
     assert not found.due and [one.text for one in found.done] == ["Stir"]
 
 
+def needed(found):
+    one = found.needed
+    if one is None:
+        return "not any more" if found.not_needed else None
+    return one.task or ("next" if one.next_step else "attended"), one.step, one.left, one.earliest
+
+
+def test_when_somebody_is_needed_next(run):
+    lid = {"text": "Lid off", "after": 300}
+    rows = [
+        {"name": "Fill", "length": 600, "value": 20},
+        {"name": "Boil", "length": 1200, "value": 98, "tasks": [lid]},
+        {"name": "Drain", "length": 600, "value": None, "attended": True},
+        {"name": "Clean", "length": 0, "value": None, "ends": "user"},
+        {"name": "Rest", "length": 600, "value": None},
+    ]
+    brew = run(rows)
+    assert needed(brew.shown(60)) == ("Lid off", "Boil", "14 min", False)
+    assert needed(brew.shown(700)) == ("Lid off", "Boil", "4 min", False)
+    assert needed(brew.shown(901)) == ("Lid off", "Boil", "", False)
+    brew.does(calc.done, brew.shown().due[0].id)
+    assert needed(brew.shown(1200)) == ("attended", "Drain", "10 min", False)
+    assert needed(brew.shown(1801)) == ("attended", "Drain", "", False)
+    assert needed(brew.shown(2401)) == ("next", "Clean", "", False)
+    brew.does(calc.next_step)
+    assert needed(brew.shown(2500)) == "not any more"
+    # While it stands somebody is needed for that, which is said already
+    brew.does(calc.freeze)
+    assert needed(brew.shown(2600)) is None
+
+
+def test_its_at_the_earliest_where_something_before_it_waits(run):
+    hops = {"text": "Hops", "after": 300}
+    heats = {"name": "Boil", "length": 1200, "value": 98, "counts": "near", "tasks": [hops]}
+    brew = run([{"name": "Mash", "length": 600, "value": 66}, heats])
+    # Its time is counted once the kettle boils
+    assert needed(brew.shown(60)) == ("Hops", "Boil", "14 min", True)
+    assert needed(run(PLAIN).shown(60)) == "not any more"
+    assert (
+        needed(run([{"name": "Feed", "length": 600, "value": None, "tasks": [hops]}], repeat="forever").shown(400))[0]
+        == "Hops"
+    )
+
+
 def test_what_would_come_after_the_program_is_over_isnt_listed(run):
     """It's over 10 minutes into its second step, whose hops would come after 30, and 5 before its own end."""
     tasks = [
