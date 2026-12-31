@@ -27,10 +27,11 @@ from mycodo.methods import (
     Repeat,
     Soak,
     Step,
+    ToDo,
     TooMuchToDraw,
     words,
 )
-from mycodo.methods.program import nominal, round_length
+from mycodo.methods.program import nominal, round_length, time_at
 from mycodo.services import DeviceInfo
 from mycodo.services.methods import MethodInfo
 from mycodo.services.places import RunNow
@@ -77,9 +78,10 @@ class Task:
     due: bool = False
     done: bool = False
     waits: bool = False
-    # The step it's in: its number from 1, and what it's called
+    # The step it's in: its number from 1, and what it's called. And the round, from 1.
     number: int = 0
     step: str = ""
+    round: int = 1
     # In a step to come, whose beginning nobody knows for sure
     about: bool = False
 
@@ -144,7 +146,7 @@ class ShownProgram:
     earliest: bool = False
     frozen: bool = False
     cut: bool = False
-    # It waits for "Next step", so nothing is cut short by it
+    # It waits for "Next step" and nothing else, so nothing is cut short by it
     waits_for_you: bool = False
     steps: list[StepLine] = field(default_factory=list)
     due: list[Task] = field(default_factory=list)
@@ -276,18 +278,49 @@ def ahead(run: RunNow, until: datetime | None = None) -> Ahead:
 
 def _tasks_ahead(run: RunNow, steps: Sequence[Stretch]) -> list[Task]:
     """What's to do in the steps to come, with about when."""
-    found = []
+    found, program = [], run.program
+    until = program.until if program.repeat is Repeat.UNTIL else None
     for one in steps:
-        if one.now or not 1 <= one.number <= len(run.program.steps):
+        if one.now or not 1 <= one.number <= len(program.steps):
             continue
-        step = run.program.steps[one.number - 1]
+        index = one.number - 1
+        step, name = program.steps[index], _named(program, index)
+        # The program can be over in the middle of it
+        whole = _runs_for(program, index, one.round, nominal(step)) and (until is None or one.end < until)
         for task in step.tasks:
-            at = one.begin + timedelta(seconds=task.after)
-            if task.of is calc.Of.END:
+            after = task.after if task.of is calc.Of.BEGIN else nominal(step) - task.after
+            at = one.begin + timedelta(seconds=after)
+            if task.of is calc.Of.END and whole:
                 at = one.end - timedelta(seconds=task.after)
-            name = _named(run.program, one.number - 1)
-            found.append(Task(task.id, task.text, at, waits=task.waits, number=one.number, step=name, about=True))
+            if _runs_for(program, index, one.round, after) and (until is None or at <= until):
+                found.append(Task(task.id, task.text, at, waits=task.waits, number=one.number, step=name, about=True))
     return sorted(found, key=lambda one: one.at or run.now)
+
+
+def _runs_for(program: Program, index: int, round: int, step_time: float) -> bool:
+    """Whether a program is still running when a step has had so much time: one that runs for so long can be over in the
+    middle of it."""
+    return program.repeat is not Repeat.FOR or time_at(program, index, round, step_time) <= program.lasts + 0.001
+
+
+def _to_do_here(run: RunNow) -> list[ToDo]:
+    """What's to do in the step it's in, without what would come after the program is over."""
+    stands, place, program = run.standing.answer.stands if run.standing else None, run.place, run.program
+    if stands is None or place is None or stands.finished:
+        return []
+    until = program.until if program.repeat is Repeat.UNTIL else None
+    after = {
+        task.id: calc.comes_at(program.steps[place.index], task, place.record)
+        for task in program.steps[place.index].tasks
+    }
+    found = []
+    for one in stands.to_do:
+        at = one.at or (run.now + timedelta(seconds=one.left) if one.left is not None else None)
+        late = until is not None and at is not None and at > until
+        runs = _runs_for(program, place.index, place.record.round, after.get(one.task, 0.0))
+        if one.due or one.done or (runs and not late):
+            found.append(one)
+    return found
 
 
 def _in(moment: datetime, now: datetime) -> str:
@@ -318,7 +351,9 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         found.state = "not_started" if answer.what is Is.NOT_STARTED else "problem"
         return found
     found.number, found.round = stands.number, stands.round
-    found.missed = [Task(one.task, one.text, number=one.number, step=one.name) for one in standing.missed]
+    found.missed = [
+        Task(one.task, one.text, number=one.number, step=one.name, round=one.round) for one in standing.missed
+    ]
     found.has_tasks = bool(found.missed) or any(step.tasks for step in program.steps)
     if stands.finished:
         found.state = "finished"
@@ -328,7 +363,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
     found.state, found.step, found.value = "running", _named(program, index), listed[index].value
     found.day, found.days = stands.day, stands.days
     found.frozen, found.cut, found.late = stands.frozen, stands.cut, stands.late and not stands.reached
-    found.waits_for_you = stands.waiting
+    found.waits_for_you = stands.waiting and not stands.waits_for
     found.why = words.waits(stands, goal)
     had = place.step_time
     if stands.left is not None:
@@ -360,7 +395,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         rounds = program.repeat is not Repeat.ONCE
         still = program.steps if rounds else program.steps[index:]
         found.earliest = not by_date and (bool(found.why) or any(_holds_up(step) for step in still))
-    for one in stands.to_do:
+    for one in _to_do_here(run):
         task = Task(
             one.task,
             one.text,
@@ -372,6 +407,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
             waits=one.waits,
             number=stands.number,
             step=found.step,
+            round=stands.round,
         )
         (found.done if one.done else found.due if one.due else found.later).append(task)
     for ahead_of in _tasks_ahead(run, to_come.steps):
@@ -666,9 +702,8 @@ def _put_ahead(
 
 def _tasks_to_come(run: RunNow) -> list[Task]:
     """What's to do from now on, with when, or about when."""
-    stands = run.standing.answer.stands if run.standing is not None else None
     to_come, found = ahead(run), []
-    for one in stands.to_do if stands is not None and not stands.finished else ():
+    for one in _to_do_here(run):
         at = one.at or (run.now + timedelta(seconds=one.left) if one.left is not None else None)
         if not one.done and not one.due and at is not None:
             found.append(Task(one.task, one.text, at))

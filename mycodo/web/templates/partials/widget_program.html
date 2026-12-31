@@ -4,10 +4,14 @@
 {% macro press(id, label, sure=false) %}
 <form method="post" action="{{ where }}{{ id }}" hx-post="{{ where }}{{ id }}" hx-target="closest .w-part" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}">{% if sure %}<input type="hidden" name="sure" value="1">{% endif %}{% if caller %}{{ caller() }}{% endif %}<button type="submit">{{ label }}</button></form>
 {% endmacro %}
+{# The step can be over while it's being asked: then it's refused #}
+{% macro only_here(id, label) %}
+{% call press(id, label, true) %}<input type="hidden" name="shown.step" value="1"><input type="hidden" name="option.step" value="{{ run.number }}"><input type="hidden" name="shown.round" value="1"><input type="hidden" name="option.round" value="{{ run.round }}">{% endcall %}
+{% endmacro %}
 {% macro leave(id, label, question, yes, ask) %}
 {% if ask %}
-<details class="drop r-ask"><summary class="button">{{ label }}</summary><div class="r-sure"><span>{{ question }}</span> {{ press(id, yes, true) }}</div></details>
-{% else %}{{ press(id, label, true) }}{% endif %}
+<details class="drop r-ask"><summary class="button">{{ label }}</summary><div class="r-sure"><span>{{ question }}</span> {{ only_here(id, yes) }}</div></details>
+{% else %}{{ only_here(id, label) }}{% endif %}
 {% endmacro %}
 <div class="r-head">
 {% if not one.title %}<div class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ one.row.device.name }}</a>{% else %}{{ one.row.device.name }}{% endif %}</div>{% endif %}

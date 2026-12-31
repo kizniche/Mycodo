@@ -8,6 +8,7 @@ import pytest
 
 from mycodo import methods as calc
 from mycodo.methods import (
+    Away,
     Counted,
     Counts,
     Ends,
@@ -203,6 +204,20 @@ def test_in_a_step_that_waits_for_the_measurement():
     other = dataclasses.replace(whole, steps=(dataclasses.replace(whole.steps[0], value=68.0), COOL))
     place = calc.told(other, record, after(14), Measured(66.0, after(14).timestamp()), MINUTE)
     assert not place.reached and [one.done for one in place.to_do if one.task == "grain"] == [True]
+    # And what has come is still to do
+    assert due(place) == ["stir"]
+
+
+def test_what_has_come_stays_when_the_time_starts_over():
+    grain = Task("grain", "Add the grain")
+    mash = Step("mash", "Mash", HOUR, value=66.0, counts=Counts.NEAR, tasks=(grain, Task("stir", "Stir", 10 * MINUTE)))
+    whole = program(mash, COOL, away=Away.OVER)
+    record, place = calc.begin(BEGAN), None
+    for minutes, value in ((1, 66.0), (2, 66.0), (3, 50.0), (4, 50.0), (5, 50.0)):
+        place = calc.told(whole, record, after(minutes), Measured(value, after(minutes).timestamp()), MINUTE)
+        record = kept(place)
+        assert due(place) == ["grain"]
+    assert not place.reached and record.counted == 0
 
 
 def test_in_a_step_of_days():
@@ -227,6 +242,29 @@ def test_a_drawing_doesnt_stop_at_one():
     whole = program(boil(LID), COOL)
     drawn = calc.as_if_there(whole)
     assert calc.place(drawn, calc.begin(BEGAN), after(90)).index == 1
+
+
+def test_a_program_over_in_the_middle_of_a_step_has_only_what_came():
+    whole = program(COOL, boil(HOPS, LATE), repeat=Repeat.FOR, lasts=65 * MINUTE)
+    over = stands(whole, 100).record
+    assert calc.over_in(whole, over).undone == (("hops", "Add the first hops"),)
+    tasks = (Task("b", "Feed", 86400.0), Task("d", "Pick", 3 * 86400.0))
+    days = Step("grow", "Grow", 5, Counted.DAYS, value=20.0, tasks=tasks)
+    until = program(days, repeat=Repeat.UNTIL, until=BEGAN + datetime.timedelta(days=2))
+    over = calc.place(until, calc.begin(BEGAN), BEGAN + datetime.timedelta(days=4), datetime.time()).record
+    assert [task for task, _ in calc.over_in(until, over).undone] == ["b"]
+
+
+def test_after_a_long_time_off_only_the_last_round_is_walked():
+    """A year of rounds of 2 minutes: the last one's is missing. A step that waits isn't passed."""
+    feed = Task("feed", "Feed them")
+    steps = (Step("a", "On", MINUTE, value=1.0, tasks=(feed,)), Step("b", "Off", MINUTE, value=2.0))
+    at = BEGAN + datetime.timedelta(days=365, seconds=90)
+    place = calc.place(program(*steps, repeat=Repeat.FOREVER), calc.begin(BEGAN), at)
+    assert not place.behind and len(place.passed) < 10 and place.record.round == 365 * 720 and place.index == 1
+    assert [bool(one.undone) for one in place.passed[-3:]] == [True, False, True]
+    waits = (dataclasses.replace(steps[0], tasks=(dataclasses.replace(feed, waits=True),)), steps[1])
+    assert calc.place(program(*waits, repeat=Repeat.FOREVER), calc.begin(BEGAN), at).waits_for == ("Feed them",)
 
 
 def test_none_when_its_over():

@@ -34,14 +34,28 @@ class Missed:
     # The step's number, from 1, and its name
     number: int
     name: str = ""
+    # The round, from 1: in a program that repeats, the same can be to do again by now
+    round: int = 1
 
     def plain(self) -> dict[str, Any]:
-        return {"task": self.task, "text": self.text, "number": self.number, "name": self.name}
+        return {
+            "task": self.task,
+            "text": self.text,
+            "number": self.number,
+            "name": self.name,
+            "round": self.round,
+        }
 
     @classmethod
     def listed(cls, found: Any) -> "tuple[Missed, ...]":
         return tuple(
-            cls(one["task"], str(one.get("text") or ""), int(one.get("number") or 0), str(one.get("name") or ""))
+            cls(
+                one["task"],
+                str(one.get("text") or ""),
+                int(one.get("number") or 0),
+                str(one.get("name") or ""),
+                int(one.get("round") or 1),
+            )
             for one in (found if isinstance(found, list | tuple) else ())
             if isinstance(one, Mapping) and isinstance(one.get("task"), str)
         )
@@ -109,10 +123,14 @@ class Run:
             Missed.listed(found.get("missed")),
         )
 
-    def done(self, task: str) -> Answer:
+    def done(self, task: str, round: int | None = None) -> Answer:
         """Something that's to do in the step it's in is done, or something that was missed, by its ID. A step that
-        waited for it goes on."""
-        return self._answer("done", task=task)
+        waited for it goes on.
+
+        :param round: the round it was to do in, from 1. Without it the one that's due now, and if none is, the one that
+            was missed
+        """
+        return self._answer("done", task=task, round=round)
 
     def freeze(self) -> Answer:
         """Let its time stand, until ``resume()``."""
@@ -126,13 +144,22 @@ class Run:
         """Give the step it's in so much more time, this time only, or less with a minus."""
         return self._answer("more_time", seconds=seconds)
 
-    def next_step(self) -> Answer:
-        """Go to the beginning of the next step now. After the last one it's finished, or goes round."""
-        return self._answer("next_step")
+    def next_step(self, step: int | None = None, round: int | None = None) -> Answer:
+        """Go to the beginning of the next step now. After the last one it's finished, or goes round.
 
-    def previous_step(self) -> Answer:
-        """Go to the beginning of the step before. In the first step, to the beginning of that."""
-        return self._answer("previous_step")
+        :param step: only when it's in this step, by its number from 1, for one that was asked about a moment ago.
+            In another it's refused
+        :param round: and only in this round, from 1
+        """
+        return self._answer("next_step", step=step, round=round)
+
+    def previous_step(self, step: int | None = None, round: int | None = None) -> Answer:
+        """Go to the beginning of the step before. In the first step, to the beginning of that.
+
+        :param step: only when it's in this step, as in ``next_step()``
+        :param round: and only in this round
+        """
+        return self._answer("previous_step", step=step, round=round)
 
     def at_day(self, day: int) -> Answer:
         """Go to a day of the program, counted from 1, at the time of day it is now."""
@@ -148,6 +175,6 @@ class Run:
         return self._answer("start_over", on=on.isoformat() if on is not None else "")
 
     def _answer(self, do: str, **given: Any) -> Answer:
-        found = self._ask(do, given)
+        found = self._ask(do, {name: value for name, value in given.items() if value is not None})
         self.said = str(found.get("said") or "")
         return Answer.from_plain(found.get("answer") or {})

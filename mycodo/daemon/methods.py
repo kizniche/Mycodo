@@ -40,6 +40,7 @@ from mycodo.services.places import (
     along_with,
     day,
     gone_on,
+    missed_before,
     missed_of,
     moment,
     new_day,
@@ -659,7 +660,8 @@ class DeviceMethods:
 
     def _with(self, program: Program, kept: dict[str, Any], found: Place) -> dict[str, Any]:
         """What's kept of a program that's at a place now."""
-        now = passed_too(kept, found.passed, len(program.steps)) | {"record": found.record.plain()}
+        now = passed_too(kept, found.passed, len(program.steps))
+        now = missed_before(program, found.record, now) | {"record": found.record.plain()}
         if calc.by_measurement(program):
             now["here"] = self._methods.run
             if not found.cut:
@@ -781,15 +783,19 @@ class DeviceMethods:
         if found.what is not Is.VALUE and not (found.frozen or found.waiting):
             raise ModuleError(found.why or "It hasn't started")
         record, begins, said = found.record, new_day(one.chosen, kept), ""
+        stands_in, wanted = (found.index + 1, record.round + 1), given.get("round")
         if do == "done":
             task, missed = str(given.get("task") or ""), missed_of(kept)
-            here = next((one for one in found.to_do if one.task == task), None)
-            if any(one.task == task for one in missed):
-                kept = {**kept, "missed": [one.plain() for one in missed if one.task != task]}
-                if here is None or not here.due:
-                    # That of a step before, or of the round before
-                    self._keep(option, kept)
-                    return said
+            here = next((one for one in found.to_do if one.task == task and wanted in (None, stands_in[1])), None)
+            its = [one for one in missed if one.task == task and wanted in (None, one.round)]
+            if its and (here is None or here.done or not here.due):
+                # That of a step before, or of the round before
+                self._keep(option, {**kept, "missed": [one.plain() for one in missed if one not in its]})
+                return said
+            if here is None:
+                raise ModuleError("That isn't to do any more")
+        elif given.get("step", stands_in[0]) != stands_in[0] or (wanted or stands_in[1]) != stands_in[1]:
+            raise ModuleError("It's in another step by now")
         if found.cut and not self._right:
             record = self._by_this_clock(record, now)
         try:

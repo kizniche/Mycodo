@@ -942,6 +942,67 @@ async def test_what_was_missed_stays_until_its_done(daemon, devices, database, r
     assert places.of_run(device.id).answer.stands.finished and places.of_run(device.id).missed == ()
 
 
+@pytest.fixture
+def feed(service):
+    """An hour with something to do at its beginning, again and again."""
+    made = service.add("program", "Feed", {"kind": "temperature", "repeat": "forever"})
+    return service.set_rows(
+        made.id, [{"name": "Feed", "length": 3600, "value": 20, "tasks": [{"text": "Feed them", "after": 60}]}]
+    )
+
+
+async def test_done_is_for_one_round(daemon, devices, database, registry, service, notes, clock, feed):
+    """The one that was missed and the one that's due have the same name, and each its own button."""
+    device = run(devices, feed)
+    await daemon.start()
+    await noted(notes, "Step 1, Feed, begins")
+    places = Places(database, registry, service, lambda: clock.now)
+
+    def stands():
+        found = places.run_now(device.id, daemon.methods.runs[device.id].kept).standing
+        return [one.round for one in found.missed], [one.done for one in found.answer.stands.to_do]
+
+    clock.on(minutes=62)
+    await daemon.command(device.id, "freeze", {})
+    await daemon.command(device.id, "resume", {})
+    task = places.of_run(device.id).missed[0].task
+    assert stands() == ([1], [False])
+    await daemon.command(device.id, "done", {"task": task, "round": 1})
+    assert stands() == ([], [False])
+    with pytest.raises(ModuleError, match="done already"):
+        await daemon.command(device.id, "done", {"task": task, "round": 1})
+    clock.on(minutes=60)
+    # Without a round it's the one that's due, and then the one that was missed
+    await daemon.command(device.id, "done", {"task": task})
+    assert stands() == ([2], [True])
+    await daemon.command(device.id, "done", {"task": task})
+    assert stands() == ([], [True])
+
+
+async def test_a_step_that_was_missed_and_begins_again_has_it_once(
+    daemon, devices, database, registry, service, notes, clock, boil
+):
+    device = run(devices, boil)
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    places = Places(database, registry, service, lambda: clock.now)
+    clock.on(minutes=15)
+    await daemon.command(device.id, "next_step", {"step": 1, "round": 1})
+    assert [one.text for one in places.of_run(device.id).missed] == ["Add the hops"]
+    # Pressed twice, or while the question was open: it's in the next step by now
+    for command in ("next_step", "previous_step"):
+        with pytest.raises(ModuleError, match="in another step by now"):
+            await daemon.command(device.id, command, {"step": 1, "round": 1})
+    with pytest.raises(ModuleError, match="in another step by now"):
+        await daemon.command(device.id, "next_step", {"step": 2, "round": 2})
+    await daemon.command(device.id, "previous_step", {"step": 2, "round": 1})
+    assert places.of_run(device.id).missed == ()
+    clock.on(minutes=15)
+    await daemon.command(device.id, "next_step", {})
+    await daemon.command(device.id, "move", {"by": -10, "unit": "minutes"})
+    assert places.of_run(device.id).missed == ()
+
+
 async def test_a_step_that_waits_for_something_goes_on_after_a_restart(
     daemon, devices, database, builtin, store, notes, clock, boil, tmp_path
 ):

@@ -2,7 +2,7 @@
    Needs run (a ShownProgram), done_at (where Done is sent), done_target and done_swap (what the answer takes the place of),
    and may_tick, show_later, show_missed and show_done #}
 {% macro tick(task) %}
-{% if may_tick %}<form method="post" action="{{ done_at }}" hx-post="{{ done_at }}" hx-target="{{ done_target }}" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="shown.task" value="1"><input type="hidden" name="option.task" value="{{ task.id }}"><button type="submit" class="primary" aria-label="{{ _('Done: %(what)s', what=task.text) }}">{{ _("Done") }}</button></form>{% endif %}
+{% if may_tick %}<form method="post" action="{{ done_at }}" hx-post="{{ done_at }}" hx-target="{{ done_target }}" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="shown.task" value="1"><input type="hidden" name="option.task" value="{{ task.id }}"><input type="hidden" name="shown.round" value="1"><input type="hidden" name="option.round" value="{{ task.round }}"><button type="submit" class="primary" aria-label="{{ _('Done: %(what)s', what=task.text) }}">{{ _("Done") }}</button></form>{% endif %}
 {% endmacro %}
 {% for task in run.due %}
 <div class="t-due"><div><b>{{ task.text }}</b><div class="muted small">{% if task.waits %}{{ _("The step waits for it") }}{% else %}{{ _("Now, in %(step)s", step=task.step) }}{% endif %}</div></div>{{ tick(task) }}</div>

@@ -760,7 +760,7 @@ _PROGRAM: list[dict[str, Any]] = [
         "type": "boolean",
         "label": "Ask before a step is left",
         "help": 'For "Previous step" and "Next step", so that none is left by a touch on the way past the screen. It '
-        "never asks where the program waits for you to press it.",
+        "doesn't ask where the program only waits for you to press it.",
         "default": True,
         "advanced": True,
         "show_if": {"option": "controls", "equals": True},

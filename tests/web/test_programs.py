@@ -171,11 +171,33 @@ def test_what_is_to_do_is_due_then_done_or_missed(run):
     assert not found.due and [one.text for one in found.done] == ["Stir"]
 
 
+def test_what_would_come_after_the_program_is_over_isnt_listed(run):
+    """It's over 10 minutes into its second step, whose hops would come after 30, and 5 before its own end."""
+    tasks = [
+        {"text": "Stir", "after": 300},
+        {"text": "Hops", "after": 1800},
+        {"text": "Chiller", "after": 300, "of": "end"},
+    ]
+    rows = [{"name": "Heat", "length": 600, "value": 60}, {"name": "Boil", "length": 3600, "value": 98, "tasks": tasks}]
+    brew = run(rows, repeat="for", lasts=1200)
+    for seconds, name in ((60, "Boil"), (660, "Boil")):
+        found = brew.shown(seconds)
+        assert [(one.text, one.step) for one in found.later] == [("Stir", name)] and after(found.ends) == 1200
+        assert [ms(900)] == [one["at"] for one in brew.drawn(seconds=seconds)["tasks"]]
+    brew = run(rows, repeat="until", until=(BEGAN + timedelta(seconds=1200)).isoformat())
+    for seconds in (60, 660):
+        assert [one.text for one in brew.shown(seconds).later] == ["Stir"]
+    # One that isn't cut short has them all
+    assert [one.left for one in run(rows).shown(60).later] == ["14 min", "39 min", "1 h 4 min"]
+
+
 def test_a_step_held_for_a_task_goes_on_from_now(run):
     rows = [{"name": "Boil", "length": 60, "value": 98, "tasks": [{"text": "Chiller", "of": "end", "waits": True}]}]
     brew = run([*rows, {"name": "Cool", "length": 600, "value": 20}])
     found = brew.shown(500)
     assert found.why == 'waits until "Chiller" is done' and [one.text for one in found.due] == ["Chiller"]
+    # "Next step" would leave it undone
+    assert not found.waits_for_you
     assert found.next == "Cool" and after(found.ends) == 1100 and found.earliest
     here, cool = programs.ahead(brew.at()).steps
     assert (after(here.begin), after(here.end), here.now, here.number) == (0, 500, True, 1)

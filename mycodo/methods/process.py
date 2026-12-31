@@ -22,6 +22,7 @@ from mycodo.methods.program import (
     MOST_WALKED,
     close_enough,
     counts_near,
+    has_come,
     is_line,
     left_of_it,
     length_now,
@@ -79,9 +80,10 @@ def _told(program: Program, record: Record, index: int, measured: Measured | Non
     soak, reach = Soak.of_more(record.more), to_reach(program, index)
     if soak.of != reach:
         # The step begins, or its value is another one since the program was changed: that's to be reached. The time
-        # it has had stays, and so do what was added to it and what was done in it. None of the time since the last
-        # telling is this one's.
-        soak, passed = Soak(of=reach, added=soak.added, done=soak.done, came=soak.came), 0.0
+        # it has had stays, and so do what was added to it, and what was to do in it and was done. None of the time
+        # since the last telling is this one's.
+        came = _came(program, record, index)
+        soak, passed = Soak(of=reach, added=soak.added, done=soak.done, came=came), 0.0
     if measured is None:
         # What was away isn't known to be so any more
         soak = dataclasses.replace(soak, fits=False, on=False, away=None)
@@ -100,6 +102,12 @@ def _told(program: Program, record: Record, index: int, measured: Measured | Non
     return dataclasses.replace(record, counted=counted, more=soak.more())
 
 
+def _came(program: Program, record: Record, index: int) -> tuple[str, ...]:
+    """What's to do in the step and has come: that stays so, also when the step's time starts over."""
+    tasks = program.steps[index].tasks
+    return tuple(task.id for task in tasks if has_come(program, record, index, task, record.counted))
+
+
 def _at_a_value(
     program: Program, record: Record, index: int, soak: Soak, measured: Measured, passed: float, most: float
 ) -> tuple[Soak, float]:
@@ -116,7 +124,8 @@ def _at_a_value(
         counted = max(min(counted + passed, most), counted)
     away = None if there else 0.0 if soak.away is None else soak.away + passed
     if program.away is Away.OVER and away is not None and away >= AWAY_FOR:
-        return dataclasses.replace(soak, reached=False, fits=False, on=False, away=None), 0.0
+        came = _came(program, record, index)
+        return dataclasses.replace(soak, reached=False, fits=False, on=False, away=None, came=came), 0.0
     return dataclasses.replace(soak, fits=fits, on=fits, away=away), counted
 
 

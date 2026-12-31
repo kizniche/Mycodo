@@ -589,8 +589,7 @@ def _rounds_to_skip(program: Program, record: Record, now: datetime.datetime) ->
     """How many whole rounds a record at a round's beginning can be moved on by, leaving the last to walk."""
     if any(step.counted is Counted.DAYS or step.ends is Ends.USER or counts_near(step) for step in program.steps):
         return 0
-    if any(step.tasks for step in program.steps):
-        # What wasn't done in a round is told
+    if any(task.waits for step in program.steps for task in step.tasks):
         return 0
     length = round_length(program)
     assert record.entered is not None
@@ -775,12 +774,12 @@ def _passed(program: Program, record: Record, index: int, left: datetime.datetim
     undone = tuple(
         (task.id, task.text)
         for task in step.tasks
-        if task.id not in done and (had is None or _has_come(program, record, index, task, had))
+        if task.id not in done and (had is None or has_come(program, record, index, task, had))
     )
     return Passed(step.id, index, record.round, record.entered, left, step.name, reached, undone)
 
 
-def _has_come(program: Program, record: Record, index: int, task: Task, step_time: float) -> bool:
+def has_come(program: Program, record: Record, index: int, task: Task, step_time: float) -> bool:
     """Whether a task of the step a record is in has come, by the step's time."""
     step, soak = program.steps[index], Soak.of_more(record.more)
     if record.waiting or task.id in soak.came:
@@ -798,7 +797,7 @@ def _to_do(
     step, found = program.steps[index], []
     done = Soak.of_more(record.more).done
     for task in sorted(step.tasks, key=lambda one: comes_at(step, one, record)):
-        due, wanted = _has_come(program, record, index, task, step_time), comes_at(step, task, record)
+        due, wanted = has_come(program, record, index, task, step_time), comes_at(step, task, record)
         at = _time_is(step, record, wanted, days) if by_the_clock and not due else None
         left = None if due or step.counted is Counted.DAYS else max(wanted - step_time, 0.0)
         found.append(ToDo(task.id, task.text, due, task.id in done, task.waits, at, left))
@@ -885,7 +884,10 @@ def over_in(program: Program, record: Record) -> Passed | None:
     index = next((number for number, step in enumerate(program.steps) if step.id == record.step), None)
     if index is None:
         return None
-    return _passed(program, record, index, record.finished)
+    # It can be over in the middle of it, and then not everything that's to do in it had come. Its moment and its time
+    # were rounded, each for itself.
+    in_days = program.steps[index].counted is Counted.DAYS
+    return _passed(program, record, index, record.finished, record.days * DAY if in_days else record.counted + 0.001)
 
 
 def _days_of(record: Record, at: datetime.datetime, day_begins: datetime.time | None) -> _Days:

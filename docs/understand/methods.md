@@ -104,7 +104,7 @@ When it's time, it appears on the page of [Run a Program](../reference/functions
 
 What happens if you don't get to it is up to you:
 
-- **the step goes on without it** is for whatever isn't worth stopping a boil for. If the step ends before you've pressed **Done**, the list keeps it as something that wasn't done in that step, until you tick it off or the program is over.
+- **the step goes on without it** is for whatever isn't worth stopping a boil for. If the step ends before you've pressed **Done**, the list keeps it as something that wasn't done in that step, until you tick it off or the program is over. If you put the program on another day or move it, what you skip that way isn't listed.
 - **the step waits until it's done** keeps the program at the end of the step, at the same value, until you press **Done**.
 
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.

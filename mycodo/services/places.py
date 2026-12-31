@@ -95,7 +95,7 @@ def passed_too(kept: Mapping[str, Any], passed: Sequence[Passed], steps: int) ->
         for task, text in step.undone:
             # The one of the round before is no longer the one that's missing
             missed.pop(task, None)
-            missed[task] = Missed(task, text, step.number + 1, step.name)
+            missed[task] = Missed(task, text, step.number + 1, step.name, step.round + 1)
     if missed:
         now["missed"] = [one.plain() for one in missed.values()]
     if kept.get("tells"):
@@ -107,6 +107,17 @@ def passed_too(kept: Mapping[str, Any], passed: Sequence[Passed], steps: int) ->
 def missed_of(kept: Mapping[str, Any] | None) -> tuple[Missed, ...]:
     """What was to do in steps that are over and wasn't done, the oldest first."""
     return Missed.listed((kept or {}).get("missed"))
+
+
+def missed_before(program: Program, record: Record, kept: Mapping[str, Any]) -> dict[str, Any]:
+    """What's kept of a place, without what was missed in a step that begins again, or is still to come again, after it
+    was put back."""
+    missed, round = missed_of(kept), record.round + 1
+    if not missed:
+        return dict(kept)
+    to_come = {task.id for step in program.steps[record.number :] for task in step.tasks}
+    left = [one.plain() for one in missed if one.round < round or (one.round == round and one.task not in to_come)]
+    return dict(kept) | {"missed": left}
 
 
 def gone_on(
@@ -440,6 +451,7 @@ __all__ = [
     "along_with",
     "day",
     "gone_on",
+    "missed_before",
     "missed_of",
     "moment",
     "new_day",

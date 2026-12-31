@@ -649,6 +649,9 @@ def test_a_program_that_runs_has_its_widgets(client, board, brew, daemon):
     listed = seen(part["steps"])
     assert "Mash in (over)" in listed and "59 min left" in listed and "30 min" in listed
     assert part["steps"].text.count("aria-current") == 1
+    # The buttons say which step they were pressed in, and "Done" which round
+    assert part["program"].text.count('name="option.step" value="2"') == 2
+    assert 'name="option.round" value="1"' in part["to_do"].text
     to_do = seen(part["to_do"])
     assert "Stir <it>" in to_do and "Now, in Mash" in to_do and "in 14 min" in to_do and "Hops Boil" in to_do
     # One that waits for "Next step" isn't asked whether it's sure
@@ -657,12 +660,16 @@ def test_a_program_that_runs_has_its_widgets(client, board, brew, daemon):
     assert 'Waits for "Next step"' in said and "End this step now?" not in said and "at the earliest" in said
 
 
+# The step a button of the Program widget was pressed in
+HERE = {"shown.step": "1", "option.step": "2", "shown.round": "1", "option.round": "1"}
+
+
 def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon):
     made = widgets_of(client, board, brew.device)
     brew.put(1, 60)
     at = f"/widgets/{made['program'].id}/command"
     for command, fields in (
-        ("freeze", {}), ("resume", {}), ("next_step", {"sure": "1"}), ("previous_step", {"sure": "1"}),
+        ("freeze", {}), ("resume", {}), ("next_step", {"sure": "1", **HERE}), ("previous_step", {"sure": "1", **HERE}),
         ("more_time", {"shown.minutes": "1", "option.minutes": "5"}),
     ):  # fmt: skip
         assert send(client, f"{at}/{command}", **fields).status_code in (200, 303), command
@@ -670,10 +677,10 @@ def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon)
     assert [(one[2], one[3]) for one in daemon.asked_for] == [
         ("freeze", {}),
         ("resume", {}),
-        ("next_step", {}),
-        ("previous_step", {}),
+        ("next_step", {"step": 2, "round": 1}),
+        ("previous_step", {"step": 2, "round": 1}),
         ("more_time", {"minutes": 5}),
-        ("done", {"task": brew.tasks[0]}),
+        ("done", {"task": brew.tasks[0], "round": 3}),
     ]
     # Each kind only has its own
     for kind, command in (("program", "done"), ("program", "start_over"), ("to_do", "freeze"), ("steps", "done")):
@@ -689,7 +696,7 @@ def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon)
 
 
 def tick(task):
-    return {"shown.task": "1", "option.task": task}
+    return {"shown.task": "1", "option.task": task, "shown.round": "1", "option.round": "3"}
 
 
 def test_what_was_missed_stays_until_the_program_is_over(client, board, brew):

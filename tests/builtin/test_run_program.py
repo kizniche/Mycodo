@@ -1,5 +1,6 @@
 """The Function that runs a program: which Actions it runs as steps pass, what it shows and what it records."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -417,6 +418,59 @@ def test_done_is_for_what_has_waited_longest():
     function.done("stir")
     function.done("s")
     assert [given["task"] for do, given in context.program_asked if do == "done"] == ["g", "l", "s", "s"]
-    for wrong in ("Add the grain", "x"):
-        with pytest.raises(ModuleError, match=f'no "{wrong}" to do'):
-            function.done(wrong)
+    with pytest.raises(ModuleError, match='no "x" to do'):
+        function.done("x")
+    # Pressed twice
+    for again in ("g", "Add the grain"):
+        with pytest.raises(ModuleError, match='^"Add the grain" is done already$'):
+            function.done(again)
+    with pytest.raises(ModuleError, match="^That's done already$"):
+        function.done("l", 1)
+
+
+def test_done_is_for_the_round_it_was_to_do_in():
+    function, context = made(at(1, round=2, to_do=(GRAIN,)))
+    context.program_missed = [Missed("g", "Add the grain", 1, round=1)]
+    for given in ({"round": 1}, {"round": 2}, {}):
+        function.done("g", **given)
+    assert [given["round"] for do, given in context.program_asked if do == "done"] == [1, 2, 2]
+
+
+@pytest.mark.parametrize("again", ["start_over", "previous_step"])
+def test_whats_to_do_is_told_again_when_its_step_begins_again(again):
+    function, context = made(at(1, to_do=(GRAIN,)))
+    function.run()
+    assert ran(context) == [("begins", 1), ("to_do", 1)]
+    getattr(function, again)()
+    assert ran(context) == [("begins", 1), ("to_do", 1)]
+    function.run()
+    assert ran(context) == []
+
+
+@pytest.mark.parametrize(
+    ("off", "wanted", "lists"),
+    [
+        (1, "current", [("to_do", 1), ("ends", 1), ("begins", 2)]),
+        (2, "current", [("begins", 3)]),
+        (2, "every", [("to_do", 1), ("ends", 1), ("begins", 2), ("to_do", 2), ("ends", 2), ("begins", 3)]),
+        (2, "none", []),
+    ],
+)
+def test_what_came_as_its_step_ended_is_told(off, wanted, lists):
+    function, context = made(at(1), after_time_off=wanted)
+    function.run()
+    ran(context)
+    passed = [replace(one, undone=((f"t{one.number}", "Feed"),)) for one in left(*range(1, off + 1))]
+    context.method_values[GROW], context.program_passed = at(off + 1), passed
+    function.run()
+    said = [values["message"] for values in context.actions_run if values["message"].startswith("To do")]
+    assert ran(context) == lists
+    assert said == [f"To do in step {step}, {STEPS[step - 1][1]}: Feed" for which, step in lists if which == "to_do"]
+
+
+def test_what_was_told_isnt_told_again_as_its_step_ends():
+    function, context = made(at(1, to_do=(GRAIN,)))
+    function.run()
+    ran(context)
+    passed = [replace(left(1)[0], undone=(("g", "Add the grain"),))]
+    assert goes(function, context, at(2), passed) == [("ends", 1), ("begins", 2)]
