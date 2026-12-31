@@ -2,7 +2,7 @@
 stored, and no Output is switched for it."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -39,7 +39,8 @@ class Trial:
     module: LoadedModule
     # The device that starts with the same hardware meanwhile: it comes first
     gives_way_to: str = ""
-    over: asyncio.Event = field(default_factory=asyncio.Event)
+    # Letting go of it. It's done once, whoever asks for it: the try itself, a device that starts, or Mycodo's stop
+    ending: "asyncio.Task[None] | None" = None
 
     @property
     def device(self) -> DeviceInfo:
@@ -69,9 +70,9 @@ class Forgetful(SavedState):
         return
 
 
-def taken(module: LoadedModule, device: DeviceInfo, running: Mapping[str, tuple[LoadedModule, DeviceInfo]]) -> str:
-    """The name of a running device that has the hardware this one is set to, or nothing."""
-    return next((other.name for of, other in running.values() if same_hardware(module, device, of, other)), "")
+def taken(module: LoadedModule, device: DeviceInfo, others: Iterable[tuple[LoadedModule, DeviceInfo]]) -> str:
+    """The name of one of the other devices that has the hardware this one is set to, or nothing."""
+    return next((other.name for of, other in others if same_hardware(module, device, of, other)), "")
 
 
 def same_hardware(module: LoadedModule, device: DeviceInfo, of: LoadedModule, other: DeviceInfo) -> bool:

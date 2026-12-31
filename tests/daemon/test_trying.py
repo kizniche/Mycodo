@@ -248,6 +248,7 @@ async def test_one_that_hangs_isnt_tried_again_until_it_has_returned(daemon, han
 
 
 async def test_a_try_thats_cut_off_twice_is_still_let_go_of(daemon, hangs):
+    daemon._stop_timeout = 0.2
     await daemon.start()
     trial = asyncio.create_task(daemon.try_input("probe", {}))
     await eventually(lambda: "measure" in hangs.calls)
@@ -256,7 +257,9 @@ async def test_a_try_thats_cut_off_twice_is_still_let_go_of(daemon, hangs):
     trial.cancel()
     with pytest.raises(asyncio.CancelledError):
         await trial
-    assert len(daemon._stuck) == 1 and daemon._trial is None and not daemon._one_try.locked()
+    assert not daemon._one_try.locked()
+    await eventually(lambda: daemon._stuck)
+    assert daemon._trial is None
     hangs.block.set()
     await eventually(lambda: not any(one.stuck for one in daemon._stuck.values()))
     await daemon.stop()
@@ -300,8 +303,70 @@ async def test_one_that_waited_for_its_turn_isnt_begun_while_mycodo_stops(daemon
     tried, _ = await daemon.try_input("probe", {})
     assert "Another Input is being tried" in tried.said
     monkeypatch.setattr(daemon, "_stopped", True)
+    # As late in its stop as can be: nothing is read from the database any more
+    monkeypatch.setattr(daemon, "_in_database", None)
     first.cancel()
     tried, _ = await second
     assert (tried.works, tried.said) == (False, "Mycodo is stopping")
     assert registry.get("input", "probe").cls.calls == []
     monkeypatch.undo()
+
+
+@pytest.mark.parametrize("by", ["start", "stop"])
+async def test_a_module_is_let_go_of_once_whoever_asks(daemon, database, registry, tmp_path, monkeypatch, by):
+    system = make_system(tmp_path) if sys.platform != "win32" else a_system(tmp_path)
+    daemon.buses, daemon.devices = system, DeviceService(database, registry, sys=system.sys)
+    options = {"i2c": {"bus": 3, "address": "0x48"}}
+    device = daemon.devices.add("input", "thermometer", name="Greenhouse", options=options)
+    await daemon.start()
+    calls, thermometer = [], registry.get("input", "thermometer").cls
+
+    async def measure(self):
+        calls.append("measure")
+        await asyncio.sleep(5 if len(calls) == 1 else 0)
+        return {0: 21.5}
+
+    async def teardown(self):
+        calls.append("teardown begins")
+        await asyncio.sleep(0.1)
+        calls.append("teardown ends")
+
+    monkeypatch.setattr(thermometer, "measure", measure)
+    monkeypatch.setattr(thermometer, "teardown", teardown, raising=False)
+    trial = asyncio.create_task(daemon.try_input("thermometer", options))
+    await eventually(lambda: calls)
+    if by == "start":
+        daemon.devices.update(device.id, enabled=True)
+        await daemon.reload(device.id)
+        assert "Greenhouse was started meanwhile" in (await trial)[0].said
+    else:
+        await daemon.stop()
+        assert not (await trial)[0].works
+    assert calls[:3] == ["measure", "teardown begins", "teardown ends"] and calls.count("teardown begins") == 1
+
+
+async def test_a_sensor_whose_device_is_still_stopping_isnt_free(daemon, database, registry, tmp_path, monkeypatch):
+    system = make_system(tmp_path) if sys.platform != "win32" else a_system(tmp_path)
+    daemon.buses, daemon.devices = system, DeviceService(database, registry, sys=system.sys)
+    options = {"i2c": {"bus": 3, "address": "0x48"}}
+    device = daemon.devices.add("input", "thermometer", name="Greenhouse", options=options)
+    daemon.devices.update(device.id, enabled=True)
+    returns, reads = threading.Event(), []
+    thermometer = registry.get("input", "thermometer").cls
+    monkeypatch.setattr(thermometer, "measure", lambda self: reads.append(1) or returns.wait(5) and {0: 21.5})
+    daemon._stop_timeout = 0.3
+    await daemon.start()
+    await eventually(lambda: reads)
+    daemon.devices.update(device.id, enabled=False)
+    stops = asyncio.create_task(daemon.reload(device.id))
+    await eventually(lambda: device.id in daemon._leaving)
+    said = "Greenhouse uses the same sensor or port already"
+    assert (await daemon.try_input("thermometer", options))[0].said == said
+    await stops
+    # And when its call hangs for longer than it's waited for
+    assert device.id in daemon._stuck and daemon._leaving == {}
+    assert (await daemon.try_input("thermometer", options))[0].said == said and len(reads) == 1
+    returns.set()
+    await eventually(lambda: not daemon._stuck[device.id].stuck)
+    await daemon.reload(device.id)
+    assert (await daemon.try_input("thermometer", options))[0].works

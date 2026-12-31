@@ -190,7 +190,8 @@ class Daemon:
         self._runners: dict[str, Runner] = {}
         # Devices that are active but couldn't be started, with the reason
         self._not_running: dict[str, Status] = {}
-        # Devices that were stopped while a call of their module hadn't returned
+        # Devices that are being stopped, and those that were while a call of their module hadn't returned
+        self._leaving: dict[str, Runner] = {}
         self._stuck: dict[str, Runner] = {}
         # The Input that's tried now, before it's added
         self._trial: Trial | None = None
@@ -579,13 +580,9 @@ class Daemon:
         results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
         for device_id, runner in runners.items():
             self._not_known_from_now(runner, held.get(device_id, ()))
-        tried = self._trial.runner if self._trial is not None else None
-        if tried is not None:
-            await asyncio.gather(tried.stop(), return_exceptions=True)
+        await self._trial_over()
         owed = list(self._stuck.values())
         self._stuck = {}
-        if tried is not None and tried.stuck and tried not in owed:
-            owed.append(tried)
         for runner, result in zip(runners.values(), results, strict=True):
             if isinstance(result, BaseException):
                 logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
@@ -1185,6 +1182,7 @@ class Daemon:
                 and runner.drives_same(changed)
             )
             if runner is not None:
+                self._leaving[device_id] = runner
                 try:
                     stopped = await (
                         runner.stop(keep=True) if keep and isinstance(runner, OutputRunner) else runner.stop()
@@ -1193,6 +1191,8 @@ class Daemon:
                     # Cut off, as when the daemon is stopping: its teardown() is still owed
                     self._stuck[device_id] = runner
                     raise
+                finally:
+                    del self._leaving[device_id]
                 if not stopped:
                     self._stuck[device_id] = runner
                 if isinstance(runner, FunctionRunner):
@@ -1741,6 +1741,10 @@ class Daemon:
         except TimeoutError:
             return Tried(False, "Another Input is being tried. Try this one again in a moment"), device
         try:
+            if self._stopped:
+                return Tried(False, "Mycodo is stopping"), device
+            # One that was cut off is let go of without anyone who waits
+            await self._trial_over()
             for one in list(self._tried_stuck):
                 before = self._stuck.get(one)
                 if before is not None and not before.stuck:
@@ -1771,12 +1775,12 @@ class Daemon:
                 shown_in=self._shown_in.get,
             )
             # Now, and not before it waited: either can have become so meanwhile
-            running = {}
-            for device_id, other in self._runners.items():
+            others = []
+            for other in (*self._runners.values(), *self._leaving.values(), *self._stuck.values()):
                 of = self.registry.find(other.device.kind, other.device.module)
                 if of is not None:
-                    running[device_id] = (of, other.device)
-            if user := taken(module, device, running):
+                    others.append((of, other.device))
+            if user := taken(module, device, others):
                 return Tried(False, f"{user} uses the same sensor or port already"), device
             if self._stopped:
                 return Tried(False, "Mycodo is stopping"), device
@@ -1791,29 +1795,39 @@ class Daemon:
                     )
                 return tried, device
             finally:
-                try:
-                    runner.close_methods()
-                    stopped = await runner.stop()
-                except BaseException:
-                    # Cut off: its teardown() is still owed
-                    self._stuck[device.id] = runner
-                    self._tried_stuck.add(device.id)
-                    raise
-                finally:
-                    self._trial = None
-                    trial.over.set()
-                if not stopped:
-                    self._stuck[device.id] = runner
-                    self._tried_stuck.add(device.id)
+                await self._trial_over()
         finally:
             self._one_try.release()
+
+    async def _trial_over(self) -> None:
+        """End the try there is, if there's one, and wait until its module has let go of everything."""
+        trial = self._trial
+        if trial is None:
+            return
+        if trial.ending is None:
+            trial.ending = asyncio.create_task(self._let_go_of_trial(trial))
+        # It goes on when what waits for it is cut off
+        await asyncio.shield(trial.ending)
+
+    async def _let_go_of_trial(self, trial: Trial) -> None:
+        stopped = False
+        try:
+            trial.runner.close_methods()
+            stopped = await trial.runner.stop()
+        except Exception:
+            logger.exception("%s didn't stop cleanly after it was tried", trial.device.name)
+        finally:
+            if not stopped:
+                # Its teardown() is still owed
+                self._stuck[trial.device.id] = trial.runner
+                self._tried_stuck.add(trial.device.id)
+            self._trial = None
 
     async def _comes_first(self, device: DeviceInfo, module: LoadedModule) -> None:
         """End the try of an Input that has the hardware of a device that's about to start."""
         while (trial := self._trial) is not None and same_hardware(module, device, trial.module, trial.device):
             trial.gives_way_to = device.name
-            await asyncio.gather(trial.runner.stop(), return_exceptions=True)
-            await trial.over.wait()
+            await self._trial_over()
 
     def bus_answers(self, bus: int, path: str | None = None) -> tuple[Answers, dict[int, list[str]]]:
         """What answers on an I2C bus, and the IDs of Mycodo's devices that are reading an address of it
