@@ -8,9 +8,11 @@ import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from mycodo import methods as calc
+from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import Daemon
 from mycodo.db import Device, DeviceState
 from mycodo.module import ModuleError, uptime
@@ -910,6 +912,13 @@ async def test_what_was_missed_stays_until_its_done(daemon, devices, database, r
     places = Places(database, registry, service, lambda: clock.now)
     clock.on(minutes=15)
     await daemon.command(device.id, "next_step", {})
+    # A page can ask for the place as the daemon has it, which can be newer than what's saved
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://daemon") as api:
+        kept = (await api.get("/runs")).json()
+    assert list(kept) == [device.id]
+    assert [one.text for one in places.run_now(device.id, kept[device.id]).standing.missed] == ["Add the hops"]
+    # Not one of a method that isn't its any more
+    assert places.run_now(device.id, {"method": "other"}).standing == places.of_run(device.id)
     # The lid hadn't come yet
     assert [(one.text, one.number, one.name) for one in places.of_run(device.id).missed] == [
         ("Add the hops", 1, "Boil")

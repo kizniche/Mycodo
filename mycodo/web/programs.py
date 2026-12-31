@@ -151,6 +151,8 @@ class ShownProgram:
     later: list[Task] = field(default_factory=list)
     done: list[Task] = field(default_factory=list)
     missed: list[Task] = field(default_factory=list)
+    # Its steps have something to do, or had
+    has_tasks: bool = False
 
 
 def _named(program: Program, index: int) -> str:
@@ -316,6 +318,8 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         found.state = "not_started" if answer.what is Is.NOT_STARTED else "problem"
         return found
     found.number, found.round = stands.number, stands.round
+    found.missed = [Task(one.task, one.text, number=one.number, step=one.name) for one in standing.missed]
+    found.has_tasks = bool(found.missed) or any(step.tasks for step in program.steps)
     if stands.finished:
         found.state = "finished"
         found.steps = [_over(program, one) for one in listed]
@@ -375,7 +379,6 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         # Without a time where it comes as the next step begins: how long that is isn't known when this one waits
         soon = at is None or (at - run.now).total_seconds() < 1
         found.later.append(ahead_of if soon or at is None else dataclasses.replace(ahead_of, left=_in(at, run.now)))
-    found.missed = [Task(one.task, one.text, number=one.number, step=one.name) for one in standing.missed]
     return found
 
 
@@ -583,7 +586,7 @@ async def drawn(
     if "plan" in by_id:
         plan = by_id["plan"]
         plan |= {"name": info.name, "dashed": True, "symbol": values.symbol}
-        problem = problem or _put_ahead(plan, run, to_come, values, start, end)
+        problem = _put_ahead(plan, run, to_come, values, start, end) or problem
         plan["band"] = _close(plan["points"], steps, run.program, factor)
     found["lines"] = list(by_id.values())
     _without_axis(found, step_line)

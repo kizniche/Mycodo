@@ -73,6 +73,8 @@ class Daemon:
         self.up = True
         self.states, self.values, self.lines = {}, {}, {}
         self.reloaded, self.news = [], []
+        # What it keeps of the place of each run
+        self.kept_runs = {}
         # How sending messages goes, which tests were sent, and why one can't be
         self.sending, self.tested, self.cant_send = {}, [], ""
         self.measured = {"0": 21.0, "1": 40.0}
@@ -110,6 +112,9 @@ class Daemon:
 
     async def method_changed(self, method_id):
         self.reloaded.append(("method", method_id))
+
+    async def runs(self):
+        return self.kept_runs
 
     async def reload_actions(self, device_id):
         # Told of a device's Actions only: the device itself isn't started again

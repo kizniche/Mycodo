@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -43,6 +43,9 @@ from mycodo.web.drawing import DAY, HOUR, MINUTE, SPANS, Drawing, Values
 from mycodo.web.operate import text as _text
 from mycodo.web.operate import typed_number as _number
 from mycodo.zone import system_zone
+
+if TYPE_CHECKING:
+    from mycodo.web.programs import ShownProgram
 
 PATH = "/methods"
 # A table of the most points there can be has this many fields, and some
@@ -825,6 +828,9 @@ class Run:
     readers: list[Reader]
     # It waits until the system's clock is right: before that it can't be said where it is
     waits: bool = False
+    # What's to do in it, and where Done is sent. None: nobody knows where it is
+    to_do: "ShownProgram | None" = None
+    done_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -884,19 +890,24 @@ def moved_by(changes: Sequence[tuple[Standing, Standing]]) -> list[Moved]:
     return found
 
 
-def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
+def run_of(site: Site, run: DeviceInfo, waits: bool = False, kept: Mapping[str, Any] | None = None) -> Run | None:
     """Where a run is, and what goes by it, each with its method's line along the run's program. None for one
     that has no program.
 
     :param waits: it waits until the system's clock is right
+    :param kept: what the daemon keeps of its place, which is newer than what's saved
     """
+    # Imported here: it uses this module's parts
+    from mycodo.web import programs
+
     every, found = site.methods.every(), []
     infos = {info.id: info for info in site.methods.all()}
     info = infos.get((run.options.get(RUN_PROGRAM) or {}).get("method", ""))
     if info is None:
         return None
     program, now = every.get(info.id), datetime.now(system_zone())
-    stand, picture = None if waits else site.places.of_run(run.id), Drawing()
+    stood = None if waits else site.places.run_now(run.id, kept)
+    stand, picture = stood.standing if stood is not None else None, Drawing()
     if isinstance(program, calculation.Program) and not info.fault:
         places = [(stand.along, "now")] if stand is not None and stand.along is not None else []
         shown = Shown.of_method(site.registry.units, info)
@@ -920,7 +931,8 @@ def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
     values = Shown.of_method(site.registry.units, info).values
     stands = says(stand.answer, goal_of(stand.answer, values)) if stand is not None else ""
-    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits)
+    to_do = programs.shown(site.registry.units, stood, info) if stood is not None and stand is not None else None
+    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits, to_do, f"/functions/{run.id}/run/done")
 
 
 def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo) -> str:

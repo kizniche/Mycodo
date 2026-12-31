@@ -134,19 +134,19 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .kind-program .w-graph { order: 2; min-height: 90px; }
 .r-controls { position: relative; order: 3; gap: 4px 6px; flex: none; }
 .r-head { flex: none; }
-.r-head p, .w-to-do p, .w-steps p { margin: 0; }
+.r-head p, .w-steps p { margin: 0; }
 .r-now, .r-next { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; }
 .r-left b { font-family: var(--mono); font-weight: 600; line-height: 1.2; }
-.r-controls form, .t-due form, .w-to-do form { display: inline-flex; margin: 0; }
+.r-controls form { display: inline-flex; margin: 0; }
 /* A question before a step is left, above the buttons */
 .r-ask { position: static; }
 .r-sure { position: absolute; z-index: 6; bottom: calc(100% + 4px); left: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 100%; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
-/* Its steps, and what's to do */
-.w-steps ol, .w-to-do ul { list-style: none; margin: 0; padding: 0; }
+/* Its steps */
+.w-steps ol { list-style: none; margin: 0; padding: 0; }
 .w-steps li { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
-.w-steps li:first-child, .w-to-do li:first-child { border-top: 0; }
+.w-steps li:first-child { border-top: 0; }
 .w-steps li.now { font-weight: 600; }
-.w-steps li.over, .w-to-do li.over { color: var(--muted); }
+.w-steps li.over { color: var(--muted); }
 .s-at { flex: none; width: 1.4em; font-family: var(--mono); color: var(--muted); }
 .s-value { white-space: nowrap; }
 .s-value, .s-long { font-weight: 400; color: var(--muted); }
@@ -157,13 +157,6 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .s-why, .w-steps progress { flex: 1 0 80%; margin-left: calc(1.4em + 8px); }
 .s-why { font-weight: 400; }
 .w-steps progress { width: 0; height: 5px; margin-block: 3px 2px; accent-color: var(--accent); }
-.w-to-do { display: grid; gap: 8px; align-content: start; }
-.t-due { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); }
-.t-due.t-missed { border-left-color: var(--warn); }
-.t-due > div { min-width: 0; overflow-wrap: anywhere; }
-.w-to-do li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 4px 0; border-top: 1px solid var(--line); }
-.t-text { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
-.t-when { margin-left: auto; }
 
 /* The minutes are asked for once they're chosen */
 .w-output form:has(option[value="minutes"]:not(:checked)) [name="minutes"] { display: none; }

@@ -1,0 +1,23 @@
+{# What's to do in a program that runs: what's due, what was missed, what comes later and what's done.
+   Needs run (a ShownProgram), done_at (where Done is sent), done_target and done_swap (what the answer takes the place of),
+   and may_tick, show_later, show_missed and show_done #}
+{% macro tick(task) %}
+{% if may_tick %}<form method="post" action="{{ done_at }}" hx-post="{{ done_at }}" hx-target="{{ done_target }}" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="shown.task" value="1"><input type="hidden" name="option.task" value="{{ task.id }}"><button type="submit" class="primary" aria-label="{{ _('Done: %(what)s', what=task.text) }}">{{ _("Done") }}</button></form>{% endif %}
+{% endmacro %}
+{% for task in run.due %}
+<div class="t-due"><div><b>{{ task.text }}</b><div class="muted small">{% if task.waits %}{{ _("The step waits for it") }}{% else %}{{ _("Now, in %(step)s", step=task.step) }}{% endif %}</div></div>{{ tick(task) }}</div>
+{% endfor %}
+{% if show_missed %}
+{% for task in run.missed %}
+<div class="t-due t-missed"><div><b>{{ task.text }}</b><div class="warn-text small">{% if task.step %}{{ _("Not done in step %(number)s, %(step)s", number=task.number, step=task.step) }}{% else %}{{ _("Not done in step %(number)s", number=task.number) }}{% endif %}</div></div>{{ tick(task) }}</div>
+{% endfor %}
+{% endif %}
+{% set later = run.later if show_later else [] %}
+{% set done = run.done if show_done else [] %}
+{% if not run.due and not (run.missed and show_missed) %}<p class="muted">{{ _("Nothing to do right now") }}</p>{% endif %}
+{% if later or done %}
+<ul>
+  {% for task in later %}<li><span class="t-text">{{ task.text }}{% if task.about %} <span class="muted small">{{ task.step }}</span>{% endif %}</span><span class="muted t-when">{% if task.about and not task.left %}{{ _("when the step begins") }}{% elif not task.left %}{{ _("when its time begins to count") }}{% elif task.about and (run.why or run.earliest) %}{{ _("in %(time)s or later", time=task.left) }}{% else %}{{ _("in %(time)s", time=task.left) }}{% endif %}</span></li>{% endfor %}
+  {% for task in done %}<li class="over"><span class="t-text"><span aria-hidden="true">✓</span> {{ task.text }}<span class="unseen"> ({{ _("done") }})</span></span></li>{% endfor %}
+</ul>
+{% endif %}

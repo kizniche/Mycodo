@@ -325,6 +325,20 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }
 /* Shown by the script while a part waits to be drawn again for someone typing in it */
+/* What's to do in a program that runs */
+.to-do p, .to-do ul { margin: 0; }
+.run-to-do { max-width: 560px; margin-bottom: 12px; }
+.to-do ul { list-style: none; padding: 0; }
+.to-do form { display: inline-flex; margin: 0; }
+.to-do li:first-child { border-top: 0; }
+.to-do li.over { color: var(--muted); }
+.to-do { display: grid; gap: 8px; align-content: start; }
+.t-due { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); }
+.t-due.t-missed { border-left-color: var(--warn); }
+.t-due > div { min-width: 0; overflow-wrap: anywhere; }
+.to-do li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+.t-text { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
+.t-when { margin-left: auto; }
 .behind-note { display: none; }
 [data-behind] .behind-note { display: block; }
 .inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
