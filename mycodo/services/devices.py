@@ -396,6 +396,8 @@ CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
 # {"channel": its ID, "wait": the seconds one of the two has to be off before the other goes on}. It
 # holds for both channels, and is shown and changed on either.
 INTERLOCKS: Final = "interlocks"
+# And what such a use is called, among those of a device
+NEVER_WITH: Final = "never on together with"
 # The measurement Mycodo records a channel's state in, by the channel's type: a kind and the unit its
 # values are in. 1 and 0 for on and off, the duty cycle for PWM, and a negative value for "not known".
 STATE_MEASUREMENTS: Final[Mapping[str, tuple[str, str]]] = {
@@ -411,6 +413,19 @@ def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
     settings["order"] = list(settings["order"])
     return settings
+
+
+def state_of(device: DeviceInfo, channel: ChannelInfo) -> MeasurementInfo | None:
+    """The measurement that an Output channel's state is recorded in."""
+    kind = STATE_MEASUREMENTS.get(channel.type, ("", ""))[0]
+    return next((one for one in device.measurements if one.channel == channel.number and one.kind == kind), None)
+
+
+def measured_on(device: DeviceInfo, number: int) -> MeasurementInfo | None:
+    """What a device measures on a channel. For an Output's that also measures something, that and not its state."""
+    of = [one for one in device.measurements if one.channel == number]
+    states = {found.id for channel in device.channels if (found := state_of(device, channel)) is not None}
+    return next((one for one in of if one.id not in states), of[0] if of else None)
 
 
 def can_be_left(module: LoadedModule) -> bool:
@@ -458,6 +473,11 @@ class DeviceService:
             query = query.where(Device.parent_id == parent_id)
         with self._database.read() as session:
             return [self._info(device, secrets) for device in session.scalars(query)]
+
+    def ids(self, kind: str) -> set[str]:
+        """Only which there are, for what asks often."""
+        with self._database.read() as session:
+            return set(session.scalars(select(Device.id).where(Device.kind == kind)))
 
     def add(
         self,
@@ -2190,7 +2210,7 @@ class DeviceService:
             if theirs not in own:
                 other = session.get_one(Channel, theirs)
                 label = _channel_label(other)
-                found.append(Use("device", other.device_id, label, "never on together with", "channel", mine))
+                found.append(Use("device", other.device_id, label, NEVER_WITH, "channel", mine))
         return found
 
     @staticmethod

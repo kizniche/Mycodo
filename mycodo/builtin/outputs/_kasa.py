@@ -18,6 +18,7 @@ OPTIONS: list[Option] = [
     {
         "id": "host",
         "type": "text",
+        "private": True,
         "label": "Address",
         "required": True,
         "max_length": 253,
@@ -36,6 +37,7 @@ OPTIONS: list[Option] = [
     {
         "id": "username",
         "type": "text",
+        "private": True,
         "label": "TP-Link account",
         "section": "Login",
         "max_length": 254,

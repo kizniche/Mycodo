@@ -20,13 +20,12 @@ from mycodo.db import DeviceKind, Permission
 from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import EQUIPMENT, Blueprint
 from mycodo.services import DeviceInfo, LoginInfo, NotFound, ServiceError
-from mycodo.services.devices import STATE_MEASUREMENTS
+from mycodo.services.devices import STATE_MEASUREMENTS, Use
 from mycodo.services.setups import (
     ADD,
     OUT,
     THERE,
     USE,
-    CantAdd,
     Plan,
     Planned,
     PlannedDashboard,
@@ -44,6 +43,8 @@ PATH = "/blueprints"
 SETUPS = PATH + "/setups"
 # What the list of a question for equipment sends for a new device, before its module and channel
 NEW = "new:"
+# And for another of what a new device has that's chosen for another question: that question and its channel
+WITH = "with:"
 # Without a script, seconds after which no other Input is tried in the same request: a web server in front gives one
 # up after a minute, and a single try can take most of that
 AT_ONCE = 4.0
@@ -87,29 +88,42 @@ class PieceView:
     added: bool
 
 
-def equipment_picks(units: Units, setups: SetupService, listed: Sequence[DeviceInfo], questions: Any) -> forms.Picks:
-    """What the questions for equipment offer: what's there, and a new device of each module that can be it."""
+def equipment_picks(units: Units, setups: SetupService, listed: Sequence[DeviceInfo], plan: Plan) -> forms.Picks:
+    """What the questions for equipment offer: what's there, a new device of each module that can be it, and another
+    of what one has that's added for another question."""
     picks = device_picks(units, listed)
+    measured = dict(picks.measured)
     found: dict[str, dict[str, forms.Pick]] = {"measurement": {}, "channel": {}}
-    for question in questions:
+    labels = {str(one["id"]): str(one.get("label", one["id"])) for one in plan.questions}
+    for question in plan.questions:
         if question["type"] not in EQUIPMENT:
             continue
-        # Which fit is decided question by question, so each says for itself which kind or type its picks are of
-        for new in setups.offered(question):
+        # Each is for the questions it was found for: another of a new device isn't for the one that device is of
+        offered = [(f"{WITH}{of}:{new.channel}", new, of) for of, new in setups.offered_with(plan, question)]
+        for id, new, of in [
+            *offered,
+            *((f"{NEW}{one.module}:{one.channel}", one, "") for one in setups.offered(question)),
+        ]:
             module = setups.module(EQUIPMENT[question["type"]], new.module)
             assert module is not None
             declared = module.declaration.get("channels" if question["type"] == "channel" else "measurements", ())
             one = next(one for one in declared if one["channel"] == new.channel)
-            pick = forms.Pick(f"{NEW}{new.module}:{new.channel}", new.name, group="Add a new one")
+            group = f"Of the new one for: {labels[of]}" if of else "Add a new one"
+            pick = forms.Pick(id, new.name, group=group)
             if question["type"] == "channel":
                 pick = replace(pick, type=one["type"])
             else:
                 pick = replace(pick, kind=one["kind"], device_kind=DeviceKind.INPUT)
-            found[question["type"]][pick.id] = pick
+                stored = units.values_in(one["kind"])
+                measured[id] = (stored, stored)
+            before = found[question["type"]].get(pick.id)
+            asked = frozenset({question["id"]}) | ((before.only_for or frozenset()) if before else frozenset())
+            found[question["type"]][pick.id] = replace(pick, only_for=asked)
     return replace(
         picks,
         measurements=[*picks.measurements, *found["measurement"].values()],
         channels=[*picks.channels, *found["channel"].values()],
+        measured=measured,
     )
 
 
@@ -117,8 +131,10 @@ def _to_form(questions: Sequence[Mapping[str, Any]], answers: Mapping[str, Any])
     found = dict(answers)
     for question in questions:
         value = answers.get(question["id"])
-        if question["type"] in EQUIPMENT and isinstance(value, Mapping) and "new" in value:
-            found[question["id"]] = {question["type"]: f"{NEW}{value['new']}:{value.get('channel', 0)}"}
+        if question["type"] in EQUIPMENT and isinstance(value, Mapping):
+            for name, begins in (("new", NEW), ("with", WITH)):
+                if name in value:
+                    found[question["id"]] = {question["type"]: f"{begins}{value[name]}:{value.get('channel', 0)}"}
     return found
 
 
@@ -128,11 +144,17 @@ def _from_form(questions: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
         value = values.get(question["id"])
         if question["type"] in EQUIPMENT and isinstance(value, Mapping):
             chosen = str(value.get(question["type"], ""))
-            if chosen.startswith(NEW):
-                module, _, channel = chosen.removeprefix(NEW).rpartition(":")
-                value = {"new": module, "channel": int(channel) if channel.isdecimal() else 0}
+            for name, begins in (("new", NEW), ("with", WITH)):
+                if chosen.startswith(begins):
+                    of, _, channel = chosen.removeprefix(begins).rpartition(":")
+                    value = {name: of, "channel": int(channel) if channel.isascii() and channel.isdecimal() else 0}
         found[question["id"]] = value
     return found
+
+
+def only(value: Mapping[str, Any]) -> str:
+    """The id in {"measurement": id} or {"channel": id}."""
+    return str(next(iter(value.values()), ""))
 
 
 def planned_picks(units: Units, plan: Plan, picks: forms.Picks, but: str) -> forms.Picks:
@@ -224,7 +246,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
     async def blueprints_page(request: Request) -> Response:
         login = await run_in_threadpool(sees, request)
         every = await run_in_threadpool(setups.all)
-        problems = setups.blueprints.problems if login.user.may(Permission.EDIT_CODE) else {}
+        problems = setups.blueprints.problems if login.user.may(Permission.EDIT_SETTINGS) else {}
         named = {one.id: one.name for one in setups.blueprints.all()}
         more = context(login, blueprints=setups.blueprints.all(), every=every, named=named, problems=problems)
         return site.page(request, "blueprints.html", login, **more)
@@ -247,11 +269,16 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         :param asked: they were answered: what's wrong is said at each
         """
         picks = await run_in_threadpool(
-            lambda: equipment_picks(units, setups, devices.all(), plan.questions)  # its modules are read already
+            lambda: equipment_picks(units, setups, devices.all(), plan)  # its modules are read already
         )
         values = _to_form(plan.questions, plan.answers | (dict((info.draft or {}).get("answers", {})) if asked else {}))
         errors = plan.errors if asked else {}
-        return forms.fields(plan.questions, values, errors, units=units, picks=picks, form=form)
+        found = forms.fields(plan.questions, values, errors, units=units, picks=picks, form=form)
+        for one in found:
+            # What's chosen for one can have what another asks for too
+            alike = sum(other["type"] == one.type for other in plan.questions) > 1
+            one.controls = one.controls or (one.type in EQUIPMENT and alike)
+        return found
 
     async def questions_page(
         request: Request, login: LoginInfo, info: SetupInfo, status: int = 200, problem: str = "", asked: bool = False
@@ -283,10 +310,15 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         given: dict[str, Any] = {}
         if blueprint.has_parts and _text(form, "parts_shown"):
             given["parts"] = [one for one in form.getlist("part") if isinstance(one, str)]
-        parts = given.get("parts", (info.draft or {}).get("parts", ()))
-        asked = blueprint.questions_of(parts)
-        before = _to_form(asked, (info.draft or {}).get("answers", {}))
-        values = forms.read(asked, form, before)
+        plan = await run_in_threadpool(setups.look, info.id)
+        asked: Sequence[Mapping[str, Any]] = plan.questions
+        if "parts" in given:
+            asked = blueprint.questions_of(given["parts"])
+        # A value whose measurement isn't chosen yet can't be typed: it stays at its default
+        begins = {str(one["id"]): one["default"] for one in asked if "default" in one}
+        before = _to_form(asked, begins | (info.draft or {}).get("answers", {}))
+        picks = await run_in_threadpool(lambda: equipment_picks(units, setups, devices.all(), plan))
+        values = forms.read(asked, form, before, units=units, measured=picks.measured)
         shown = {name.removeprefix(forms.SHOWN) for name in form if name.startswith(forms.SHOWN)}
         answers = {name: value for name, value in _from_form(asked, values).items() if name in shown}
         return await run_in_threadpool(lambda: setups.answer(info.id, answers=answers, **given))
@@ -304,7 +336,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         except ServiceError as error:
             return await questions_page(request, login, info, 400, str(error), asked=True)
         plan = await run_in_threadpool(look, login, info)
-        if plan.errors or not plan.parts:
+        if plan.errors or not (plan.parts or plan.swap):
             return await questions_page(request, login, info, 400, plan.problem, asked=True)
         return RedirectResponse(f"{SETUPS}/{info.id}/review", 303)
 
@@ -338,6 +370,37 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         state = "" if one.name not in trying else "now" if trying[0] == one.name else "waiting"
         return DeviceView(one, _NAMES.get(one.kind, one.kind), href, values, state)
 
+    def called(listed: Sequence[DeviceInfo]) -> dict[str, str]:
+        """What each measurement and channel is called, by its id."""
+        picks = device_picks(units, listed)
+        return {one.id: one.label for one in (*picks.measurements, *picks.channels)}
+
+    def changes(plan: Plan) -> dict[str, Any]:
+        """What another piece of hardware changes, for the page."""
+        assert plan.swap is not None
+        every = {one.id: one for one in devices.all()}
+
+        def named(uses: Sequence[Use]) -> list[tuple[str, str]]:
+            found = []
+            assert plan.swap is not None
+            for use in uses:
+                kind = "Widget" if use.owner_kind == "widget" else "Method"
+                if use.owner_id in every:
+                    kind = _NAMES.get(every[use.owner_id].kind, "Device")
+                found.append(
+                    (use.owner_name, f"{kind}, was there before" if use.owner_id in plan.swap.before else kind)
+                )
+            return list(dict.fromkeys(found))
+
+        name = str(plan.swap.held.question["id"])
+        new, labels = plan.device(name), called(list(every.values()))
+        return {
+            "before": labels.get(only(plan.swap.held.value), ""),
+            "replacing": new.title if new is not None else labels.get(only(plan.answers.get(name) or {}), ""),
+            "goes_by": named(plan.swap.uses),
+            "stays_with": named(plan.swap.others),
+        }
+
     async def review(
         request: Request,
         login: LoginInfo,
@@ -352,7 +415,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         """
         blueprint = setups.blueprint(info.blueprint_id)
         plan = await run_in_threadpool(look, login, info)
-        if plan.errors or not plan.parts:
+        if plan.errors or not (plan.parts or plan.swap):
             return RedirectResponse(f"{SETUPS}/{info.id}/questions", 303)
         views = [view_of(one, trying) for one in plan.devices]
         new = [one for one in plan.devices if one.take == ADD]
@@ -370,6 +433,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             failed=[one.name for one in new if one.optional and one.tried is not None and not one.tried["works"]],
             trying=list(trying),
             problem=problem,
+            **(changes(plan) if plan.swap is not None else {}),
         )
         in_part = bool(request.headers.get("HX-Request"))
         template = "partials/blueprint_plan.html" if in_part else "blueprint_review.html"
@@ -407,6 +471,16 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         what = {"take": chosen, "device": there or None}
         kept = dict.fromkeys(names, what)
         info = await run_in_threadpool(partial(setups.answer, info.id, devices=kept))
+        return await review(request, login, info) if request.headers.get("HX-Request") else back(info)
+
+    @app.post(SETUPS + "/{setup_id}/goes", response_class=HTMLResponse)
+    async def goes(request: Request, setup_id: str) -> Response:
+        """Whether the hardware there was is deleted when another takes its place."""
+        login, form = await sent(request)
+        info = await draft_of(setup_id)
+        if info is None:
+            return to_it(request, f"{SETUPS}/{setup_id}")
+        info = await run_in_threadpool(partial(setups.answer, info.id, goes="goes" in form))
         return await review(request, login, info) if request.headers.get("HX-Request") else back(info)
 
     def back(info: SetupInfo) -> Response:
@@ -553,15 +627,17 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         info = await draft_of(setup_id)
         if info is None:
             return RedirectResponse(f"{SETUPS}/{setup_id}", 303)
-        may_code = login.user.may(Permission.EDIT_CODE)
+        may_code, nothing = login.user.may(Permission.EDIT_CODE), "Nothing was added."
+        if info.changing:
+            nothing = "Nothing was changed."
         try:
-            await run_in_threadpool(lambda: setups.add(info.id, edit_code=may_code))
-        except CantAdd as error:
-            return await review(request, login, info, 400, f"Nothing was added. {error}")
+            _, changed = await run_in_threadpool(lambda: setups.add_or_swap(info.id, edit_code=may_code))
         except ServiceError as error:
-            return await review(request, login, info, 400, f"Nothing was added. {error}")
+            return await review(request, login, info, 400, f"{nothing} {error}")
+        for device_id in changed:
+            await daemon.reload(device_id)
         site.told.tell()
-        return RedirectResponse(f"{SETUPS}/{info.id}?added=1", 303)
+        return RedirectResponse(f"{SETUPS}/{info.id}?{'changed' if info.changing else 'added'}=1", 303)
 
     @app.post(SETUPS + "/{setup_id}/forget")
     async def forget(request: Request, setup_id: str) -> Response:
@@ -611,13 +687,16 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             resting=[one.device.name for one in pieces if not one.added and not one.device.enabled],
             there=[part for part in blueprint.parts if part.id in info.parts] if blueprint else [],
             left=[part for part in blueprint.parts if part.id not in info.parts] if blueprint else [],
+            equipment=await run_in_threadpool(setups.equipment, info),
+            called=await run_in_threadpool(lambda: called(devices.all())),
+            only=only,
             problem=problem,
             note=note,
         )
         return site.page(request, "blueprint_setup.html", login, status=status, **more)
 
     @app.get(SETUPS + "/{setup_id}", response_class=HTMLResponse)
-    async def setup(request: Request, setup_id: str, added: str = "", active: str = "") -> Response:
+    async def setup(request: Request, setup_id: str, added: str = "", active: str = "", changed: str = "") -> Response:
         login = await run_in_threadpool(sees, request)
         info = await run_in_threadpool(find, setup_id)
         if info.added_at is None:
@@ -628,6 +707,9 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             note = "It's all there. What was added isn't active yet." if new else "It's all there."
         elif active:
             note = "All that was added is active."
+        elif changed:
+            idle = any(not one.enabled for one in await run_in_threadpool(setups.added, info))
+            note = "It's changed." + (" What isn't active yet has to be activated before it's used." if idle else "")
         return await setup_page(request, login, info, note=note)
 
     @app.get(SETUPS + "/{setup_id}/state", response_class=HTMLResponse)
@@ -649,6 +731,17 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             said = "Not all of it is active. " + " ".join(f"{there[one].name}: {why}" for one, why in wrong.items())
             return await setup_page(request, login, info, 400, said)
         return RedirectResponse(f"{SETUPS}/{info.id}?active=1", 303)
+
+    @app.post(SETUPS + "/{setup_id}/swap")
+    async def swap(request: Request, setup_id: str) -> Response:
+        """Choose another piece of hardware for what's there."""
+        _, form = await sent(request)
+        info = await run_in_threadpool(find, setup_id)
+        try:
+            await run_in_threadpool(setups.begin_swap, info.id, _text(form, "question"))
+        except ServiceError as error:
+            raise site.refused(str(error), 400) from None
+        return RedirectResponse(f"{SETUPS}/{info.id}/questions", 303)
 
     @app.post(SETUPS + "/{setup_id}/more")
     async def more_parts(request: Request, setup_id: str) -> Response:

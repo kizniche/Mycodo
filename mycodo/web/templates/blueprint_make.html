@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Save as a Blueprint") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ _("Save as a Blueprint") }}{% endblock %}
+{% block content %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+<p class="muted">{{ _("Makes a file from what you have here, for yourself or for others to set up the same. Passwords, keys, Python code, pins, addresses and places never go into it. You see the text of the file before it's saved.") }}</p>
+<form class="form stack" method="post" action="{{ path }}/make">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="card">
+    <h2>{{ _("About it") }}</h2>
+    <fieldset>
+      <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ name }}" maxlength="100" required autocomplete="off"></label></div>
+      <div class="field"><label>{{ _("What it's for") }}<textarea name="description" rows="3" maxlength="2000" required>{{ description }}</textarea></label></div>
+      <div class="field"><label>{{ _("Author") }}<input name="author" value="{{ author }}" maxlength="100" autocomplete="off"></label><span class="help">{{ _("Can stay empty.") }}</span></div>
+    </fieldset>
+  </section>
+  <section class="card flush">
+    <div class="padded">
+      <h2>{{ _("Devices") }}</h2>
+      <p class="muted">{{ _("A sensor or an output can be asked for: whoever uses the file picks the one they have. Otherwise the same one is added. Actions come along with what they're of.") }}</p>
+    </div>
+    <table class="list">
+      {% for group in groups %}
+      <tbody>
+        <tr><th colspan="3">{{ group.name or _("Ungrouped") }}</th></tr>
+        {% for view in group.devices %}
+        <tr>
+          <td><label class="check"><input type="checkbox" name="device" value="{{ view.device.id }}"{% if view.chosen %} checked{% endif %}> {{ view.device.name }}</label></td>
+          <td class="muted">{{ view.kind }}</td>
+          <td class="actions">{% if view.can_ask %}<select name="how-{{ view.device.id }}" aria-label="{{ _('What to do with %(name)s', name=view.device.name) }}"><option value="ask"{% if view.asked %} selected{% endif %}>{{ _("Ask which one") }}</option><option value="same"{% if not view.asked %} selected{% endif %}>{{ _("Add the same") }}</option></select>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% else %}
+      <tbody><tr><td class="muted">{{ _("There are no devices yet.") }}</td></tr></tbody>
+      {% endfor %}
+    </table>
+  </section>
+  {% if boards %}
+  <section class="card">
+    <h2>{{ _("Dashboards") }}</h2>
+    <p class="muted">{{ _("Each of several becomes a part that can be set up by itself.") }}</p>
+    <div class="checks">{% for board, chosen in boards %}<label class="check"><input type="checkbox" name="dashboard" value="{{ board.id }}"{% if chosen %} checked{% endif %}> {{ board.name }}</label>{% endfor %}</div>
+  </section>
+  {% endif %}
+  <div class="bar">
+    <button type="submit">{{ _("Next") }}</button>
+    <a class="button" href="{{ path }}">{{ _("Cancel") }}</a>
+  </div>
+</form>
+{% endblock %}

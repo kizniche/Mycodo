@@ -209,16 +209,20 @@ class DashboardService:
         place: Sequence[int] | _Unset = UNSET,
         phone_height: int | None | _Unset = UNSET,
         phone_hidden: bool | _Unset = UNSET,
+        may_lack: bool = False,
     ) -> WidgetInfo:
         """Change its name, its options (all of them: one that isn't given has its default), its place and size, or
         its height on a phone and whether it's left out there. Either all that's given is changed or nothing.
-        Raises InvalidOptions."""
+        Raises InvalidOptions.
+
+        :param may_lack: what's needed and has nothing chosen, since that was deleted, is no error
+        """
         with self._database.write() as session:
             row = self._widget(session, widget_id)
             if not isinstance(name, _Unset):
                 row.name = _widget_name(name)
             if not isinstance(options, _Unset):
-                self._set_options(session, row, _declared(row.module), options)
+                self._set_options(session, row, _declared(row.module), options, may_lack)
             if not isinstance(place, _Unset):
                 row.x, row.y, row.width, row.height = _placed(place)
             if not isinstance(phone_height, _Unset):
@@ -360,14 +364,16 @@ class DashboardService:
             index_uses(made, option_tools.references(declared.options, made.options))
         return made
 
-    def _set_options(self, session: Session, row: Widget, kind: WidgetKind, given: Mapping[str, Any]) -> None:
+    def _set_options(
+        self, session: Session, row: Widget, kind: WidgetKind, given: Mapping[str, Any], may_lack: bool = False
+    ) -> None:
         if not isinstance(given, Mapping):
             raise InvalidOptions({"options": "The options are given by name"})
         stored = option_tools.to_stored(option_tools.validate(kind.model, copy.deepcopy(dict(given))))
         give_item_ids(kind.options, row.options or {}, stored)
         found = option_tools.references(kind.options, stored)
         errors = {}
-        for path in option_tools.missing_required(kind.options, stored):
+        for path in [] if may_lack else option_tools.missing_required(kind.options, stored):
             errors[path] = "A value is needed"
         for reference in found:
             declared = option_tools.option_at(kind.options, reference.option) or {}

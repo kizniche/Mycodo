@@ -4,9 +4,14 @@
 {% block content %}
 {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
 <form class="card form" method="post" action="{{ form_at }}" id="settings">
+  {% if plan.swap %}
+  <h2>{{ _("Another one for: %(question)s", question=plan.swap.held.question.label) }}</h2>
+  <p>{% if plan.swap.held.device %}{{ _("It's %(name)s now.", name=plan.swap.held.device.name) }}{% else %}{{ _("The one it had was deleted.") }}{% endif %} {{ _("Choose one you have, or a new one.") }}</p>
+  {% else %}
   <h2>{{ blueprint.name }}</h2>
   <p>{{ blueprint.description }}</p>
   {% for line in blueprint.guide %}<p class="muted">{{ line }}</p>{% endfor %}
+  {% endif %}
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset>
     {% if not info.added_at %}
@@ -15,7 +20,7 @@
       <span class="help">{{ _("What it adds is listed in a group with this name.") }}</span>
     </div>
     {% endif %}
-    {% if blueprint.has_parts %}
+    {% if blueprint.has_parts and not plan.swap %}
     <div class="field">
       <span class="label">{{ _("Parts") }}</span>
       <input type="hidden" name="parts_shown" value="1">
@@ -30,7 +35,7 @@
     {% endif %}
     <div id="options">{% include "partials/option_fields.html" %}</div>
   </fieldset>
-  <p class="muted">{{ _("Nothing is added yet: next you see everything it would add.") }}</p>
+  <p class="muted">{{ _("Nothing is changed yet: next you see everything it would change.") if plan.swap else _("Nothing is added yet: next you see everything it would add.") }}</p>
   <div class="bar">
     <button type="submit">{{ _("Next") }}</button>
     <button type="submit" form="forget">{{ _("Discard") }}</button>

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% set title = _("Edit the file") if blueprint else _("Look it over") if made else _("Import a Blueprint") %}
+{% block title %}{{ title }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {% if blueprint %}<a href="{{ files }}/{{ blueprint.id }}">{{ blueprint.name }}</a> › {% endif %}{{ title }}{% endblock %}
+{% block content %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if wrong %}
+<div class="error" role="alert">
+  <p>{{ _("It isn't saved. This is wrong with it:") }}</p>
+  <ul>{% for one in wrong %}<li>{{ one }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if made %}
+<section class="card">
+  <h2>{{ _("Before you give it to others") }}</h2>
+  <p>{{ _("This is the file. Nothing is saved yet: read it, change what you like, and save it at the bottom.") }}</p>
+  {% if made.asks %}<p>{{ _("Its questions are called after your devices. A label that says what each is for, such as “What heats it”, is easier to answer.") }}</p>{% endif %}
+  {% if made.typed %}
+  <p>{{ _("These texts are yours and are in it. Is one of them something others shouldn't read?") }}</p>
+  <ul>{% for one in made.typed %}<li>{{ one }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if made.left_out %}
+  <p>{{ _("These were left out, as they belong to your computer or to you. Whoever uses the file sets them:") }}</p>
+  <ul>{% for one in made.left_out %}<li>{{ one }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% elif not blueprint %}
+<p class="muted">{{ _("A Blueprint is one file. It's read as data and never run, and it can hold no code. It does decide which modules are added and how they're set, and you see all of that before anything is added.") }}</p>
+{% endif %}
+<form class="card form" method="post" enctype="multipart/form-data" action="{{ files ~ '/' ~ blueprint.id ~ '/edit' if blueprint else path ~ '/import' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    {% if not blueprint and not made %}
+    <div class="field"><label>{{ _("File") }}<input type="file" name="file" accept=".py,text/x-python,text/plain"></label></div>
+    {% endif %}
+    <div class="field wide"><label>{{ _("Text of the file") if blueprint or made else _("Or paste its text") }}<textarea name="text" class="code" rows="{{ 28 if text else 10 }}" spellcheck="false" wrap="off">{{ text }}</textarea></label></div>
+    {% if there %}
+    <div class="error" role="alert">
+      <p>{{ _("You have a Blueprint with this id already: %(name)s, version %(version)s.", name=there.name, version=there.version) }}</p>
+      <label class="check"><input type="checkbox" name="replace" value="1"> {{ _("Replace it. What was set up with it stays as it is.") }}</label>
+    </div>
+    {% endif %}
+  </fieldset>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Save") }}</button>
+    <a class="button" href="{{ files ~ '/' ~ blueprint.id if blueprint else path }}">{{ _("Cancel") }}</a>
+  </div>
+</form>
+{% endblock %}

@@ -27,8 +27,8 @@ class Setting:
 
 SETTINGS: dict[str, dict[str, Setting]] = {
     "paths": {
-        "data": Setting("data_dir", "The folder with the settings database, your own modules (in `custom`), and "
-                        "measurements that couldn't be written to InfluxDB yet."),
+        "data": Setting("data_dir", "The folder with the settings database, your own modules (in `custom`) "
+                        "and Blueprints (in `blueprints`), and measurements that couldn't be written to InfluxDB yet."),
         "run": Setting("run_dir", "The folder with the socket that the web interface reaches the daemon through."),
         "cache": Setting("cache_dir", "What Mycodo can make again by itself. It can be emptied."),
     },
@@ -98,6 +98,11 @@ class Config:
     @property
     def custom_modules(self) -> Path:
         return self.data_dir / "custom"
+
+    @property
+    def blueprints(self) -> Path:
+        """The user's own Blueprints, a file each. The web server reads and writes them."""
+        return self.data_dir / "blueprints"
 
     @property
     def kept_modules(self) -> Path:

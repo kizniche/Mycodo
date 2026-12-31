@@ -59,6 +59,9 @@ class Option(TypedDict, total=False):
     section: str
     # Folded away on the page
     advanced: bool
+    # Somebody's own, such as an address, an account or the ID of a device of theirs: it stays out of a Blueprint
+    # that's made from the device
+    private: bool
     # Shown only when another option has a value: {"option": id, "equals": value} or {"option": id, "in": [values]}
     # {"option": "mode", "equals": "exact"}, {"option": "mode", "in": [...]}, or for the type of the channel that's
     # chosen in an option {"option": "fan", "types": ["pwm"]}

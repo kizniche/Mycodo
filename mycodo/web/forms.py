@@ -70,6 +70,8 @@ class Pick:
     note: str = ""
     # What it's listed under, for those that aren't there yet
     group: str = ""
+    # The IDs of the options it's for. None: every one it fits
+    only_for: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -344,7 +346,7 @@ def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> 
     kind = option["type"]
     if kind == "channel":
         types = option.get("types")
-        return [pick for pick in picks.channels if not types or pick.type in types]
+        return [pick for pick in picks.channels if (not types or pick.type in types) and _for(option, pick)]
     kinds = option.get("kinds")
     if kind == "method":
         return [pick for pick in picks.methods if not kinds or pick.kind in kinds]
@@ -360,8 +362,14 @@ def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> 
     return [
         pick
         for pick in picks.measurements
-        if (not kinds or pick.kind in kinds) and (not device_kinds or pick.device_kind in device_kinds)
+        if (not kinds or pick.kind in kinds)
+        and (not device_kinds or pick.device_kind in device_kinds)
+        and _for(option, pick)
     ]
+
+
+def _for(option: Mapping[str, Any], pick: Pick) -> bool:
+    return pick.only_for is None or option["id"] in pick.only_for
 
 
 def _pins(option: Mapping[str, Any], value: Any, pins: Mapping[str, Any], device_id: str | None) -> list[Choice]:

@@ -6,7 +6,11 @@ still goes through the same checks as what a user types in (see ``mycodo.service
 """
 
 import ast
+import contextlib
+import os
 import re
+import tempfile
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,11 +29,13 @@ from mycodo.widgets import COLUMNS, ROWS_MOST, WIDGETS
 
 # Characters of a file. A Blueprint of many dashboards has a tenth of it
 FILE_MOST = 500_000
+# Files of one's own that are read
+FILES_MOST = 500
 # What a question can be: an option that's answered the same on every computer. A pin or an address is asked for
 # where the device that has it is set up
 QUESTIONS = frozenset({
     "text", "multiline_text", "integer", "number", "boolean", "select", "multi_select", "duration", "time_of_day",
-    "date", "measurement", "channel", "color",
+    "date", "measurement", "measurement_value", "channel", "color",
 })  # fmt: skip
 # And those of them that ask for a piece of equipment, which can be a new device: by its kind
 EQUIPMENT = {"measurement": DeviceKind.INPUT, "channel": DeviceKind.OUTPUT}
@@ -37,12 +43,25 @@ KINDS = tuple(DeviceKind)
 WIDTH_MOST, HEIGHT_MOST = COLUMNS, 200
 _FILE = {"id", "name", "version", "author", "link", "requires_mycodo", "description", "guide", "needs", "questions"}
 _PART = {"id", "name", "description", "questions", "add", "dashboard", "chosen"}
-_ITEM = {"as", *KINDS, "name", "about", "period", "options", "optional", "try", "if", "in", "list"}
-_WIDGET = {"kind", "name", "width", "options", "if"}
+_ITEM = {
+    "as", *KINDS, "name", "about", "period", "options", "channels", "measurements", "optional", "try", "if", "in",
+    "list",
+}  # fmt: skip
+# What can be set of a channel and of a measurement of a device
+CHANNEL_FIELDS, MEASUREMENT_FIELDS = {"name", "options", "settings"}, {"name", "enabled"}
+_WIDGET = {"kind", "name", "options", "if"}
 _CHANNEL = re.compile(r"[0-9]{1,4}")
 _LINK = re.compile(r"https?://[^\s/]+(/\S*)?")
 # What's somebody's own: it's a question or a setting, and never in the file
-_ADDRESS = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b|[^@\s]{1,200}@[^@\s]{1,200}\.[a-z]{2,}", re.IGNORECASE)
+# Of the kinds 192.168.0.5, 2001:db8::5, 50:c7:bf:00:00:01 and name@example.com
+ADDRESS = re.compile(
+    r"\b\d{1,3}(\.\d{1,3}){3}\b"
+    r"|(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])"
+    r"|(?<![\w:])(?:[23][0-9a-f]{3}|f[cdef][0-9a-f]{2})(?::[0-9a-f]{1,4}){0,6}::"
+    r"|(?<![\w:-])[0-9a-f]{2}(?P<between>[:-])(?:[0-9a-f]{2}(?P=between)){4}[0-9a-f]{2}(?![\w:-])"
+    r"|[^@\s]{1,200}@[^@\s]{1,200}\.[a-z]{2,}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +84,9 @@ class Item:
     # For an Action: the item it's an Action of, and the list there
     parent: str
     action_list: str
+    # What's set of its channels and of its measurements, by the channel's number
+    channels: Mapping[int, Mapping[str, Any]]
+    measurements: Mapping[int, Mapping[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +97,8 @@ class BlueprintWidget:
     width: int
     options: Mapping[str, Any]
     only_if: Mapping[str, Any] | None
+    # Where it is, in a dashboard that isn't made of rows: column, row, width, height
+    place: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +122,12 @@ class Part:
     items: tuple[Item, ...]
     dashboard: str
     rows: tuple[Row, ...]
+    # In place of rows: widgets that each have a place
+    placed: tuple[BlueprintWidget, ...] = ()
+
+    @property
+    def widgets(self) -> list[BlueprintWidget]:
+        return [*(one for row in self.rows for one in row.widgets), *self.placed]
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,17 +174,130 @@ class Blueprint:
         return list(dict.fromkeys(found))
 
 
-class Blueprints:
-    """The Blueprints there are, and what's wrong with the files that aren't one."""
+class CantSave(Exception):
+    """A Blueprint can't be saved or deleted, with why."""
 
-    def __init__(self) -> None:
+
+class IsThere(CantSave):
+    """There's one of one's own with the same id, which would be replaced."""
+
+    def __init__(self, blueprint: Blueprint) -> None:
+        super().__init__(f"There's a Blueprint with the id {blueprint.id} already: {blueprint.name}")
+        self.blueprint = blueprint
+
+
+class Blueprints:
+    """The Blueprints there are, and what's wrong with the files that aren't one.
+
+    :param own: the folder with the user's own. It's looked at each time something is asked, and what changed in it
+        is read again: a file can be put there by hand too.
+    """
+
+    def __init__(self, own: Path | None = None) -> None:
         self._found: dict[str, Blueprint] = {}
-        self.problems: dict[str, list[Problem]] = {}
+        self._problems: dict[str, list[Problem]] = {}
+        self._own, self._lock = own, threading.RLock()
+        # What the folder was when it was read
+        self._was: tuple[tuple[str, int, int], ...] = ()
 
     @classmethod
-    def with_builtin(cls) -> "Blueprints":
-        found = cls()
+    def with_builtin(cls, own: Path | None = None) -> "Blueprints":
+        found = cls(own)
         found.add_directory(Path(mycodo.builtin.__file__).parent / "blueprints", "builtin")
+        return found
+
+    @property
+    def problems(self) -> dict[str, list[Problem]]:
+        """What's wrong with the files that aren't a Blueprint, by the file."""
+        with self._lock:
+            self._look()
+            return dict(self._problems)
+
+    def _files(self) -> list[Path]:
+        if self._own is None:
+            return []
+        try:
+            listed = sorted(one for one in self._own.glob("*.py") if not one.name.startswith(("_", ".")))
+        except OSError:
+            return []
+        return listed[:FILES_MOST]
+
+    def _look(self) -> None:
+        """Read the user's own again when a file was added, changed or taken away."""
+        with self._lock:
+            now, files = [], []
+            for path in self._files():
+                with contextlib.suppress(OSError):
+                    about = path.stat()
+                    now.append((path.name, about.st_mtime_ns, about.st_size))
+                    files.append(path)
+            if tuple(now) == self._was:
+                return
+            read_before = {str(self._own / name) for name, _, _ in self._was} if self._own is not None else set()
+            self._found = {id: one for id, one in self._found.items() if str(one.path) not in read_before}
+            self._problems = {where: found for where, found in self._problems.items() if where not in read_before}
+            for path in files:
+                self.add_file(path)
+            self._was = tuple(now)
+
+    def save(self, text: str, replace: bool = False) -> Blueprint:
+        """Keep a Blueprint of one's own, from the text of its file.
+
+        :param replace: also when there's one with its id, unless that came with Mycodo
+        :raises ModuleLoadError: with everything that's wrong with it
+        """
+        made = read(text, "the file")
+        if self._own is None:
+            raise CantSave("This Mycodo has no folder for Blueprints")
+        with self._lock:
+            before = self.find(made.id)
+            if before is not None and before.source == "builtin":
+                raise CantSave(
+                    f"{made.id} is the id of a Blueprint that comes with Mycodo, {before.name}. Give yours another id"
+                )
+            if before is not None and not replace:
+                raise IsThere(before)
+            if before is None and len(self._files()) >= FILES_MOST:
+                raise CantSave(f"There can be {FILES_MOST} Blueprints of your own at most")
+            path = before.path if before is not None else None
+            number = 1
+            while path is None or (before is None and path.exists()):
+                # Not over a file that's there and can't be read
+                path = self._own / (f"{made.id}.py" if number == 1 else f"{made.id}-{number}.py")
+                number += 1
+            try:
+                self._own.mkdir(parents=True, exist_ok=True)
+                _write(path, text)
+            except OSError as error:
+                raise CantSave(f"It can't be saved: {error}") from None
+            # Its size and time can be those of the one before
+            self._was = tuple((name, 0, 0) for name, _, _ in self._was)
+            self._look()
+            return self._found[made.id]
+
+    def text_of(self, blueprint: Blueprint) -> str:
+        """The text of its file, as it is now."""
+        try:
+            if blueprint.path is None:
+                raise FileNotFoundError("it has none")
+            with blueprint.path.open(encoding="utf-8-sig") as file:
+                return file.read(FILE_MOST)
+        except (OSError, UnicodeDecodeError) as error:
+            raise CantSave(f"The file of {blueprint.name} can't be read: {error}") from None
+
+    def delete(self, blueprint_id: str) -> Blueprint:
+        """Delete one of one's own. What was set up with it stays."""
+        with self._lock:
+            found = self.find(blueprint_id)
+            if found is None:
+                raise CantSave("There's no such Blueprint")
+            if found.path is None or found.source == "builtin":
+                raise CantSave(f"{found.name} comes with Mycodo, and stays")
+            try:
+                found.path.unlink(missing_ok=True)
+            except OSError as error:
+                raise CantSave(f"It can't be deleted: {error}") from None
+            self._look()
         return found
 
     def add_directory(self, directory: Path, source: str) -> None:
@@ -164,13 +307,14 @@ class Blueprints:
 
     def add_file(self, path: Path, source: str = "custom") -> Blueprint | None:
         try:
-            with path.open(encoding="utf-8") as file:
+            # An editor on Windows can put a mark at its beginning
+            with path.open(encoding="utf-8-sig") as file:
                 text = file.read(FILE_MOST + 1)
             return self._add(read(text, str(path), source, path), str(path))
         except ModuleLoadError as error:
-            self.problems[error.where] = error.problems
+            self._problems[error.where] = error.problems
         except (OSError, UnicodeDecodeError) as error:
-            self.problems[str(path)] = [Problem("file", f"The file can't be read: {error}")]
+            self._problems[str(path)] = [Problem("file", f"The file can't be read: {error}")]
         return None
 
     def _add(self, blueprint: Blueprint, where: str) -> Blueprint:
@@ -180,10 +324,27 @@ class Blueprints:
         return blueprint
 
     def find(self, blueprint_id: str) -> Blueprint | None:
-        return self._found.get(blueprint_id)
+        with self._lock:
+            self._look()
+            return self._found.get(blueprint_id)
 
     def all(self) -> list[Blueprint]:
-        return sorted(self._found.values(), key=lambda one: (one.name.casefold(), one.id))
+        with self._lock:
+            self._look()
+            return sorted(self._found.values(), key=lambda one: (one.name.casefold(), one.id))
+
+
+def _write(path: Path, text: str) -> None:
+    """All of a file, or as it was."""
+    descriptor, beside = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".new")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+        os.replace(beside, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(beside)
+        raise
 
 
 def read(text: str, where: str, source: str = "custom", path: Path | None = None) -> Blueprint:
@@ -210,7 +371,7 @@ def _value_of(text: str, where: str) -> Any:
     try:
         tree = ast.parse(text)
     except SyntaxError as error:
-        raise wrong(f"Line {error.lineno}: {error.msg}") from None
+        raise wrong(f"Line {error.lineno}: {error.msg}" if error.lineno else str(error.msg)) from None
     except (ValueError, RecursionError, MemoryError):
         raise wrong("It isn't a file that can be read") from None
     value: ast.expr | None = None
@@ -418,10 +579,37 @@ class _Check:
         ):
             self._wrong(f"{where}.period", "This is a number of seconds, or {'answer': the id of a question}")
         self._options(item.get("options", {}), f"{where}.options")
+        self._of_channels(item.get("channels"), f"{where}.channels", CHANNEL_FIELDS)
+        self._of_channels(item.get("measurements"), f"{where}.measurements", MEASUREMENT_FIELDS)
+        if kind == DeviceKind.ACTION and ("channels" in item or "measurements" in item):
+            self._wrong(where, "An Action has no channels or measurements")
         self._item_now = ""
+
+    def _of_channels(self, given: Any, where: str, names: set[str]) -> None:
+        """What's set of the channels of a device. Whether it can be is known when it's added."""
+        if given is None:
+            return
+        if not isinstance(given, Mapping) or not all(isinstance(one, Mapping) for one in given.values()):
+            self._wrong(where, "This is a dict by the number of the channel: {0: {'name': 'Pump'}}")
+            return
+        for number, settings in given.items():
+            here = f"{where}.{number}"
+            if isinstance(number, bool) or not isinstance(number, int) or not 0 <= number <= 9999:
+                self._wrong(here, "A channel is given by its number")
+            self._known(settings, f"{here}.", names)
+            self._text(settings, "name", f"{here}.name")
+            self._flag(settings, "enabled", f"{here}.enabled")
+            for name in ("options", "settings"):
+                if name in settings:
+                    if settings[name] and set(settings[name]) in ({"answer"}, {"state"}):
+                        self._wrong(f"{here}.{name}", "An answer is for one of these, and not for all of them")
+                    self._options(settings[name], f"{here}.{name}")
 
     def _dashboard(self, dashboard: Any, where: str) -> None:
         if dashboard is None:
+            return
+        if isinstance(dashboard, Mapping) and "widgets" in dashboard:
+            self._placed(dashboard, where)
             return
         rows = dashboard.get("rows") if isinstance(dashboard, Mapping) else None
         if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
@@ -446,15 +634,47 @@ class _Check:
         if sum(row["height"] for row in rows if _whole(row.get("height"), HEIGHT_MOST)) > ROWS_MOST:
             self._wrong(where, f"A dashboard is {ROWS_MOST} rows of the grid high at most")
 
-    def _widget(self, widget: Mapping[str, Any], where: str) -> None:
-        self._known(widget, f"{where}.", _WIDGET)
+    def _placed(self, dashboard: Mapping[str, Any], where: str) -> None:
+        """A dashboard whose widgets each have a place of their own."""
+        self._known(dashboard, f"{where}.", {"name", "widgets"})
+        self._text(dashboard, "name", f"{where}.name")
+        widgets = dashboard["widgets"]
+        if not isinstance(widgets, list) or not widgets or not all(isinstance(one, Mapping) for one in widgets):
+            self._wrong(f"{where}.widgets", "widgets is a list of dicts, each with its kind and its place")
+            return
+        taken: set[tuple[int, int]] = set()
+        for index, widget in enumerate(widgets):
+            here = f"{where}.widgets[{index}]"
+            self._widget(widget, here, "place")
+            place = widget.get("place")
+            whole = isinstance(place, list | tuple) and len(place) == 4
+            if not whole or not all(isinstance(one, int) and not isinstance(one, bool) for one in place):
+                self._wrong(f"{here}.place", "This is [column, row, width, height], in columns and rows of the grid")
+                continue
+            x, y, wide, high = place
+            if min(x, y) < 0 or min(wide, high) < 1 or x + wide > COLUMNS or y + high > ROWS_MOST:
+                self._wrong(f"{here}.place", f"The grid has {COLUMNS} columns and {ROWS_MOST} rows, counted from 0")
+                continue
+            covers = {(column, row) for column in range(x, x + wide) for row in range(y, y + high)}
+            if covers & taken:
+                self._wrong(f"{here}.place", "Another widget is there already")
+                return
+            taken |= covers
+
+    def _widget(self, widget: Mapping[str, Any], where: str, size: str = "width") -> None:
+        self._known(widget, f"{where}.", {*_WIDGET, size})
         if widget.get("kind") not in WIDGETS:
             self._wrong(f"{where}.kind", f"There's no such widget. The kinds: {', '.join(sorted(WIDGETS))}")
         self._text(widget, "name", f"{where}.name")
         if not _whole(widget.get("width", 1), WIDTH_MOST):
             self._wrong(f"{where}.width", f"This is its share of the row: a whole number up to {WIDTH_MOST}")
         self._condition(widget.get("if"), f"{where}.if")
-        self._options(widget.get("options", {}), f"{where}.options")
+        options, kind = widget.get("options", {}), WIDGETS.get(str(widget.get("kind")))
+        self._options(options, f"{where}.options")
+        if kind is not None and isinstance(options, Mapping):
+            known = [str(one["id"]) for one in kind.options]
+            for name in options.keys() - set(known):
+                self._wrong(f"{where}.options.{name}", f"This widget has no such option. It has: {', '.join(known)}")
 
     def _condition(self, condition: Any, where: str) -> None:
         if condition is None:
@@ -484,17 +704,29 @@ class _Check:
         waiting: list[tuple[str, Any]] = [(f"{where}.{name}", value) for name, value in options.items()]
         while waiting:
             here, value = waiting.pop()
-            if isinstance(value, str) and _ADDRESS.search(value):
+            if isinstance(value, str) and ADDRESS.search(value):
                 self._wrong(here, "An address of somebody's own isn't put into a Blueprint: ask for it")
             elif isinstance(value, Mapping):
                 if "answer" in value:
                     self._answer(value, here)
+                elif set(value) == {"state"}:
+                    self._state(value["state"], here)
                 elif (reference := referred(value)) is not None:
                     self._refer(*reference, here)
                 else:
                     waiting += [(f"{here}.{name}", one) for name, one in value.items()]
             elif isinstance(value, list | tuple):
                 waiting += [(f"{here}.{index}", one) for index, one in enumerate(value)]
+
+    def _state(self, name: Any, where: str) -> None:
+        """What an Output's channel is at: of one that's asked for, or of an Output of this file."""
+        question = self._questions.get(str(name))
+        if question is None:
+            self._refer("channel", str(name), where)
+        elif question.get("type") != "channel":
+            self._wrong(where, "This is {'state': the id of a question for a channel, or relays.0}")
+        else:
+            self._in_reach(str(name), where)
 
     def _refer(self, target: str, name: str, where: str) -> None:
         item, dot, channel = name.partition(".")
@@ -575,6 +807,12 @@ def _part_of(part: Mapping[str, Any]) -> Part:
             )
             for row in dashboard.get("rows", ())
         ),
+        placed=tuple(
+            BlueprintWidget(
+                one["kind"], one.get("name", ""), 1, one.get("options", {}), one.get("if"), tuple(one["place"])
+            )
+            for one in dashboard.get("widgets", ())
+        ),
     )
 
 
@@ -593,4 +831,6 @@ def _item_of(item: Mapping[str, Any]) -> Item:
         only_if=item.get("if"),
         parent=item.get("in", ""),
         action_list=item.get("list", ""),
+        channels=item.get("channels") or {},
+        measurements=item.get("measurements") or {},
     )

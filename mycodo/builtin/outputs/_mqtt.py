@@ -19,6 +19,7 @@ BROKER: list[Option] = [
     {
         "id": "host",
         "type": "text",
+        "private": True,
         "label": "Broker",
         "default": "localhost",
         "required": True,
@@ -66,6 +67,7 @@ CONNECTION: list[Option] = [
     {
         "id": "tls_ca",
         "type": "text",
+        "private": True,
         "label": "CA certificate",
         "section": "Connection",
         "max_length": 500,
@@ -94,6 +96,7 @@ CONNECTION: list[Option] = [
     {
         "id": "client_id",
         "type": "text",
+        "private": True,
         "label": "Client ID",
         "section": "Connection",
         "max_length": 100,
@@ -143,6 +146,7 @@ DELIVERY: list[Option] = [
     {
         "id": "username",
         "type": "text",
+        "private": True,
         "label": "Username",
         "section": "Login",
         "max_length": 254,

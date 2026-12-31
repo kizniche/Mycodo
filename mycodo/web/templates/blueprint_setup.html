@@ -6,7 +6,7 @@
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
 {% if info.draft is not none %}
-<p class="notice">{{ _("More parts were begun, and aren't added yet.") }} <a href="{{ here }}/questions">{{ _("Go on") }}</a></p>
+<p class="notice">{{ _("Another piece of hardware is being chosen for it.") if info.changing else _("More parts were begun, and aren't added yet.") }} <a href="{{ here }}/questions">{{ _("Go on") }}</a></p>
 {% endif %}
 <div class="bar">
   {% if idle and may_run %}
@@ -21,6 +21,23 @@
     {% include "partials/blueprint_pieces.html" %}
   </tbody></table>
 </section>
+{% if equipment %}
+<section class="card flush">
+  <div class="padded">
+    <h2>{{ _("Hardware") }}</h2>
+    <p class="muted">{{ _("Change one here, and everything of this setup that uses it uses the new one: its devices, their Actions and its dashboards.") }}</p>
+  </div>
+  <table class="list"><tbody>
+    {% for one in equipment %}
+    <tr>
+      <td>{{ one.question.label }}</td>
+      <td>{% if one.device %}{{ called.get(only(one.value), one.device.name) }}{% else %}<span class="bad-text">{{ _("It was deleted") }}</span>{% endif %}</td>
+      <td class="actions">{% if may_edit and info.draft is none %}<form method="post" action="{{ here }}/swap"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ one.question.id }}"><button type="submit">{{ _("Change…") }}</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
 {% if left and may_edit and info.draft is none %}
 <form class="card form" method="post" action="{{ here }}/more">
   <h2>{{ _("More of it") }}</h2>

@@ -7,7 +7,7 @@ import pytest
 from mycodo.db.models import DeviceKind
 from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import InvalidOptions, Registry
-from mycodo.registry.blueprints import Blueprints, read
+from mycodo.registry.blueprints import EQUIPMENT, Blueprints, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services import setups as limits
 from mycodo.services.devices import NotAllowed
@@ -573,6 +573,11 @@ def test_each_that_comes_with_mycodo_with_everything_and_with_one_thing_left_out
     started = setups.begin(blueprint)
     parts = [part.id for part in setups.blueprint(blueprint).parts]
     setups.answer(started.id, parts=parts)
+    # Something new for each question that asks for equipment
+    for question in setups.look(started.id).questions:
+        if question["type"] in EQUIPMENT and question.get("required"):
+            new = setups.offered(question)[0]
+            setups.answer(started.id, answers={question["id"]: {"new": new.module, "channel": new.channel}})
     names = [one.name for one in setups.look(started.id).devices if one.optional]
     for name in names:
         setups.answer(started.id, devices={name: {"take": "leave_out"}})

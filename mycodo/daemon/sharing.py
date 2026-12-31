@@ -147,12 +147,15 @@ class Sharing:
         """
         self._find, self._publish, self._clock_is_right = find, publish, clock_is_right
         self._shares: dict[str, _Share] = {}
+        # The Outputs whose channels are known, also those that only give amounts
+        self._known: set[str] = set()
         self._stopped = False
 
     # What there is
 
     def know(self, device: DeviceInfo) -> None:
         """Take up an Output's channels with their settings, active or not."""
+        self._known.add(device.id)
         there = set()
         for channel in device.channels:
             if channel.type not in ("on_off", "pwm"):
@@ -184,8 +187,12 @@ class Sharing:
 
     def forget(self, device_id: str) -> None:
         """An Output that was deleted."""
+        self._known.discard(device_id)
         for share in self._of(device_id):
             self._forget(share)
+
+    def knows(self, device_id: str) -> bool:
+        return device_id in self._known
 
     def _forget(self, share: _Share) -> None:
         del self._shares[share.channel_id]

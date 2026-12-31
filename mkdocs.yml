@@ -72,6 +72,7 @@ nav:
     - Starting, stopping and failing: understand/running.md
     - Dashboards: understand/dashboards.md
     - Blueprints: understand/blueprints.md
+    - Writing a Blueprint: understand/blueprint-file.md
     - Notifications: understand/notifications.md
     - Updating Mycodo, and going back: understand/updating.md
     - Holding a setpoint: understand/holding.md

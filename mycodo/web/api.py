@@ -1403,13 +1403,15 @@ def create_api(
         return GroupDeleted(name=gone.name, after=gone.after, devices=list(gone.devices))
 
     # Here, since that file takes what a request sends as this one does
+    from mycodo.services.making import BlueprintMaker
     from mycodo.web.api_blueprints import add_blueprints
     from mycodo.web.api_dashboards import add_dashboards
     from mycodo.web.api_methods import add_methods
 
     add_methods(api, methods, daemon, user_of, ApiError)
     add_dashboards(api, dashboards, devices, registry, store, user_of, ApiError)
-    add_blueprints(api, setups, devices, registry, daemon, user_of, ApiError, arranged)
+    maker = BlueprintMaker(registry, devices, dashboards)
+    add_blueprints(api, setups, maker, devices, registry, daemon, user_of, ApiError, arranged)
     return api
 
 

@@ -49,8 +49,9 @@ def test_buttons_that_do_the_same_have_the_same_colour():
     """Green adds, saves or activates, red deletes for good, and the rest are plain."""
     # What isn't named for what it does, and a group's deletion, which Undo takes back
     green = {"Log in", "Create the Admin", "Change password", "Make a key", "Make a copy", "Lay it over"}
-    green |= {"Update…", "Update Mycodo", "Go back"}
-    plain = {"Delete group"}
+    green |= {"Update…", "Update Mycodo", "Go back", "Change it"}
+    # And what only leads to the page that saves
+    plain = {"Delete group", "Save as a Blueprint"}
     seen = 0
     for file in sorted(TEMPLATES.rglob("*.html")):
         text = file.read_text("utf-8")
@@ -63,7 +64,7 @@ def test_buttons_that_do_the_same_have_the_same_colour():
                 if label in ("On", "Off"):
                     continue
                 wanted = "plain"
-                if label in green or label.split()[0] in ("Add", "Save", "Activate"):
+                if label in green or (label not in plain and label.split()[0] in ("Add", "Save", "Activate")):
                     wanted = "primary"
                 elif label not in plain and label.startswith("Delete"):
                     wanted = "danger"

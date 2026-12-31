@@ -15,6 +15,14 @@ This is the best one to begin with, because it needs no sensor at all. It keeps 
 5. Press **Add all of it**, and then **Activate all of it**.
 6. **Open its dashboard**. The gauges show a value within a minute, and the graphs fill as time goes by.
 
+## Keep a Temperature
+
+This is a small one for something you'd actually build: a terrarium, a fermenter, a germination mat, a fridge. You tell it what measures the temperature, what heats or cools, and which temperature you want, and it adds the Function that connects them and a dashboard.
+
+It asks how closely the temperature should be held. A thermostat switches when it's too far off, needs no tuning, and is the right choice for most things. A PID gets closer, but you'll have to tune it. [Holding a setpoint](holding.md) explains the difference.
+
+If you're cooling with a compressor, open the page of that Output afterwards and set **Shortest time off** to a few minutes, because a compressor doesn't like to be switched on again right after it stopped.
+
 ## Before anything is added
 
 The page that lists what a Blueprint would add is where you make it fit your setup:
@@ -30,11 +38,41 @@ Then it's all or nothing: either everything on the page is added, or nothing is 
 
 ## Your own hardware
 
-A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds.
+A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds. A sensor or an output with several channels can answer more than one question, so a board with four relays only has to be added once.
+
+### Changing it later
+
+Sensors break, and sometimes you find a better one. On the page of a setup, **Hardware** lists what each question was answered with. Press **Change…**, choose another one you have or a new one, and you see everything that would use it from then on: the devices of the setup, their Actions, and the widgets on its dashboards. A Function you already had, and chose to have the setup use, is among them and marked as such. **Change it** changes all of that at once, or nothing if something is in the way.
+
+You can have the old device deleted along with it, as long as nothing else uses it and it has no Actions of its own. What it recorded remains stored, but a graph that shows the new sensor starts where the new sensor did. A new device isn't active until you activate it.
+
+Only what belongs to the setup changes. If something that isn't part of it uses the old sensor too, such as a Function you added on your own, it goes on doing so, and the page tells you about it. The same goes for an Output that's never on together with another one: that isn't carried over to the new Output, so set it there before you activate it.
+
+If you gave the same sensor as the answer to two questions, changing it for one changes it for both, because Mycodo can't tell which of the two a graph was meant for.
+
+Change a sensor before you delete it, if you can. If it's gone already, **Change…** still works: Mycodo looks up in the Blueprint what the sensor was used for, and fills in what has been empty since. Where that isn't clear, for example with two empty gauges that look the same, the page names them and you choose the measurement yourself. The same goes for a line, a condition, or a widget that you've changed since you set it up.
 
 ## Parts
 
 A Blueprint for something larger can have several parts, each with a dashboard of its own, so you can take only the ones you need. Questions that concern all of them are asked once. You can add the others at any time on the page of the setup, under **More of it**, and your earlier answers are used again.
+
+## Files from others
+
+A Blueprint is a single file, so it's easy to pass on. **Import a file**, at the top of **Blueprints**, takes one from your computer or as text you've pasted. It's checked before it's saved, and an error is shown with the place it's in.
+
+You don't have to trust it the way you'd have to trust a module, because the file is only read and never run. It can't contain code either. If a Blueprint uses a Function that runs Python code, for example, the code is left for you to write. What it does decide is which devices are added and how they're set, so look at the page that lists them before you add anything, as you would with your own.
+
+A Blueprint can use a module that you don't have. It names the module, and you can set up the Blueprint once you've [added it](modules.md).
+
+Select a Blueprint in the list to see what it asks and what it adds, and to **Download** its file. One of your own can also be changed there with **Edit the file**, or deleted. Neither has an effect on what you've already set up with it. If you give a file another `id` while you edit it, it's saved as a second Blueprint, and the first remains. The files are in `/var/lib/mycodo/blueprints`, if you'd like to back them up or edit them there.
+
+### Saving your own setup
+
+If you've built something that works well, others may want it too, or you may want a second one. **Save as a Blueprint** makes a file from devices and dashboards you have. You'll find it on **Blueprints**, and next to each group under **Arrange**, where the devices of that group are already ticked.
+
+For every sensor and output, you choose whether the file should ask for it or add the same one again. Asking is usually best: whoever uses the file may not have your sensor, but they'll have one that measures the same.
+
+The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](blueprint-file.md) explains the format.
 
 ## Changing and removing it
 

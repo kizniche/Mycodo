@@ -55,6 +55,7 @@
       <button type="submit" data-focus="rename-{{ group.id }}">{{ _("Rename") }}</button>
     </form>
     {{ mover("/devices/groups/" ~ group.id ~ "/move", group.id, part.up, part.down, group.name) }}
+    <a class="button" href="/blueprints/make?group={{ group.id }}" title="{{ _('Make a file from this group, to set up the same again or to share') }}">{{ _("Save as a Blueprint") }}</a>
     <form method="post" action="/devices/groups/{{ group.id }}/delete" data-arranges>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="back" value="{{ here }}">

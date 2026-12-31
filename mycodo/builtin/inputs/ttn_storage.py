@@ -76,6 +76,7 @@ MODULE: InputModule = {
         {
             "id": "host",
             "type": "text",
+            "private": True,
             "label": "Server",
             "required": True,
             "max_length": 253,
@@ -86,6 +87,7 @@ MODULE: InputModule = {
         {
             "id": "application",
             "type": "text",
+            "private": True,
             "label": "Application ID",
             "required": True,
             "max_length": 100,
@@ -94,6 +96,7 @@ MODULE: InputModule = {
         {
             "id": "device",
             "type": "text",
+            "private": True,
             "label": "End device ID",
             "required": True,
             "max_length": 100,

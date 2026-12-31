@@ -13,7 +13,7 @@ import json
 import logging
 import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, NoReturn
 
@@ -24,11 +24,25 @@ from mycodo.db import Database, DeviceKind, Setup, SetupPiece
 from mycodo.db.base import utcnow
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
-from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Row, referred
+from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Part, Row, referred
 from mycodo.registry.options import REFERENCES
-from mycodo.services.dashboards import DashboardInfo, DashboardService
-from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, InUse, NotAllowed, NotFound, ServiceError, Use
-from mycodo.widgets import COLUMNS
+from mycodo.services import refill
+from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
+from mycodo.services.devices import (
+    NAME_MAX,
+    NEVER_WITH,
+    ChannelInfo,
+    DeviceInfo,
+    DeviceService,
+    InUse,
+    NotAllowed,
+    NotFound,
+    ServiceError,
+    Use,
+    measured_on,
+    state_of,
+)
+from mycodo.widgets import COLUMNS, WIDGETS
 
 # What becomes of something a Blueprint would add
 ADD, USE, OUT, THERE = "add", "use", "leave_out", "there"
@@ -79,6 +93,11 @@ class SetupInfo:
         """The parts that are there."""
         return list(self.answers.get("parts", ())) if self.added_at else []
 
+    @property
+    def changing(self) -> str:
+        """The question whose piece of equipment is being changed, if one is."""
+        return str((self.draft or {}).get("swap", ""))
+
 
 @dataclass(frozen=True, slots=True)
 class New:
@@ -121,6 +140,9 @@ class Planned:
     can_be_tried: bool = False
     # What came of trying it with these options: {"works": True, "said": ...}. None: it wasn't tried
     tried: Mapping[str, Any] | None = None
+    # What's set of its channels and measurements, by the channel's number
+    channels: dict[int, dict[str, Any]] = field(default_factory=dict)
+    measurements: dict[int, dict[str, Any]] = field(default_factory=dict)
     # The device that's used in its place, and those that could be
     device: DeviceInfo | None = None
     instead: list[DeviceInfo] = field(default_factory=list)
@@ -147,6 +169,43 @@ class PlannedDashboard:
     widgets: tuple[PlannedWidget, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class Held:
+    """What a question for equipment was answered with, in a setup that's there."""
+
+    question: Mapping[str, Any]
+    # {"measurement": id} or {"channel": id}
+    value: Mapping[str, str]
+    # The device it's of. None: it was deleted
+    device: DeviceInfo | None
+
+
+@dataclass
+class Swap:
+    """Another piece of equipment for a setup that's there."""
+
+    held: Held
+    # What of the setup uses the one there is now, and will use the new one
+    uses: list[Use] = field(default_factory=list)
+    # What else uses the device there is now: it goes on doing so
+    others: list[Use] = field(default_factory=list)
+    # The devices of the first list that were there before the setup
+    before: set[str] = field(default_factory=set)
+    # The names of the Outputs the one there is now is never on together with, and of its Actions: the new one has
+    # neither
+    apart: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
+    # When it was deleted: what's empty since, by the kind and id of what it's an option of, and the names of what
+    # may be, but can't be told apart
+    gaps: dict[tuple[str, str], list[refill.Gap]] = field(default_factory=dict)
+    unclear: list[str] = field(default_factory=list)
+    # The lists it's put into again, though a user can have taken it out of them before
+    put_back: list[str] = field(default_factory=list)
+    # Whether that device can be deleted with it, and whether it is
+    can_go: bool = False
+    goes: bool = False
+
+
 @dataclass
 class Plan:
     """What follows from a Blueprint and the answers."""
@@ -161,6 +220,8 @@ class Plan:
     # What's wrong with an answer, by the question. And with all of it
     errors: dict[str, str] = field(default_factory=dict)
     problem: str = ""
+    # For another piece of equipment only: nothing else is added then
+    swap: Swap | None = None
 
     @property
     def problems(self) -> dict[str, str]:
@@ -287,6 +348,35 @@ class SetupService:
             session.flush()
             return _info(row)
 
+    def equipment(self, info: SetupInfo) -> list[Held]:
+        """What the questions for equipment were answered with, of a setup that's there."""
+        blueprint = self.blueprints.find(info.blueprint_id)
+        if blueprint is None or not info.added_at:
+            return []
+        answers, by_id = _known(info), dict[str, DeviceInfo]()
+        for device in self._devices.all():
+            by_id |= dict.fromkeys((one.id for one in device.channels), device)
+            by_id |= dict.fromkeys((one.id for one in device.measurements), device)
+        return [
+            Held(one, value, by_id.get(str(next(iter(value.values())))))
+            for one in blueprint.questions_of(info.parts)
+            if one["type"] in EQUIPMENT and (value := answers.get(one["id"]))
+        ]
+
+    def begin_swap(self, setup_id: str, question: str) -> SetupInfo:
+        """Choose another piece of equipment for a setup that's there: a draft with this one question."""
+        info = self.get(setup_id)
+        if question not in {str(one.question["id"]) for one in self.equipment(info)}:
+            raise NotFound("There's nothing here that can be changed")
+        with self._database.write() as session:
+            row = self._row(session, setup_id)
+            if row.draft is not None and row.draft.get("swap") != question:
+                raise ServiceError("Something else was begun with this and isn't finished: go on with it or discard it")
+            if row.draft is None:
+                row.draft = {"swap": question}
+            session.flush()
+            return _info(row)
+
     def answer(
         self,
         setup_id: str,
@@ -295,11 +385,14 @@ class SetupService:
         parts: Sequence[str] | None = None,
         answers: Mapping[str, Any] | None = None,
         devices: Mapping[str, Mapping[str, Any] | None] | None = None,
+        goes: bool | None = None,
     ) -> SetupInfo:
         """Keep some answers, and leave the rest as it is. They're checked by ``look()``.
 
         :param answers: by the question. A new device for one that asks for equipment is
-            {"new": module, "channel": number}
+            {"new": module, "channel": number}. Another of what that one measures or switches, for a question
+            besides: {"with": the question it was chosen for, "channel": number}
+        :param goes: for another piece of equipment: whether the one there was is deleted
         :param devices: what's chosen for a device, by its name in the file: "take", "device", "options", "name" and
             "tried", of which those that aren't given stay. None: as it was at the beginning
         """
@@ -313,7 +406,9 @@ class SetupService:
                 draft["name"] = _name(name)
                 if row.added_at is None:
                     row.name = draft["name"]
-            if parts is not None:
+            if goes is not None and "swap" in draft:
+                draft["goes"] = goes
+            if parts is not None and "swap" not in draft:
                 there = _info(row).parts
                 draft["parts"] = [part.id for part in blueprint.parts if part.id in parts and part.id not in there]
             if answers is not None:
@@ -395,6 +490,19 @@ class SetupService:
                 found.append(New(module.id, one["channel"], f"{module.name}, {own}" if own else module.name))
         return found
 
+    def offered_with(self, plan: Plan, question: Mapping[str, Any]) -> list[tuple[str, New]]:
+        """What the new devices that were chosen for other questions could be for this one too, each with that
+        question: a sensor for the temperature often has the humidity."""
+        found = []
+        for other in plan.questions:
+            answer = plan.answers.get(str(other["id"]))
+            if other["id"] == question["id"] or other["type"] != question["type"]:
+                continue
+            if isinstance(answer, Mapping) and "new" in answer:
+                fitting = [one for one in self.offered(question) if one.module == answer["new"]]
+                found += [(str(other["id"]), one) for one in fitting if one.channel != answer.get("channel")]
+        return found
+
     def look(self, setup_id: str, edit_code: bool = False) -> Plan:
         """What would be added with the answers so far, and what's in the way. Nothing is."""
         plans = []
@@ -418,7 +526,13 @@ class SetupService:
     def add(self, setup_id: str, edit_code: bool = False) -> SetupInfo:
         """Add all of it: its devices, not active yet, and its dashboards. Raises CantAdd, and nothing is then."""
 
-        def do() -> SetupInfo:
+        return self.add_or_swap(setup_id, edit_code)[0]
+
+    def add_or_swap(self, setup_id: str, edit_code: bool = False) -> tuple[SetupInfo, list[str]]:
+        """The same, or have it use another piece of equipment. Gives the devices that were there and are changed
+        or deleted too: the daemon is told of them, those that use something before what they used."""
+
+        def do() -> tuple[SetupInfo, list[str]]:
             info = self.get(setup_id)
             if info.draft is None:
                 raise ServiceError("This has been added already")
@@ -427,12 +541,19 @@ class SetupService:
                 self._add(plan, info, edit_code)
             if plan.problems:
                 raise CantAdd(plan.problems)
-            return self.get(setup_id)
+            changed: list[str] = []
+            if plan.swap is not None:
+                changed = [use.owner_id for use in plan.swap.uses if use.owner_kind == "device"]
+                if plan.swap.goes and plan.swap.held.device is not None:
+                    changed.append(plan.swap.held.device.id)
+            return self.get(setup_id), list(dict.fromkeys(changed))
 
         return self._devices.together(do)
 
     def _plan(self, info: SetupInfo) -> Plan:
         blueprint, draft = self.blueprint(info.blueprint_id), dict(info.draft or {})
+        if "swap" in draft:
+            return self._plan_swap(info, blueprint, draft)
         parts = [part.id for part in blueprint.parts if part.id in draft.get("parts", ())]
         known = info.answers.get("answers", {})
         # What's for all parts and was answered isn't asked again. What was left empty is: this part can need it
@@ -445,6 +566,91 @@ class SetupService:
             if not parts:
                 plan.problem = "Choose at least one of its parts"
             return _Planner(self, plan, info, everything, draft.get("devices", {})).make()
+
+    def _plan_swap(self, info: SetupInfo, blueprint: Blueprint, draft: Mapping[str, Any]) -> Plan:
+        name = str(draft["swap"])
+        held = next((one for one in self.equipment(info) if one.question["id"] == name), None)
+        if held is None:
+            raise ServiceError("What was to be changed isn't there any more: discard this")
+        question = {key: one for key, one in held.question.items() if key != "show_if"} | {"required": True}
+        plan = Plan(blueprint, info.name, [], [question], {}, swap=self._swap(info, held, bool(draft.get("goes"))))
+        with _of_its_file(blueprint.id):
+            given = {key: one for key, one in draft.get("answers", {}).items() if key == name}
+            plan.answers, plan.errors = _answers([question], given)
+            return _Planner(self, plan, info, [question], draft.get("devices", {})).make()
+
+    def _swap(self, info: SetupInfo, held: Held, goes: bool) -> Swap:
+        """What uses a piece of equipment: what's of the setup, and the rest."""
+        swap = Swap(held)
+        swap.before = {str(one.device_id) for one in info.pieces if one.device_id and not one.added}
+        if held.device is None:
+            self._look_for_gaps(info, swap)
+            return swap
+        family = {str(one.device_id) for one in info.pieces if one.device_id}
+        family |= {one.id for one in self._devices.all() if one.parent_id in family}
+        widgets = {widget.id for board in self.dashboards_of(info) for widget in self._widgets_of(board.id)}
+        held_ids = {next(iter(one.values())) for one, _ in self._places(held, held.value)}
+        for use in self._devices.used_by(held.device.id):
+            own = use.owner_id in (family if use.owner_kind == "device" else widgets)
+            if use.option == NEVER_WITH and use.target_id in held_ids:
+                swap.apart += [use.owner_name] if use.owner_name not in swap.apart else []
+            else:
+                goes_by = own and use.target_id in held_ids and use.option != NEVER_WITH
+                (swap.uses if goes_by else swap.others).append(use)
+        # They would be deleted with it, and nothing else names them
+        swap.actions = [one.name for one in self._devices.all(parent_id=held.device.id)]
+        piece = next((one for one in info.pieces if one.device_id == held.device.id), None)
+        needed = swap.others or swap.apart or swap.actions
+        swap.can_go = piece is not None and piece.added and not needed
+        swap.goes = swap.can_go and goes
+        return swap
+
+    def _look_for_gaps(self, info: SetupInfo, swap: Swap) -> None:
+        """What has nothing chosen since a piece of equipment was deleted, by how the Blueprint's file had it. What
+        isn't clear by that is named."""
+        blueprint, there = self.blueprint(info.blueprint_id), self.there(info)
+        every, questions = self.equipment(info), blueprint.questions_of(info.parts)
+        # The same equipment can be the answer to several, and is wanted under the name of the first
+        named = [(str(one.question["id"]), one.value) for one in every if one.device is None]
+        deleted = {name: next(first for first, of in named if of == value) for name, value in named}
+        these = {str(one.question["id"]) for one in every if one.value == swap.held.value}
+        target = str(swap.held.question["type"])
+        plan = Plan(blueprint, info.name, list(info.parts), questions, _known(info))
+        with _of_its_file(blueprint.id):
+            items, shown = _Planner(self, plan, info, questions, {}, deleted).as_it_was()
+
+        def note(kind: str, id: str, name: str, said: Any, now: Any) -> list[refill.Gap]:
+            found = refill.missing(said, now)
+            gaps = [one for one in found.gaps if one.wanted.question in these]
+            if gaps:
+                swap.gaps[kind, id] = gaps
+                swap.uses += [Use(kind, id, name, one.path, target, "") for one in gaps]
+            if found.unclear & these:
+                swap.unclear.append(name)
+            return gaps
+
+        for name, options in items.items():
+            device = there[name]
+            module = self.module(device.kind, device.module)
+            labels = {str(one["id"]): str(one.get("label", one["id"])) for one in module.options} if module else {}
+            # The file can have been changed since, and set one that there isn't
+            options = {id: one for id, one in options.items() if id in labels}
+            for gap in note("device", device.id, device.name, options, device.options):
+                if gap.taken_out:
+                    option = gap.path.partition(".")[0]
+                    swap.put_back.append(f"{device.name}: {labels.get(option, option)}")
+        for board in self.dashboards_of(info):
+            part = next(one.part for one in info.pieces if one.dashboard_id == board.id)
+            widgets = self._widgets_of(board.id)
+            now = [{"kind": one.kind, "name": one.name, "options": one.options} for one in widgets]
+            pairs, unclear = refill.paired(shown.get(part, []), now, "kind")
+            for said, index in pairs:
+                widget = widgets[index]
+                note("widget", widget.id, _shown_as(widget, board), said["options"], widget.options)
+            swap.unclear += [_shown_as(widgets[index], board) for index, of in unclear.items() if of & these]
+
+    def _widgets_of(self, dashboard_id: str) -> Sequence[Any]:
+        return self._dashboards.get(dashboard_id).widgets
 
     # Adding it
 
@@ -477,7 +683,7 @@ class SetupService:
                 )
                 if one.period is not None:
                     device = self._devices.update(device.id, period=one.period)
-                made[one.name] = device
+                made[one.name] = self._settle(device, one, made)
             except InvalidOptions as error:
                 one.problem, one.errors = _in_words(error, one.module), dict(error.errors)
             except (ServiceError, _LeftOut) as error:
@@ -493,8 +699,141 @@ class SetupService:
             except (InvalidOptions, ServiceError, _LeftOut) as error:
                 if not plan.problems:
                     plan.problem = f"The dashboard {board.name} can't be added: {error}"
-        if info is not None and not plan.problems:
+        if plan.swap is not None and not plan.problems:
+            self._have_it_use(plan, plan.swap, info, made)
+        elif info is not None and not plan.problems:
             self._keep(plan, info, group, made, boards)
+
+    def _settle(self, device: DeviceInfo, planned: Planned, made: Mapping[str, DeviceInfo]) -> DeviceInfo:
+        """Set what's to be set of the channels and measurements of a device that was just added."""
+        channels = {one.number: one for one in device.channels}
+        for number, given in planned.channels.items():
+            if number not in channels:
+                raise _LeftOut(f"It has no channel {number}")
+            changes = _settled(given, made)
+            if "options" in changes:
+                changes["options"] = {**channels[number].options, **changes["options"]}
+            device = self._devices.update_channel(channels[number].id, **changes)
+        for number, given in planned.measurements.items():
+            measurement = measured_on(device, number)
+            if measurement is None:
+                raise _LeftOut(f"It measures nothing on channel {number}")
+            device = self._devices.update_measurement(measurement.id, **given)
+        return device
+
+    def _have_it_use(self, plan: Plan, swap: Swap, info: SetupInfo | None, made: Mapping[str, DeviceInfo]) -> None:
+        """Put the new piece of equipment where the setup has the one before."""
+        name, before = str(swap.held.question["id"]), dict(swap.held.value)
+        chosen = plan.answers[name]
+        if "new" in chosen:
+            stands = Stands(swap.held.question["type"], name, int(chosen["channel"]), _kinds(swap.held.question))
+            chosen = _settled(stands, made)
+        if chosen == before:
+            plan.errors[name] = "This is the one it uses now"
+            return
+        if wrong := self._cant_be(swap, chosen):
+            plan.errors[name] = wrong
+            return
+        places, state = self._places(swap.held, chosen), None
+        if swap.gaps and "channel" in chosen:
+            new = self._devices.device_of_channel(chosen["channel"])
+            recorded = state_of(new, next(one for one in new.channels if one.id == chosen["channel"]))
+            state = {"measurement": recorded.id} if recorded is not None else None
+        for owner_kind, owner_id in dict.fromkeys((use.owner_kind, use.owner_id) for use in swap.uses):
+            called = next(use.owner_name for use in swap.uses if use.owner_id == owner_id)
+            try:
+                if owner_kind == "device":
+                    device = self._devices.get(owner_id)
+                    if not device.options_valid:
+                        raise ServiceError("its settings have to be saved on its own page first")
+                    options = _with(device.options, places)
+                    options = refill.fill(options, swap.gaps.get((owner_kind, owner_id), ()), chosen, state)
+                    self._devices.update(owner_id, options=options)
+                else:
+                    options = _with(self._dashboards.widget(owner_id).options, places)
+                    options = refill.fill(options, swap.gaps.get((owner_kind, owner_id), ()), chosen, state)
+                    # What it lacks for another one that was deleted, it goes on lacking
+                    self._dashboards.update_widget(owner_id, options=options, may_lack=bool(swap.gaps))
+            except InvalidOptions as error:
+                plan.problem = f"{called} can't use it: {'; '.join(error.errors.values())}"
+                return
+            except ServiceError as error:
+                plan.problem = f"{called} can't use it: {error}"
+                return
+        if info is not None:
+            self._keep_swap(plan, swap, info, made, chosen)
+
+    def _places(self, held: Held, chosen: Mapping[str, str]) -> list[tuple[dict[str, str], dict[str, str]]]:
+        """What's put in the place of what: with a channel goes the measurement that records its state."""
+        found = [(dict(held.value), dict(chosen))]
+        if held.device is not None and "channel" in chosen:
+            new = self._devices.device_of_channel(chosen["channel"])
+            pairs = [
+                next((state_of(device, one) for one in device.channels if one.id == channel_id), None)
+                for device, channel_id in ((held.device, held.value["channel"]), (new, chosen["channel"]))
+            ]
+            if pairs[0] is not None and pairs[1] is not None:
+                found.append(({"measurement": pairs[0].id}, {"measurement": pairs[1].id}))
+        return found
+
+    def _cant_be(self, swap: Swap, chosen: Mapping[str, str]) -> str:
+        """Why something can't be in the place of the equipment there is, or nothing."""
+        question, now = swap.held.question, swap.held.device
+        ((target, chosen_id),) = chosen.items()
+        try:
+            if target == "channel":
+                device = self._devices.device_of_channel(chosen_id)
+                channel = next(one for one in device.channels if one.id == chosen_id)
+                types = question.get("types") or ()
+                if device.kind != DeviceKind.OUTPUT or (types and channel.type not in types):
+                    return f"This has to be a channel of the type {' or '.join(types)}"
+                return ""
+            device = self._devices.device_of_measurement(chosen_id)
+        except NotFound:
+            return "This isn't there any more: choose another one"
+        new = next(one for one in device.measurements if one.id == chosen_id)
+        if _kinds(question) and new.kind not in _kinds(question):
+            return f"This has to measure {' or '.join(_kinds(question))}"
+        held = next((one for one in now.measurements if one.id in swap.held.value.values()), None) if now else None
+        if held is not None and (new.kind, new.storage_unit) != (held.kind, held.storage_unit):
+            # 24 is a setpoint for the one, and nothing sensible for the other
+            return (
+                f"Its values are stored as {new.kind} in {new.storage_unit}, and those of the one there is now as "
+                f"{held.kind} in {held.storage_unit}. What's set for the one doesn't fit the other"
+            )
+        return ""
+
+    def _keep_swap(
+        self,
+        plan: Plan,
+        swap: Swap,
+        info: SetupInfo,
+        made: Mapping[str, DeviceInfo],
+        chosen: Mapping[str, str],
+    ) -> None:
+        name, before = str(swap.held.question["id"]), swap.held.device
+        with self._database.write() as session:
+            row = self._row(session, info.id)
+            answers = {key: dict(chosen) if one == swap.held.value else one for key, one in _known(info).items()}
+            row.answers = {**row.answers, "answers": answers}
+            row.draft = None
+            others = [one for one in self.equipment(info) if one.value != swap.held.value]
+            still = [str(one.question["id"]) for one in others if one.device and before and one.device.id == before.id]
+            pieces = [piece for piece in row.pieces if before is not None and piece.device_id == before.id]
+            for piece in pieces:
+                if still:
+                    # It's there for another question, and the name of this one is the new one's
+                    piece.name = still[0] if piece.name == name else piece.name
+                else:
+                    # From now on it's a device like any other
+                    row.pieces.remove(piece)
+            if name in made:
+                part = next((one.part for one in plan.devices if one.name == name), "")
+                place = max((piece.position for piece in row.pieces), default=-1) + 1
+                row.pieces.append(SetupPiece(position=place, part=part, name=name, device_id=made[name].id, added=True))
+            session.flush()
+        if swap.goes and before is not None:
+            self._devices.delete(before.id)
 
     def _group_for(self, plan: Plan, info: SetupInfo | None) -> str | None:
         """The group its devices go into: the one it has, or a new one with its name."""
@@ -530,11 +869,19 @@ class SetupService:
                 place += 1
             row.name, row.group_id, row.draft = plan.name, group, None
             row.blueprint_version, row.added_at = plan.blueprint.version, row.added_at or utcnow()
-            for one in plan.devices:
+            for question in plan.questions:
                 # A new device for a question is one that's there from now on
-                if isinstance(plan.answers.get(one.name), Mapping) and "new" in plan.answers[one.name]:
-                    stands = Stands(*_target(one.kind), one.name, int(plan.answers[one.name].get("channel", 0)))
-                    plan.answers[one.name] = _settled(stands, made)
+                answer = plan.answers.get(question["id"])
+                if question["type"] not in EQUIPMENT or not isinstance(answer, Mapping) or "channel" not in answer:
+                    continue
+                if "new" in answer or "with" in answer:
+                    of = str(answer.get("with", question["id"]))
+                    if of in made:
+                        stands = Stands(question["type"], of, int(answer["channel"]), _kinds(question))
+                        plan.answers[question["id"]] = _settled(stands, made)
+                    else:
+                        # It was hidden by another answer
+                        plan.answers[question["id"]] = None
             row.answers = {"parts": [*info.parts, *plan.parts], "answers": json.loads(json.dumps(plan.answers))}
 
     # Taking it away
@@ -641,6 +988,9 @@ class SetupService:
     def module(self, kind: str, module_id: str) -> LoadedModule | None:
         return self._registry.find(kind, module_id)
 
+    def device_of_channel(self, channel_id: str) -> DeviceInfo:
+        return self._devices.device_of_channel(channel_id)
+
     def like(self, module: LoadedModule) -> list[DeviceInfo]:
         """The devices there are of a module."""
         return [one for one in self._devices.all(module.kind) if one.module == module.id]
@@ -659,8 +1009,12 @@ class _Planner:
         info: SetupInfo,
         questions: Sequence[Mapping[str, Any]],
         chosen: Mapping[str, Mapping[str, Any]],
+        deleted: Mapping[str, str] | None = None,
     ) -> None:
-        self._service, self._plan, self._info = service, plan, info
+        """
+        :param deleted: for ``as_it_was``: the questions whose equipment was deleted, each with the one it's wanted as
+        """
+        self._service, self._plan, self._info, self._deleted = service, plan, info, deleted
         self._questions, self._chosen = {str(one["id"]): one for one in questions}, chosen
         self._shown = option_tools.shown_options(questions, plan.answers)
         self._there = service.there(info)
@@ -668,21 +1022,49 @@ class _Planner:
 
     def make(self) -> Plan:
         plan, blueprint = self._plan, self._plan.blueprint
-        needed = needed_by(blueprint, plan.parts)
         for question in plan.questions:
             self._equipment(question)
+        for question in plan.questions:
+            self._shares(question)
+        if plan.swap is not None:
+            # What the setup has is there: only the equipment is another
+            plan.devices = list(self._by_name.values())
+            return plan
+        needed = needed_by(blueprint, plan.parts)
         for part, item in _in_order(blueprint.items_of(plan.parts), plan):
-            if part or item.name in needed:
+            # What's for all parts is there for those that use it. Without parts there's nothing to choose
+            if part or not blueprint.has_parts or item.name in needed:
                 self._item(part, item)
         for one in blueprint.parts:
-            if one.id in plan.parts and one.rows:
+            if one.id in plan.parts and one.widgets:
                 name = one.dashboard or (one.name if blueprint.has_parts else "")
                 called = plan.name if not name else f"{plan.name}: {name}"
-                widgets = tuple(self._widgets(one.rows))
+                widgets = tuple(self._widgets(one.rows) if one.rows else self._placed(one.placed))
                 if widgets:
                     plan.dashboards.append(PlannedDashboard(one.id, called[:NAME_MAX], widgets))
         plan.devices = list(self._by_name.values())
         return plan
+
+    def as_it_was(self) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+        """How the file and the answers had what's there: the options of its devices by their names, and the widgets
+        of each part. With refill.Wanted for what was deleted since."""
+        blueprint, items = self._plan.blueprint, dict[str, dict[str, Any]]()
+        there = [item for item in blueprint.items_of(self._plan.parts) if item[1].name in self._there]
+        for part, item in there:
+            self._item(part, item)
+        for _, item in there:
+            items[item.name] = {}
+            for name, value in item.options.items():
+                with contextlib.suppress(_LeftOut):
+                    if not self._isnt_asked(value):
+                        items[item.name][name] = _settled(self._resolved(value), self._there)
+        shown = dict[str, list[dict[str, Any]]]()
+        for one in blueprint.parts:
+            for widget, options in self._shown_ones(one.widgets):
+                with contextlib.suppress(_LeftOut):
+                    found = {"kind": widget.kind, "name": widget.name, "options": _settled(options, self._there)}
+                    shown.setdefault(one.id, []).append(found)
+        return items, shown
 
     def _equipment(self, question: Mapping[str, Any]) -> None:
         """A new device that was chosen for a question."""
@@ -703,6 +1085,17 @@ class _Planner:
             return
         self._set(planned, {})
         planned.can_be_tried = kind == DeviceKind.INPUT
+
+    def _shares(self, question: Mapping[str, Any]) -> None:
+        """An answer that's another measurement of a device that's chosen for another question."""
+        name = str(question["id"])
+        answer = self._plan.answers.get(name)
+        if question["type"] not in EQUIPMENT or not isinstance(answer, Mapping) or "with" not in answer:
+            return
+        there = [(of, one.channel) for of, one in self._service.offered_with(self._plan, question)]
+        if name in self._shown and (answer["with"], answer.get("channel")) not in there:
+            self._plan.errors[name] = "What this was of was chosen differently: choose this again"
+            self._plan.answers[name] = None
 
     def _item(self, part: str, item: Item) -> None:
         plan = self._plan
@@ -731,13 +1124,26 @@ class _Planner:
         try:
             if item.parent:
                 self._need(item.parent)
-            options = {name: self._resolved(value) for name, value in item.options.items()}
+            options = {
+                name: self._resolved(value) for name, value in item.options.items() if not self._isnt_asked(value)
+            }
             for option in module.options:
                 if option["id"] in options and option["type"] in ("code", "secret"):
                     planned.problem = f"A Blueprint can't set {option.get('label', option['id'])}: only you can"
                     return
             period = plan.answers.get(item.period["answer"]) if isinstance(item.period, Mapping) else item.period
             planned.period = float(period) if period else None
+            # By name: what a channel's options are isn't an answer itself
+            planned.channels = {
+                number: {
+                    name: {key: self._resolved(value) for key, value in one.items()}
+                    if isinstance(one, Mapping)
+                    else one
+                    for name, one in given.items()
+                }
+                for number, given in item.channels.items()
+            }
+            planned.measurements = {number: dict(one) for number, one in item.measurements.items()}
             self._set(planned, options)
         except _LeftOut as error:
             planned.take, planned.why = OUT, str(error)
@@ -796,7 +1202,8 @@ class _Planner:
             if device is not None:
                 return _settled(value, {value.name: device})
             kinds = f":{','.join(value.kinds)}" if value.kinds else ""
-            return {value.target: f"@{value.name}.{value.channel}{kinds}"}
+            target = "measurement" if value.target == "state" else value.target
+            return {target: f"@{value.name}.{value.channel}{kinds}"}
         if isinstance(value, Mapping):
             return {name: self._typed(one) for name, one in value.items()}
         return [self._typed(one) for one in value] if isinstance(value, list) else value
@@ -829,14 +1236,25 @@ class _Planner:
             raise _LeftOut(f"It needs {found.title}, which {how}")
         return found
 
+    def _was_deleted(self, name: str) -> bool:
+        """For ``as_it_was``: whether a device of the file isn't there, though the answers don't leave it out."""
+        if self._deleted is None or name in self._by_name:
+            return False
+        items = self._plan.blueprint.items_of(self._plan.parts)
+        return any(item.name == name and self._holds(item.only_if) for _, item in items)
+
     def _resolved(self, value: Any) -> Any:
         """A value of the file with the answers in it, and Stands for other devices. Raises _LeftOut when it's
         nothing without what's left out."""
         if isinstance(value, Mapping):
             if set(value) == {"answer"}:
                 return self._answered(str(value["answer"]))
+            if set(value) == {"state"}:
+                return self._state(str(value["state"]))
             if (named := referred(value)) is not None:
                 target, _, channel = named[1].partition(".")
+                if self._was_deleted(target):
+                    return refill.Wanted("")
                 self._need(target)
                 return Stands(named[0], target, int(channel or 0))
             return {name: self._resolved(one) for name, one in value.items()}
@@ -853,29 +1271,72 @@ class _Planner:
             return found
         return value
 
+    def _isnt_asked(self, value: Any) -> bool:
+        """Whether an option follows a question that the other answers leave out: it's as the module has it then."""
+        asked = isinstance(value, Mapping) and set(value) == {"answer"}
+        return asked and str(value["answer"]) not in self._shown
+
+    def _state(self, name: str) -> Any:
+        """The measurement that records what a channel is at."""
+        if name not in self._questions:
+            of, _, number = name.partition(".")
+            if self._was_deleted(of):
+                return refill.Wanted("")
+            self._need(of)
+            return Stands("state", of, int(number or 0))
+        value = self._answered(name)
+        if isinstance(value, refill.Wanted):
+            return replace(value, state=True)
+        if isinstance(value, Stands):
+            return replace(value, target="state")
+        try:
+            device = self._service.device_of_channel(str(value["channel"]))
+        except NotFound:
+            raise _LeftOut("The output isn't there any more") from None
+        return _state_in(device, next(one for one in device.channels if one.id == value["channel"]))
+
     def _answered(self, name: str) -> Any:
         question = self._questions[name]
         value = self._plan.answers.get(name) if name in self._shown else None
         if question["type"] not in EQUIPMENT:
-            return value
+            return value if self._deleted is None else refill.Given(value)
+        if value and self._deleted is not None and name in self._deleted:
+            return refill.Wanted(self._deleted[name])
         if not value:
             raise _LeftOut(f"It needs an answer to “{question.get('label', name)}”")
-        if "new" not in value:
+        if "new" not in value and "with" not in value:
             return value
-        self._need(name)
-        return Stands(question["type"], name, int(value.get("channel", 0)), tuple(question.get("kinds", ())))
+        of = str(value.get("with", name))
+        self._need(of)
+        return Stands(question["type"], of, int(value.get("channel", 0)), _kinds(question))
+
+    def _shown_ones(self, widgets: Sequence[BlueprintWidget]) -> list[tuple[BlueprintWidget, dict[str, Any]]]:
+        """The widgets that have something to show, with their options."""
+        there = []
+        for widget in widgets:
+            with contextlib.suppress(_LeftOut):
+                if self._holds(widget.only_if):
+                    there.append((widget, {name: self._resolved(one) for name, one in widget.options.items()}))
+        return there
+
+    def _placed(self, widgets: Sequence[BlueprintWidget]) -> Iterator[PlannedWidget]:
+        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed."""
+        there = self._shown_ones(widgets)
+
+        def rows_of(listed: Sequence[BlueprintWidget]) -> set[int]:
+            return {row for one in listed if one.place for row in range(one.place[1], one.place[1] + one.place[3])}
+
+        empty = rows_of(widgets) - rows_of([one for one, _ in there])
+        for widget, options in there:
+            assert widget.place is not None
+            x, y, wide, high = widget.place
+            yield PlannedWidget(widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options)
 
     def _widgets(self, rows: Sequence[Row]) -> Iterator[PlannedWidget]:
         """Those that have something to show, where the others leave their room to them."""
         y = 0
         for row in rows:
-            there: list[tuple[BlueprintWidget, dict[str, Any]]] = []
-            for widget in row.widgets:
-                try:
-                    if self._holds(widget.only_if):
-                        there.append((widget, {name: self._resolved(one) for name, one in widget.options.items()}))
-                except _LeftOut:
-                    continue
+            there = self._shown_ones(row.widgets)
             shares, x = sum(widget.width for widget, _ in there), 0
             for index, (widget, options) in enumerate(there):
                 ends = round(COLUMNS * sum(one.width for one, _ in there[: index + 1]) / shares)
@@ -914,21 +1375,25 @@ def needed_by(blueprint: Blueprint, parts: Collection[str]) -> set[str]:
         name = waiting.pop()
         if name in shared and name not in found:
             found.add(name)
-            waiting |= _names(shared[name].options) | {shared[name].parent}
+            waiting |= _names_of(shared[name])
         elif name not in shared:
             # A question's: a new device for it is there while a part asks for it
             found.add(name)
     return found
 
 
-def _named_in(part: Any) -> set[str]:
+def _named_in(part: Part) -> set[str]:
     found: set[str] = set()
     for item in part.items:
-        found |= _names(item.options) | {item.parent}
-    for row in part.rows:
-        for widget in row.widgets:
-            found |= _names(widget.options)
+        found |= _names_of(item)
+    for widget in part.widgets:
+        found |= _names(widget.options)
     return found
+
+
+def _names_of(item: Item) -> set[str]:
+    """The other things of the file that a device needs to be there."""
+    return _names(item.options) | _names(item.channels) | ({item.parent} if item.parent else set())
 
 
 def _names(value: Any) -> set[str]:
@@ -936,6 +1401,8 @@ def _names(value: Any) -> set[str]:
     if isinstance(value, Mapping):
         if set(value) == {"answer"}:
             return {str(value["answer"])}
+        if set(value) == {"state"}:
+            return {str(value["state"]).partition(".")[0]}
         if (named := referred(value)) is not None:
             return {named[1].partition(".")[0]}
         value = list(value.values())
@@ -947,11 +1414,7 @@ def _in_order(items: Sequence[tuple[str, Item]], plan: Plan) -> list[tuple[str, 
     waiting, found, done = list(items), [], set[str]()
     names = {item.name for _, item in items}
     while waiting:
-        ready = [
-            (part, item)
-            for part, item in waiting
-            if not ((_names(item.options) | ({item.parent} if item.parent else set())) & names) - done
-        ]
+        ready = [(part, item) for part, item in waiting if not (_names_of(item) & names) - done]
         if not ready:
             plan.problem = "Things in this Blueprint need each other in a circle: " + ", ".join(
                 item.name for _, item in waiting
@@ -970,7 +1433,7 @@ def _answers(questions: Sequence[Mapping[str, Any]], given: Mapping[str, Any]) -
     new = {
         name: dict(value)
         for name, value in given.items()
-        if asked[name]["type"] in EQUIPMENT and isinstance(value, Mapping) and "new" in value
+        if asked[name]["type"] in EQUIPMENT and isinstance(value, Mapping) and ("new" in value or "with" in value)
     }
     model = option_tools.build_model("answers", questions)
     errors: dict[str, str] = {}
@@ -995,11 +1458,11 @@ def _settled(value: Any, made: Mapping[str, DeviceInfo]) -> Any:
             raise _LeftOut("What it needs can't be added")
         if value.target == "device":
             return {"device": device.id}
-        if value.target == "channel":
+        if value.target in ("channel", "state"):
             channel = next((one for one in device.channels if one.number == value.channel), None)
             if channel is None:
                 raise _LeftOut(f"{device.name} has no channel {value.channel}")
-            return {"channel": channel.id}
+            return {"channel": channel.id} if value.target == "channel" else _state_in(device, channel)
         fitting = [one for one in device.measurements if one.channel == value.channel]
         fitting = [one for one in fitting if one.kind in value.kinds] or fitting
         if not fitting:
@@ -1010,6 +1473,13 @@ def _settled(value: Any, made: Mapping[str, DeviceInfo]) -> Any:
     return [_settled(one, made) for one in value] if isinstance(value, list) else value
 
 
+def _state_in(device: DeviceInfo, channel: ChannelInfo) -> dict[str, str]:
+    state = state_of(device, channel)
+    if state is None:
+        raise _LeftOut(f"The state of {device.name} isn't recorded")
+    return {"measurement": state.id}
+
+
 def _stood_for(value: Any) -> set[str]:
     """The names of what stands in a value for something that's added too."""
     if isinstance(value, Stands):
@@ -1018,8 +1488,26 @@ def _stood_for(value: Any) -> set[str]:
     return {name for one in inside for name in _stood_for(one)}
 
 
-def _target(kind: str) -> tuple[str]:
-    return ("channel" if kind == DeviceKind.OUTPUT else "measurement",)
+def _kinds(question: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(question.get("kinds") or ())
+
+
+def _shown_as(widget: WidgetInfo, board: DashboardInfo) -> str:
+    """What a widget is called where it's one of several things: as when it uses something."""
+    kind = WIDGETS.get(widget.kind)
+    return f"{widget.name or (kind.name if kind else widget.kind)} (dashboard {board.name})"
+
+
+def _with(value: Any, places: Sequence[tuple[dict[str, str], dict[str, str]]]) -> Any:
+    """Options with another piece of equipment in the place of the one before."""
+    if isinstance(value, Mapping):
+        new = next((after for before, after in places if value == before), None)
+        return dict(new) if new is not None else {name: _with(one, places) for name, one in value.items()}
+    return [_with(one, places) for one in value] if isinstance(value, list) else value
+
+
+def _known(info: SetupInfo) -> dict[str, Any]:
+    return dict(info.answers.get("answers", {}))
 
 
 def _stands_in(value: Any) -> bool:

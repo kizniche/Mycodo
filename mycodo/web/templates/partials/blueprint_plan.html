@@ -9,9 +9,49 @@
   {% for name in trying %}<input type="hidden" name="device" value="{{ name }}">{% endfor %}
 </form>
 {% endif %}
+{% if plan.swap %}
+{% set old = plan.swap.held.device %}
+<section class="card">
+  <h2>{{ plan.swap.held.question.label }}</h2>
+  <p>{% if before %}{{ _("%(name)s is replaced by %(new)s.", name=before, new=replacing) }}{% else %}{{ _("It becomes %(new)s.", new=replacing) }}{% endif %}</p>
+  {% if goes_by %}
+  <p>{{ _("These use the new one from then on:") }}</p>
+  <ul>{% for name, kind in goes_by %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
+  {% else %}<p class="muted">{{ _("Nothing of this setup uses it.") }}</p>{% endif %}
+  {% if stays_with %}
+  <p>{{ _("These go on using %(name)s, as they aren't part of this setup or use something else of it:", name=old.name) }}</p>
+  <ul>{% for name, kind in stays_with %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.put_back %}
+  <p>{{ _("It's put into these lists again. If you had taken the old one out there yourself, take this one out too:") }}</p>
+  <ul>{% for name in plan.swap.put_back %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.unclear %}
+  <p>{{ _("Something may be missing in these since the old one was deleted. Mycodo can't tell what it was, so look at them afterwards:") }}</p>
+  <ul>{% for name in plan.swap.unclear %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.apart %}
+  <p>{{ _("%(name)s is never on together with these. The new one doesn't have that yet, so set it on its page:", name=old.name) }}</p>
+  <ul>{% for name in plan.swap.apart %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.actions %}
+  <p>{{ _("%(name)s has Actions of its own. They stay with it, so it isn't deleted here:", name=old.name) }}</p>
+  <ul>{% for name in plan.swap.actions %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.can_go %}
+  <form{{ sends("goes") }}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="goes" value="1"{% if plan.swap.goes %} checked{% endif %} hx-post="{{ here }}/goes" hx-trigger="change" hx-include="closest form" hx-target="#plan" hx-swap="innerHTML"> {{ _("Delete %(name)s: nothing else uses it", name=old.name) }}</label>
+    <span class="help">{{ _("What it has recorded so far stays stored.") }}</span>
+    {% if not request.headers.get("HX-Request") %}<noscript><button type="submit">{{ _("Choose") }}</button></noscript>{% endif %}
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% if views or not plan.swap %}
 <section class="card flush">
   <div class="padded">
-    <h2>{{ _("Devices") }}</h2>
+    <h2>{{ _("The new one") if plan.swap else _("Devices") }}</h2>
     {% if can_try and may_run %}
     <p class="muted">{{ _("Trying sets each Input up as it would be added, measures once, and lets go of it. Nothing is stored, and no Output is switched.") }}</p>
     <div class="bar">
@@ -82,6 +122,7 @@
     {% endfor %}
   </tbody></table>
 </section>
+{% endif %}
 {% for board in boards %}
 <section class="card">
   <h2>{{ _("Dashboard: %(name)s", name=board.name) }}</h2>
@@ -95,7 +136,7 @@
 {% for said in problems %}<p class="error" role="alert">{{ said }}</p>{% endfor %}
 <form class="bar" method="post" action="{{ here }}/add">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button type="submit" class="primary"{% if wrong or trying %} disabled{% endif %}>{{ _("Add all of it") }}</button>
+  <button type="submit" class="primary"{% if wrong or trying %} disabled{% endif %}>{{ _("Change it") if plan.swap else _("Add all of it") }}</button>
   <a class="button" href="{{ here }}/questions">{{ _("Back") }}</a>
-  <span class="muted small">{{ _("All of it is added or none. Nothing is active until you activate it.") }}</span>
+  <span class="muted small">{{ _("All of it is changed or none. A new device isn't active until you activate it.") if plan.swap else _("All of it is added or none. Nothing is active until you activate it.") }}</span>
 </form>
