@@ -140,9 +140,9 @@ def test_widgets_that_have_a_place(make, boards):  # noqa: F811
     started = setups.begin("climate")
     setups.answer(started.id, answers={"warm": NEW_PROBE, "heater": NEW_HEATER}, devices={"warm": CITY})
     (board,) = setups.dashboards_of(setups.add(started.id))
-    # Nothing is said of the humidity: what's left stays where it is, and an empty row goes
+    # Nothing is said of the humidity: the widget beside it takes its room, and an empty row goes
     assert [(one.kind, one.x, one.y, one.width, one.height) for one in boards.get(board.id).widgets] == [
-        ("gauge", 0, 0, 8, 6),
+        ("gauge", 0, 0, 16, 6),
         ("output", 4, 6, 8, 6),
     ]
 

@@ -228,6 +228,23 @@ def test_no_widget_is_ever_over_another():
         assert len(taken) == len(set(taken))
 
 
+def test_a_widget_beside_takes_the_room_too():
+    """As in System Measurements without its memory and its disk: gauges with a value under each."""
+    widgets = [
+        BlueprintWidget("text", name, 1, {}, None, place=(x, y, 6, high))
+        for x, name in enumerate(("processor", "memory", "disk"))
+        for x, y, high in ((6 * x, 0, 8), (6 * x, 8, 3))
+    ]
+
+    def places(*names):
+        there = [(one, {}) for one in widgets if one.name in names]
+        return [one.place for one in _Planner._placed(SimpleNamespace(_shown_ones=lambda _: there), widgets)]
+
+    assert places("processor") == [(0, 0, 18, 8), (0, 8, 18, 3)]
+    assert places("processor", "disk") == [(0, 0, 12, 8), (0, 8, 12, 3), (12, 0, 6, 8), (12, 8, 6, 3)]
+    assert places("memory") == [(0, 0, 18, 8), (0, 8, 18, 3)]
+
+
 def everything(devices, boards):
     return (
         [one.name for one in devices.all()],

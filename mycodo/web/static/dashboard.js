@@ -91,7 +91,8 @@
       share(across);
       var size = values.reduce(function (least, one) {
         var time = low ? wideOf(one.time) : 0;
-        var room = width - (time ? time + 8 : 0) - one.spaces * plain;
+        // A name above the value has no width of its own there, but it has the space beside it
+        var room = width - (time ? time + 8 : 0) - (low && !line && one.of ? 8 : 0) - one.spaces * plain;
         // As unitOf has it: the units grow with large numbers, and are never larger than small ones
         var units = one.beside * one.share;
         var both = room / (one.long + 0.42 * units);

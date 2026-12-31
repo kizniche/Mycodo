@@ -1346,8 +1346,8 @@ class _Planner:
         return there
 
     def _placed(self, widgets: Sequence[BlueprintWidget]) -> Iterator[PlannedWidget]:
-        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed, and where
-        others are above or below of the same width, one of them takes the room."""
+        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed, and the
+        room of the others goes to a widget of the same width above or below, or else of the same height beside it."""
         there = self._shown_ones(widgets)
         kept = [one for one, _ in there]
 
@@ -1362,14 +1362,24 @@ class _Planner:
             return x, top, wide, ends - top
 
         places = {id(one): closed(one.place) for one in kept if one.place}
-        for gone in widgets:
-            if gone.place is None or any(gone is one for one in kept):
-                continue
-            x, y, wide, high = closed(gone.place)
+
+        def taken(room: tuple[int, int, int, int]) -> bool:
+            x, y, wide, high = room
             for one, (left, top, width, height) in places.items():
                 if (left, width) == (x, wide) and y in (top + height, top - high):
                     places[one] = (left, min(top, y), width, height + high)
-                    break
+                    return True
+            for one, (left, top, width, height) in places.items():
+                if (top, height) == (y, high) and x in (left + width, left - wide):
+                    places[one] = (min(left, x), top, width + wide, height)
+                    return True
+            return False
+
+        free = [closed(one.place) for one in widgets if one.place and not any(one is other for other in kept)]
+        free = [room for room in free if room[3]]
+        # One that has taken some room may be beside more of it
+        while len(rest := [room for room in free if not taken(room)]) < len(free):
+            free = rest
         for widget, options in there:
             yield PlannedWidget(widget.kind, widget.name, places[id(widget)], options, widget.phone)
 
