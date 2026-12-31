@@ -191,6 +191,21 @@ def test_what_would_come_after_the_program_is_over_isnt_listed(run):
     assert [one.left for one in run(rows).shown(60).later] == ["14 min", "39 min", "1 h 4 min"]
 
 
+@pytest.mark.parametrize("minutes", [5, 45, 600])
+def test_with_more_time_the_next_step_and_the_end_are_still_known(run, minutes):
+    rows = [
+        {"name": "Mash", "length": 600, "value": 66},
+        {"name": "Boil", "length": 600, "value": 98, "tasks": [{"text": "Hops", "after": 0}]},
+    ]
+    brew = run(rows)
+    brew.at(60)
+    brew.does(calc.more_time, minutes * 60)
+    found = brew.shown()
+    assert found.next == "Boil" and not found.last and [one.text for one in found.later] == ["Hops"]
+    assert after(found.ends) == 1200 + minutes * 60
+    assert [one["name"] for one in brew.drawn()["steps"]] == ["Mash", "Boil"]
+
+
 def test_a_step_held_for_a_task_goes_on_from_now(run):
     rows = [{"name": "Boil", "length": 60, "value": 98, "tasks": [{"text": "Chiller", "of": "end", "waits": True}]}]
     brew = run([*rows, {"name": "Cool", "length": 600, "value": 20}])

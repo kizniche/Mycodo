@@ -11,6 +11,7 @@ from mycodo.methods import (
     Away,
     Counted,
     Counts,
+    Does,
     Ends,
     Is,
     Measured,
@@ -218,6 +219,29 @@ def test_what_has_come_stays_when_the_time_starts_over():
         record = kept(place)
         assert due(place) == ["grain"]
     assert not place.reached and record.counted == 0
+
+
+def test_what_has_come_stays_when_a_line_goes_back():
+    """After Resume a line goes on from what's measured, and the kettle has cooled."""
+    rise = Step(
+        "rise", "Up", 10 * MINUTE, value=20.0, does=Does.LINE, counts=Counts.NEAR, tasks=(Task("a", "Stir", MINUTE),)
+    )
+    whole = program(rise, dataclasses.replace(COOL, value=60.0))
+    record, place = calc.begin(BEGAN), None
+
+    def tell(minutes, value):
+        return calc.told(whole, record, after(minutes), Measured(value, after(minutes).timestamp()), MINUTE)
+
+    for minutes, value in ((1, 20.0), (2, 24.0), (3, 28.0)):
+        place = tell(minutes, value)
+        record = kept(place)
+    assert due(place) == ["a"] and place.step_time > MINUTE
+    record = kept(calc.resume(whole, kept(calc.freeze(whole, record, after(4))), after(5)))
+    for minutes in (6, 7, 8):
+        place = tell(minutes, 21.0)
+        record = kept(place)
+        assert due(place) == ["a"]
+    assert place.step_time < MINUTE
 
 
 def test_in_a_step_of_days():

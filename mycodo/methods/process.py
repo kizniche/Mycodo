@@ -150,6 +150,8 @@ def _in_a_line(
         if elsewhere and far and not agrees:
             return dataclasses.replace(soak, fits=False, on=False, waited=soak.waited + passed), counted
         if elsewhere:
+            if there < counted:
+                soak = dataclasses.replace(soak, came=_came(program, record, index))
             counted = there
         soak = dataclasses.replace(soak, line=PLACED, fits=False)
     # As far as it can go without what's measured being further behind than close enough

@@ -225,9 +225,14 @@ def _finishes(program: Program, here: Place, since: datetime, day_begins: time_o
         return program.until
     all_of_it = {Repeat.TIMES: program.times * round_length(program), Repeat.FOR: program.lasts}
     room = 2 * DAY if any(step.counted is Counted.DAYS for step in program.steps) else 60.0
-    long = min(all_of_it.get(program.repeat, round_length(program)) + room, SPAN_MOST)
+    long = min(all_of_it.get(program.repeat, round_length(program)) + _added(here.record) + room, SPAN_MOST)
     end = calc.place(program, here.record, since + timedelta(seconds=long), day_begins, most=MOST_AHEAD)
     return end.record.finished if end.what is Is.FINISHED else None
+
+
+def _added(record: Record) -> float:
+    """How much longer the step it's in lasts than the program says: what a user added to it."""
+    return max(Soak.of_more(record.more).added, 0.0)
 
 
 def ahead(run: RunNow, until: datetime | None = None) -> Ahead:
@@ -246,10 +251,10 @@ def ahead(run: RunNow, until: datetime | None = None) -> Ahead:
     first = calc.place(program, record, since, run.day_begins)
     if first.what is not Is.VALUE:
         return Ahead(program, record, finishes=first.record.finished)
-    length = round_length(program)
+    length = 2 * round_length(program) + _added(first.record)
     room = timedelta(hours=3) if any(step.counted is Counted.DAYS for step in program.steps) else timedelta(minutes=1)
     try:
-        far = max(until, since) if until is not None else since + timedelta(seconds=min(2 * length, SPAN_MOST)) + room
+        far = max(until, since) if until is not None else since + timedelta(seconds=min(length, SPAN_MOST)) + room
         then = calc.place(program, first.record, far, run.day_begins, whole_rounds=until is None, most=MOST_AHEAD)
         finishes = _finishes(program, first, since, run.day_begins)
     except (OverflowError, ValueError):
