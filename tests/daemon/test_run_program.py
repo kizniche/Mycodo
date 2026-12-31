@@ -708,7 +708,9 @@ async def test_what_goes_by_it_has_its_value_and_none_after_a_long_cut(
         await eventually(lambda: tracks.answers)
         # Nothing was switched on before that was seen
         assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
-        assert await later.command(device.id, "resume", {}) == "Mash, 1 h 30 min left"
+        # Until the sensor has measured since this start, it says that it waits for that
+        assert "1 h 30 min left" in await later.command(device.id, "resume", {})
+        await shows(later, device, "Mash, 1 h 30 min left")
         await eventually(lambda: tracks.answers[-1].value == 66.0)
     finally:
         await later.stop()
@@ -823,7 +825,8 @@ async def test_the_computer_was_off_and_its_clock_is_behind_at_first(
         await asyncio.sleep(0.3)
         assert not notes.ran and {answer.what for answer in tracks.answers} <= {calc.Is.NOTHING}
         if resumed:
-            assert "Mash, 1 h left" in await later.command(device.id, "resume", {})
+            assert "1 h left" in await later.command(device.id, "resume", {})
+            await shows(later, device, "Mash, 1 h left")
         clock.on(seconds=off)
         for one in (later.methods, *(runner._context.methods for runner in later._runners.values())):
             if one is not None:
