@@ -26,7 +26,8 @@ from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Part, Row, referred
 from mycodo.registry.options import REFERENCES
-from mycodo.services.dashboards import DashboardInfo, DashboardService
+from mycodo.services import refill
+from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
 from mycodo.services.devices import (
     NAME_MAX,
     NEVER_WITH,
@@ -41,7 +42,7 @@ from mycodo.services.devices import (
     measured_on,
     state_of,
 )
-from mycodo.widgets import COLUMNS
+from mycodo.widgets import COLUMNS, WIDGETS
 
 # What becomes of something a Blueprint would add
 ADD, USE, OUT, THERE = "add", "use", "leave_out", "there"
@@ -188,6 +189,16 @@ class Swap:
     uses: list[Use] = field(default_factory=list)
     # What else uses the device there is now: it goes on doing so
     others: list[Use] = field(default_factory=list)
+    # The devices of the first list that were there before the setup
+    before: set[str] = field(default_factory=set)
+    # The names of the Outputs the one there is now is never on together with, and of its Actions: the new one has
+    # neither
+    apart: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
+    # When it was deleted: what's empty since, by the kind and id of what it's an option of, and the names of what
+    # may be, but can't be told apart
+    gaps: dict[tuple[str, str], list[refill.Gap]] = field(default_factory=dict)
+    unclear: list[str] = field(default_factory=list)
     # Whether that device can be deleted with it, and whether it is
     can_go: bool = False
     goes: bool = False
@@ -569,14 +580,9 @@ class SetupService:
     def _swap(self, info: SetupInfo, held: Held, goes: bool) -> Swap:
         """What uses a piece of equipment: what's of the setup, and the rest."""
         swap = Swap(held)
+        swap.before = {str(one.device_id) for one in info.pieces if one.device_id and not one.added}
         if held.device is None:
-            # It was deleted, and what used it has nothing there: it's put where the file has it
-            there, answer = self.there(info), {"answer": held.question["id"]}
-            for _, item in self.blueprint(info.blueprint_id).items_of(info.parts):
-                device = there.get(item.name)
-                for option, value in item.options.items():
-                    if device is not None and value == answer and not device.options.get(option):
-                        swap.uses.append(Use("device", device.id, device.name, option, str(held.question["type"]), ""))
+            self._look_for_gaps(info, swap)
             return swap
         family = {str(one.device_id) for one in info.pieces if one.device_id}
         family |= {one.id for one in self._devices.all() if one.parent_id in family}
@@ -584,12 +590,63 @@ class SetupService:
         held_ids = {next(iter(one.values())) for one, _ in self._places(held, held.value)}
         for use in self._devices.used_by(held.device.id):
             own = use.owner_id in (family if use.owner_kind == "device" else widgets)
-            goes_by = own and use.target_id in held_ids and use.option != NEVER_WITH
-            (swap.uses if goes_by else swap.others).append(use)
+            if use.option == NEVER_WITH and use.target_id in held_ids:
+                swap.apart += [use.owner_name] if use.owner_name not in swap.apart else []
+            else:
+                goes_by = own and use.target_id in held_ids and use.option != NEVER_WITH
+                (swap.uses if goes_by else swap.others).append(use)
+        # They would be deleted with it, and nothing else names them
+        swap.actions = [one.name for one in self._devices.all(parent_id=held.device.id)]
         piece = next((one for one in info.pieces if one.device_id == held.device.id), None)
-        swap.can_go = piece is not None and piece.added and not swap.others
+        needed = swap.others or swap.apart or swap.actions
+        swap.can_go = piece is not None and piece.added and not needed
         swap.goes = swap.can_go and goes
         return swap
+
+    def _look_for_gaps(self, info: SetupInfo, swap: Swap) -> None:
+        """What has nothing chosen since a piece of equipment was deleted. The Blueprint's file says what it was
+        for, and what isn't clear by that is named."""
+        blueprint, there = self.blueprint(info.blueprint_id), self.there(info)
+        every = self.equipment(info)
+        deleted = {str(one.question["id"]) for one in every if one.device is None}
+        # The same equipment can be the answer to several
+        these = {str(one.question["id"]) for one in every if one.value == swap.held.value}
+        target = str(swap.held.question["type"])
+
+        def note(kind: str, id: str, name: str, said: Any, now: Any) -> None:
+            gaps, unclear = refill.gaps_in(said, now, deleted)
+            if gaps := [one for one in gaps if one.question in these]:
+                swap.gaps.setdefault((kind, id), []).extend(gaps)
+                swap.uses += [Use(kind, id, name, one.path, target, "") for one in gaps]
+            if unclear and refill.asks_inside(said, these) and name not in swap.unclear:
+                swap.unclear.append(name)
+
+        for _, item in blueprint.items_of(info.parts):
+            if (device := there.get(item.name)) is not None:
+                note("device", device.id, device.name, item.options, device.options)
+        boards = {one.id: one for one in self.dashboards_of(info)}
+        for piece in info.pieces:
+            part, board = blueprint.part(piece.part), boards.get(str(piece.dashboard_id))
+            if part is None or board is None:
+                continue
+            wanting = [one for one in part.widgets if refill.asks_inside(one.options, deleted)]
+            said = [{"kind": one.kind, "name": one.name, "options": one.options} for one in wanting]
+            widgets = self._widgets_of(board.id)
+
+            def fits(one: Mapping[str, Any], widget: WidgetInfo) -> bool:
+                gaps, unclear = refill.gaps_in(one["options"], widget.options, deleted)
+                return (one["kind"], one["name"]) == (widget.kind, widget.name) and (bool(gaps) or unclear)
+
+            pairs, _ = refill.paired(said, widgets, fits, deleted)
+            clear = {widget.id for _, widget in pairs}
+            for one, widget in pairs:
+                note("widget", widget.id, _shown_as(widget, board), one["options"], widget.options)
+            for widget in widgets:
+                of_its_kind = [one for one in said if one["kind"] == widget.kind and refill.asks_inside(one, these)]
+                if widget.id not in clear and any(
+                    any(refill.gaps_in(one["options"], widget.options, deleted)) for one in of_its_kind
+                ):
+                    swap.unclear.append(_shown_as(widget, board))
 
     def _widgets_of(self, dashboard_id: str) -> Sequence[Any]:
         return self._dashboards.get(dashboard_id).widgets
@@ -676,7 +733,11 @@ class SetupService:
         if wrong := self._cant_be(swap, chosen):
             plan.errors[name] = wrong
             return
-        places = self._places(swap.held, chosen)
+        places, state = self._places(swap.held, chosen), None
+        if swap.gaps and "channel" in chosen:
+            new = self._devices.device_of_channel(chosen["channel"])
+            recorded = state_of(new, next(one for one in new.channels if one.id == chosen["channel"]))
+            state = {"measurement": recorded.id} if recorded is not None else None
         for owner_kind, owner_id in dict.fromkeys((use.owner_kind, use.owner_id) for use in swap.uses):
             called = next(use.owner_name for use in swap.uses if use.owner_id == owner_id)
             try:
@@ -685,13 +746,13 @@ class SetupService:
                     if not device.options_valid:
                         raise ServiceError("its settings have to be saved on its own page first")
                     options = _with(device.options, places)
-                    options |= {
-                        one.option: chosen for one in swap.uses if one.owner_id == owner_id and not one.target_id
-                    }
+                    options = refill.fill(options, swap.gaps.get((owner_kind, owner_id), ()), chosen, state)
                     self._devices.update(owner_id, options=options)
                 else:
                     options = _with(self._dashboards.widget(owner_id).options, places)
-                    self._dashboards.update_widget(owner_id, options=options)
+                    options = refill.fill(options, swap.gaps.get((owner_kind, owner_id), ()), chosen, state)
+                    # What it lacks for another one that was deleted, it goes on lacking
+                    self._dashboards.update_widget(owner_id, options=options, may_lack=bool(swap.gaps))
             except InvalidOptions as error:
                 plan.problem = f"{called} can't use it: {'; '.join(error.errors.values())}"
                 return
@@ -1046,7 +1107,16 @@ class _Planner:
                     return
             period = plan.answers.get(item.period["answer"]) if isinstance(item.period, Mapping) else item.period
             planned.period = float(period) if period else None
-            planned.channels = {number: self._resolved(one) for number, one in item.channels.items()}
+            # By name: what a channel's options are isn't an answer itself
+            planned.channels = {
+                number: {
+                    name: {key: self._resolved(value) for key, value in one.items()}
+                    if isinstance(one, Mapping)
+                    else one
+                    for name, one in given.items()
+                }
+                for number, given in item.channels.items()
+            }
             planned.measurements = {number: dict(one) for number, one in item.measurements.items()}
             self._set(planned, options)
         except _LeftOut as error:
@@ -1379,6 +1449,12 @@ def _stood_for(value: Any) -> set[str]:
 
 def _kinds(question: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(question.get("kinds") or ())
+
+
+def _shown_as(widget: WidgetInfo, board: DashboardInfo) -> str:
+    """What a widget is called where it's one of several things: as when it uses something."""
+    kind = WIDGETS.get(widget.kind)
+    return f"{widget.name or (kind.name if kind else widget.kind)} (dashboard {board.name})"
 
 
 def _with(value: Any, places: Sequence[tuple[dict[str, str], dict[str, str]]]) -> Any:

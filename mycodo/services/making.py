@@ -210,6 +210,8 @@ class _Making:
             return found
         if device.period is not None and device.period != module.declaration.get("period"):
             found["period"] = _whole(device.period)
+        if device.start_offset is not None:
+            self._say(f"When {device.name} begins to measure")
         if device.actions_again != "skip":
             self._say(f"What {device.name} does when its Actions are asked for while they still run")
         if not device.options_valid:
@@ -251,6 +253,9 @@ class _Making:
         found: dict[int, dict[str, Any]] = {}
         declared = {one["channel"]: one for one in module.declaration.get("measurements", ())}
         for one in device.measurements:
+            if one.display_unit is not None:
+                named = one.name or self._registry.units.kind(one.kind).name
+                self._say(f"The unit that {named} of {device.name} is shown in")
             if one.transform:
                 self._say(f"How {device.name} is rescaled: that's of your sensor")
             if one.channel is None or one.channel not in declared or measured_on(device, one.channel) != one:
@@ -285,13 +290,14 @@ class _Making:
             id, kind, value = str(option["id"]), option["type"], values.get(option["id"])
             if id not in shown or value == defaults.get(id):
                 continue
+            own = kind in OWN or id in PLACE or option.get("private", False)
             if value in EMPTY:
-                if defaults.get(id) not in EMPTY and kind not in OWN and id not in PLACE:
+                if defaults.get(id) not in EMPTY and not own:
                     # Someone emptied it
                     found[id] = value
                 continue
             label = f"{of}: {option.get('label', id)}"
-            if kind in OWN or id in PLACE:
+            if own:
                 self._say(label)
                 continue
             try:

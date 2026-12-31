@@ -5,12 +5,13 @@ import uuid
 
 import pytest
 
-from mycodo.registry import Registry
+from mycodo.registry import ModuleLoadError, Registry
 from mycodo.registry.blueprints import Blueprints
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services.devices import state_of
 from mycodo.services.setups import CantAdd, SetupService
 
+from .test_devices import TELL
 from .test_setups import (  # noqa: F401
     NEW_HEATER,
     NEW_PROBE,
@@ -233,7 +234,7 @@ def test_one_change_at_a_time_and_only_of_what_is_there(climate):
     assert setups.get(info.id).draft is None and setups.get(info.id).added_at is not None
 
 
-def test_hardware_that_was_deleted_gets_another(climate, devices):  # noqa: F811
+def test_hardware_that_was_deleted_gets_another(climate, devices, boards):  # noqa: F811
     setups, info = climate  # noqa: F811
     devices.delete(setups.there(info)["heater"].id, clear_uses=True)
     assert setups.there(info)["control"].options["raise_output"] is None
@@ -243,10 +244,102 @@ def test_hardware_that_was_deleted_gets_another(climate, devices):  # noqa: F811
     setups.begin_swap(info.id, "heater")
     setups.answer(info.id, answers={"heater": switched(plug)})
     plan = setups.look(info.id)
-    assert plan.problems == {} and {use.owner_name for use in plan.swap.uses} == {"Control", "Test switch"}
+    assert plan.problems == {} and plan.swap.unclear == []
+    assert {use.owner_name for use in plan.swap.uses} == {"Control", "Test switch", "Output (dashboard Climate)"}
     done, _ = setups.add_or_swap(info.id)
     there = setups.there(done)
     assert there["control"].options["raise_output"] == switched(plug) == there["bell"].options["channel"]
+    recorded = {"measurement": state_of(plug, plug.channels[0]).id}
+    assert there["control"].options["conditions"][0]["measurement"] == recorded
+    (board,) = setups.dashboards_of(done)
+    assert [one.options["channel"] for one in boards.get(board.id).widgets if one.kind == "output"] == [switched(plug)]
+
+
+def swap_sensor(setups, info, question, answer):  # noqa: F811
+    setups.begin_swap(info.id, question)
+    setups.answer(info.id, answers={question: answer})
+    plan = setups.look(info.id)
+    assert plan.problems == {}
+    return plan, setups.add_or_swap(info.id)[0]
+
+
+def test_what_cant_be_told_apart_after_deleting_is_named(climate, devices, boards):  # noqa: F811
+    """One sensor was for two questions, and two gauges that look the same are empty."""
+    setups, info = climate  # noqa: F811
+    devices.delete(setups.there(info)["warm"].id, clear_uses=True)
+    new = devices.add("input", "test_sensor", name="New one", options={"city": "Lier"})
+    plan, done = swap_sensor(setups, info, "warm", measured(new, 0))
+    assert {use.owner_name for use in plan.swap.uses} == {"Control"}
+    assert plan.swap.unclear == ["Gauge (dashboard Climate)"] * 2
+    control = setups.there(done)["control"]
+    assert control.options["measurement"] == measured(new, 0) and control.options["also_watch"] == [measured(new, 0)]
+    # The other question's: a widget of which there's one, and the list in the order of the file
+    plan, done = swap_sensor(setups, done, "damp", measured(new, 1))
+    assert {use.owner_name for use in plan.swap.uses} == {"Control", "Measurement (dashboard Climate)"}
+    assert setups.there(done)["control"].options["also_watch"] == [measured(new, 0), measured(new, 1)]
+    (board,) = setups.dashboards_of(done)
+    widgets = boards.get(board.id).widgets
+    assert [one.options["measurement"] for one in widgets if one.kind == "gauge"] == [None, None]
+    (shown,) = (one.options["values"] for one in widgets if one.kind == "measurement")
+    assert [one["measurement"] for one in shown] == [measured(new, 1)]
+
+
+def test_what_a_user_set_since_then_is_left_as_it_is(climate, devices, boards):  # noqa: F811
+    setups, info = climate  # noqa: F811
+    devices.delete(setups.there(info)["heater"].id, clear_uses=True)
+    plug, other = (devices.add("output", "test_relays", name=name) for name in ("Plug", "Other"))
+    (board,) = setups.dashboards_of(info)
+    widget = next(one for one in boards.get(board.id).widgets if one.kind == "output")
+    boards.update_widget(widget.id, options={"channel": switched(other)})
+    plan, _ = swap_sensor(setups, info, "heater", switched(plug))
+    assert "Output (dashboard Climate)" not in {use.owner_name for use in plan.swap.uses}
+    assert boards.widget(widget.id).options["channel"] == switched(other)
+
+
+def test_the_actions_of_the_one_before_arent_deleted_with_it(climate, devices, registry, write_module):  # noqa: F811
+    setups, info = climate  # noqa: F811
+    before = setups.there(info)["warm"]
+    new = devices.add("input", "test_sensor", name="New one", options={"city": "Lier"})
+    _, info = swap_sensor(setups, info, "damp", measured(new, 1))
+    setups.begin_swap(info.id, "warm")
+    setups.answer(info.id, answers={"warm": measured(new, 0)}, goes=True)
+    assert setups.look(info.id).swap.goes
+    registry.add_file(write_module(TELL, "tell.py"), "builtin")
+    note = devices.add("action", "tell", name="My own", parent_id=before.id)
+    plan = setups.look(info.id)
+    assert plan.swap.actions == ["My own"] and not plan.swap.can_go and not plan.swap.goes
+    setups.add_or_swap(info.id)
+    assert devices.get(note.id).parent_id == before.id
+
+
+def test_what_its_never_on_together_with_is_said(climate, devices):  # noqa: F811
+    setups, info = climate  # noqa: F811
+    before = setups.there(info)["heater"]
+    plug, cooler = (devices.add("output", "test_relays", name=name) for name in ("Plug", "Cooler"))
+    devices.update_channel(
+        before.channels[0].id, settings={"interlocks": [{"channel": cooler.channels[0].id, "wait": 0}]}
+    )
+    setups.begin_swap(info.id, "heater")
+    setups.answer(info.id, answers={"heater": switched(plug)})
+    swap = setups.look(info.id).swap
+    assert len(swap.apart) == 1 and "Cooler" in swap.apart[0]
+    assert swap.others == [] and not swap.can_go
+
+
+def test_an_empty_answer_for_all_options_of_a_channel_is_refused(make):  # noqa: F811
+    given = {**CLIMATE, "add": [{**CLIMATE["add"][0], "channels": {0: {"options": {"answer": "target"}}}}]}
+    with pytest.raises(ModuleLoadError, match="not for all of them"):
+        make(given)
+
+
+def filled(value):
+    """Options with only whether they name something, and not what."""
+    if isinstance(value, dict):
+        names = len(value) == 1 and set(value) <= {"measurement", "channel", "device"}
+        if names and isinstance(next(iter(value.values())), str):
+            return True
+        return {name: filled(one) for name, one in value.items()}
+    return [filled(one) for one in value] if isinstance(value, list) else value
 
 
 @pytest.mark.parametrize("direction", ["raise", "lower", "both"])
@@ -280,6 +373,17 @@ def test_keeping_a_temperature(database, tmp_path, direction, how):
     assert sorted(one.kind for one in widgets) == sorted(
         ["gauge", "pid", "graph"] + ["output"] * (2 if direction == "both" else 1)
     )
+    # Everything that was empty after its hardware was deleted has the new one
+    for question, kind, module in (("probe", "input", "htu21d"), ("heater", "output", "gpio_on_off")):
+        if question not in answers:
+            continue
+        was = [one.options for one in boards.get(board.id).widgets]
+        devices.delete(setups.there(done)[question].id, clear_uses=True)
+        new = devices.add(kind, module, name="New one")
+        plan, done = swap_sensor(setups, done, question, measured(new, 0) if kind == "input" else switched(new))
+        assert plan.swap.unclear == []
+        now = [one.options for one in boards.get(board.id).widgets]
+        assert was != now and [filled(one) for one in now] == [filled(one) for one in was]
     graph = next(one for one in widgets if one.kind == "graph")
     assert [one["name"] for one in graph.options["lines"]] == [
         "Temperature",

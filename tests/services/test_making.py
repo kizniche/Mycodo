@@ -3,7 +3,7 @@
 import pytest
 
 from mycodo.registry import Registry
-from mycodo.registry.blueprints import Blueprints, read
+from mycodo.registry.blueprints import ADDRESS, Blueprints, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services.making import BlueprintMaker
 from mycodo.services.setups import SetupService
@@ -11,6 +11,7 @@ from mycodo.services.setups import SetupService
 from .test_changing import measured, switched
 from .test_setups import boards, devices  # noqa: F401
 
+KEY = f"NNSXS.{'A' * 40}.{'B' * 52}"
 SECRET, CODE = "k3y-that-stays-here", "print('mine')"
 
 
@@ -211,6 +212,54 @@ def test_nothing_that_can_be_made(maker, there):
             maker.make(**{"name": "It", "description": "It.", **more})
     with pytest.raises(NotFound):
         maker.make(name="It", description="It.", devices=["gone"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["192.168.0.5", "at 2001:db8::5", "fe80::1", "2001:db8:0:0:0:0:0:5", "50:C7:BF:00:00:01", "50-c7-bf-00-00-01",
+     "someone@example.com"],
+)  # fmt: skip
+def test_what_is_an_address(text):
+    assert ADDRESS.search(text)
+
+
+@pytest.mark.parametrize("text", ["12:30:00", "values[::2]", "values[0::2]", "a::b", "home/tent/1.2.3", "2026-12-30"])
+def test_what_isnt_one(text):
+    assert not ADDRESS.search(text)
+
+
+def test_whats_somebodys_own_stays_out(database, tmp_path):
+    """Names of computers and accounts look like any text, so the modules say which options those are."""
+    registry = Registry.with_builtin()
+    devices = DeviceService(database, registry, sys=tmp_path / "sys")  # noqa: F811
+    own = {"host": "heater.my-home.lan", "username": "someone"}
+    one = devices.add("output", "mqtt_on_off", name="Heater",
+                      options=own | {"client_id": "my-client", "topic": "heater/set"})  # fmt: skip
+    other = devices.add("input", "ttn_storage", name="Node", options={
+        "application": "my-application", "device": "my-node", "key": KEY,
+        "values": [{"path": "temperature", "kind": "temperature", "unit": "celsius"}]})  # fmt: skip
+    devices.update(other.id, start_offset=5)
+    maker = BlueprintMaker(registry, devices, DashboardService(database, registry))
+    made = maker.make(name="Mine", description="Mine.", devices=[one.id, other.id], asked=[])
+    for text in (*own.values(), "my-client", "my-application", "my-node", KEY):
+        assert text not in made.text and text not in made.typed, text
+    assert "heater/set" in made.text
+    assert {"Heater: Broker", "Heater: Username", "Heater: Client ID", "Node: Application ID", "Node: API key",
+            "When Node begins to measure"} <= set(made.left_out)  # fmt: skip
+
+
+def test_each_module_with_a_login_says_whats_somebodys_own():
+    """An option of a new module that's called like one of these is looked at here."""
+    for module in Registry.with_builtin().all():
+        for option in module.options:
+            if option["id"] in {"host", "username", "user", "client_id", "account", "email", "url"}:
+                assert option.get("private"), f"{module.id}: {option['id']}"
+
+
+def test_the_unit_something_is_shown_in_is_said(maker, there, devices):  # noqa: F811
+    devices.update_measurement(measured(there["probe"], 0)["measurement"], display_unit="fahrenheit")
+    made = maker.make(name="Tent", description="It.", devices=ids(there, "probe"), asked=[])
+    assert "The unit that Temperature of Tent probe is shown in" in made.left_out
 
 
 def test_names_that_arent_ids(maker, devices):  # noqa: F811

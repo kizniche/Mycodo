@@ -2157,9 +2157,24 @@ class Daemon:
     async def _know_new_outputs(self) -> None:
         """Nobody tells of an Output that was added and isn't active yet. What's about to start may be set to use
         one, and is to find it as it is: on or off, say, and that it isn't active."""
-        for output in await self._in_database(self.devices.all, DeviceKind.OUTPUT):
-            if not self.sharing.knows(output.id):
-                self._know(output)
+        ids = await self._in_database(self.devices.ids, DeviceKind.OUTPUT)
+        if all(self.sharing.knows(id) for id in ids):
+            return
+        new = [one for one in await self._in_database(self.devices.all, DeviceKind.OUTPUT) if one.id in ids]
+        new = [one for one in new if not self.sharing.knows(one.id)]
+        for output in new:
+            self._know(output)
+        # One that was deleted while it was read can have been forgotten before it was known here
+        there = await self._in_database(self.devices.ids, DeviceKind.OUTPUT)
+        for output in new:
+            if output.id not in there and output.id not in self._runners:
+                self._forget_output(output)
+
+    def _forget_output(self, output: DeviceInfo) -> None:
+        self.sharing.forget(output.id)
+        for measurement in output.measurements:
+            for kept in (self._on_change, self._stored_in, self._reads_as, self._shown_in):
+                kept.pop(measurement.id, None)
 
     def _know(self, device: DeviceInfo) -> None:
         """Which of a device's measurements are stored only when they change, active or not: another

@@ -7,6 +7,7 @@ from mycodo.db import Permission
 from mycodo.registry.blueprints import FILE_MOST, Blueprints, read
 
 from ..services.test_changing import CLIMATE, measured, switched
+from ..services.test_devices import TELL
 from .test_blueprints import HTMX, begin, client, daemon, send  # noqa: F401
 from .test_devices import as_role, custom_role, log_in
 
@@ -96,7 +97,10 @@ def test_changing_and_deleting_one(client, tmp_path):  # noqa: F811
     assert blueprints.find("mine").name == "Other"
     # Another id makes another one
     other = send(client, "/blueprints/files/mine/edit", text=file_of(id="other"))
-    assert other.headers["location"] == "/blueprints/files/other?saved=1" and blueprints.find("mine") is not None
+    assert other.headers["location"] == "/blueprints/files/other?saved=1&beside=mine"
+    assert blueprints.find("mine") is not None
+    said = text(client.get(other.headers["location"]))
+    assert "saved as a Blueprint of its own" in said and "Other is still there" in said
     asked = client.get("/blueprints/files/mine/delete")
     assert "Delete Other?" in text(asked)
     assert send(client, "/blueprints/files/mine/delete").status_code == 303
@@ -257,6 +261,34 @@ def test_changing_the_output_and_deleting_the_one_before(client):  # noqa: F811
     assert send(client, f"{at}/add").status_code == 303
     assert before.id not in {one.id for one in client.devices.all()}
     assert switched_by(client) == plug.id
+
+
+def test_what_the_page_of_a_change_says(client, write_module):  # noqa: F811
+    at = climate(client)
+    before = client.devices.get(switched_by(client))
+    client.registry.add_file(write_module(TELL, "tell.py"), "builtin")
+    client.devices.add("action", "tell", name="My own", parent_id=of(client, "test_sensor").id)
+    plug, cooler = (client.devices.add("output", "test_relays", name=name) for name in ("Plug", "Cooler"))
+    client.devices.update_channel(
+        before.channels[0].id, settings={"interlocks": [{"channel": cooler.channels[0].id, "wait": 0}]}
+    )
+    send(client, f"{at}/swap", question="heater")
+    send(client, f"{at}/questions", **{"shown.heater": "1", "option.heater": switched(plug)["channel"]})
+    said = text(client.get(f"{at}/review"))
+    assert "is never on together with these" in said and "Cooler" in said
+    assert "nothing else uses it" not in said
+    send(client, f"{at}/forget")
+    new = client.devices.add("input", "test_sensor", name="New one", options={"city": "Lier"})
+    send(client, f"{at}/swap", question="warm")
+    send(client, f"{at}/questions", **{"shown.warm": "1", "option.warm": measured(new, 0)["measurement"]})
+    said = text(client.get(f"{at}/review"))
+    assert "has Actions of its own" in said and "My own" in said and "nothing else uses it" not in said
+    send(client, f"{at}/forget")
+    client.devices.delete(of(client, "test_sensor").id, clear_uses=True)
+    send(client, f"{at}/swap", question="warm")
+    send(client, f"{at}/questions", **{"shown.warm": "1", "option.warm": measured(new, 0)["measurement"]})
+    said = text(client.get(f"{at}/review"))
+    assert "Something may be missing in these" in said and "Gauge (dashboard Climate)" in said
 
 
 def switched_by(client):  # noqa: F811

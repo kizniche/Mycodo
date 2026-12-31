@@ -193,6 +193,14 @@ class PlanOut(BaseModel):
     replaces: str | None = Field(description="While its hardware is being changed: the id of the device there is now")
     will_use_it: list[str] = Field(description="Then: the ids of the devices and widgets that use the new one")
     keep_the_old: list[str] = Field(description="Then: of those that aren't part of the setup, and don't change")
+    may_be_empty: list[str] = Field(
+        description="Then, after the old one was deleted: the names of what may have nothing chosen since, and has to "
+        "be set by hand"
+    )
+    never_together: list[str] = Field(
+        description="Then: the names of the Outputs that the old one is never on together with. The new one can be"
+    )
+    actions_of_the_old: list[str] = Field(description="Then: the names of the Actions of the old one. They stay")
 
 
 class ActivatedOut(BaseModel):
@@ -288,6 +296,9 @@ def _plan(plan: Plan) -> PlanOut:
         replaces=swap.held.device.id if swap is not None and swap.held.device is not None else None,
         will_use_it=list(dict.fromkeys(use.owner_id for use in swap.uses)) if swap is not None else [],
         keep_the_old=list(dict.fromkeys(use.owner_id for use in swap.others)) if swap is not None else [],
+        may_be_empty=swap.unclear if swap is not None else [],
+        never_together=swap.apart if swap is not None else [],
+        actions_of_the_old=swap.actions if swap is not None else [],
         ready=not plan.problems,
         problems=plan.problems,
         questions=_plain(plan.questions),

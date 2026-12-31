@@ -153,6 +153,25 @@ async def test_an_output_that_was_added_and_isnt_active_yet_is_known(daemon, dev
     assert not daemon.sharing.knows(fan.id)
 
 
+async def test_an_output_thats_deleted_while_its_read_isnt_known(daemon, devices, valves):
+    await daemon.start()
+    fan = devices.add("output", "valves", name="Fan")
+    everything = daemon.devices.all
+
+    def deleted_meanwhile(*args, **kwargs):
+        found = everything(*args, **kwargs)
+        devices.delete(fan.id)
+        return found
+
+    daemon.devices.all = deleted_meanwhile
+    try:
+        await daemon._know_new_outputs()
+    finally:
+        del daemon.devices.all
+    assert not daemon.sharing.knows(fan.id)
+    assert not {one.id for one in fan.measurements} & set(daemon._stored_in)
+
+
 async def test_a_paused_one_takes_nothing_over_as_its_started_again(daemon, devices, valves, regulator):
     fan = add(devices, "Fan")
     channel = fan.channels[0]

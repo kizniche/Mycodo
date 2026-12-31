@@ -93,7 +93,7 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
     "method": ("method", MethodRef),
 }
 
-_COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "show_if", "live"}
+_COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "private", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
     "text": {"min_length", "max_length", "pattern", "command_of", "finds"},
@@ -366,7 +366,7 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds"):
+    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds", "private"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("finds") and not top_level:

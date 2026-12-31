@@ -53,7 +53,15 @@ _WIDGET = {"kind", "name", "options", "if"}
 _CHANNEL = re.compile(r"[0-9]{1,4}")
 _LINK = re.compile(r"https?://[^\s/]+(/\S*)?")
 # What's somebody's own: it's a question or a setting, and never in the file
-ADDRESS = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b|[^@\s]{1,200}@[^@\s]{1,200}\.[a-z]{2,}", re.IGNORECASE)
+# Of the kinds 192.168.0.5, 2001:db8::5, 50:c7:bf:00:00:01 and name@example.com
+ADDRESS = re.compile(
+    r"\b\d{1,3}(\.\d{1,3}){3}\b"
+    r"|(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])"
+    r"|(?<![\w:])(?:[23][0-9a-f]{3}|f[cdef][0-9a-f]{2})(?::[0-9a-f]{1,4}){0,6}::"
+    r"|(?<![\w:-])[0-9a-f]{2}(?P<between>[:-])(?:[0-9a-f]{2}(?P=between)){4}[0-9a-f]{2}(?![\w:-])"
+    r"|[^@\s]{1,200}@[^@\s]{1,200}\.[a-z]{2,}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,7 +280,7 @@ class Blueprints:
         try:
             if blueprint.path is None:
                 raise FileNotFoundError("it has none")
-            with blueprint.path.open(encoding="utf-8") as file:
+            with blueprint.path.open(encoding="utf-8-sig") as file:
                 return file.read(FILE_MOST)
         except (OSError, UnicodeDecodeError) as error:
             raise CantSave(f"The file of {blueprint.name} can't be read: {error}") from None
@@ -299,7 +307,8 @@ class Blueprints:
 
     def add_file(self, path: Path, source: str = "custom") -> Blueprint | None:
         try:
-            with path.open(encoding="utf-8") as file:
+            # An editor on Windows can put a mark at its beginning
+            with path.open(encoding="utf-8-sig") as file:
                 text = file.read(FILE_MOST + 1)
             return self._add(read(text, str(path), source, path), str(path))
         except ModuleLoadError as error:
@@ -362,7 +371,7 @@ def _value_of(text: str, where: str) -> Any:
     try:
         tree = ast.parse(text)
     except SyntaxError as error:
-        raise wrong(f"Line {error.lineno}: {error.msg}") from None
+        raise wrong(f"Line {error.lineno}: {error.msg}" if error.lineno else str(error.msg)) from None
     except (ValueError, RecursionError, MemoryError):
         raise wrong("It isn't a file that can be read") from None
     value: ast.expr | None = None
@@ -592,6 +601,8 @@ class _Check:
             self._flag(settings, "enabled", f"{here}.enabled")
             for name in ("options", "settings"):
                 if name in settings:
+                    if settings[name] and set(settings[name]) in ({"answer"}, {"state"}):
+                        self._wrong(f"{here}.{name}", "An answer is for one of these, and not for all of them")
                     self._options(settings[name], f"{here}.{name}")
 
     def _dashboard(self, dashboard: Any, where: str) -> None:

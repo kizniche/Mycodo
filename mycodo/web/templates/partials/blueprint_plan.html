@@ -22,6 +22,18 @@
   <p>{{ _("These aren't part of this setup, and go on using %(name)s:", name=old.name) }}</p>
   <ul>{% for name, kind in stays_with %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% endif %}
+  {% if plan.swap.unclear %}
+  <p>{{ _("Something may be missing in these since the old one was deleted. Mycodo can't tell what it was, so look at them afterwards:") }}</p>
+  <ul>{% for name in plan.swap.unclear %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.apart %}
+  <p>{{ _("%(name)s is never on together with these. The new one doesn't have that yet, so set it on its page:", name=old.name) }}</p>
+  <ul>{% for name in plan.swap.apart %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if plan.swap.actions %}
+  <p>{{ _("%(name)s has Actions of its own. They stay with it, so it isn't deleted here:", name=old.name) }}</p>
+  <ul>{% for name in plan.swap.actions %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
   {% if plan.swap.can_go %}
   <form{{ sends("goes") }}>
     <input type="hidden" name="csrf" value="{{ csrf }}">

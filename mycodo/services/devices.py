@@ -474,6 +474,11 @@ class DeviceService:
         with self._database.read() as session:
             return [self._info(device, secrets) for device in session.scalars(query)]
 
+    def ids(self, kind: str) -> set[str]:
+        """Only which there are, for what asks often."""
+        with self._database.read() as session:
+            return set(session.scalars(select(Device.id).where(Device.kind == kind)))
+
     def add(
         self,
         kind: str,

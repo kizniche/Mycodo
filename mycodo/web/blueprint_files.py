@@ -89,7 +89,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
     # One of them
 
     @app.get(FILES + "/{blueprint_id}", response_class=HTMLResponse)
-    def blueprint_page(request: Request, blueprint_id: str, saved: str = "") -> Response:
+    def blueprint_page(request: Request, blueprint_id: str, saved: str = "", beside: str = "") -> Response:
         login = site.logged_in(request, Permission.VIEW_SETTINGS)
         one = find(blueprint_id)
 
@@ -101,6 +101,9 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
                 found.append(ItemView(item, NAMES.get(item.kind, item.kind), named, module is None))
             return found
 
+        note, other = "It's saved." if saved else "", blueprints.find(beside) if saved and beside else None
+        if other is not None and other.id != one.id:
+            note = f"It's saved as a Blueprint of its own, as its id is another one. {other.name} is still there."
         shared = views(one.items)
         parts = [(part, views(part.items)) for part in one.parts]
         more = context(
@@ -115,7 +118,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
             own=one.source != "builtin",
             text=text_of(one),
             used=[info for info in setups.all() if info.blueprint_id == one.id],
-            note="It's saved." if saved else "",
+            note=note,
         )
         return site.page(request, "blueprint.html", login, **more)
 
@@ -150,7 +153,8 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
             return file_page(request, login, 409, text=text, there=error.blueprint, blueprint=blueprint)
         except CantSave as error:
             return file_page(request, login, 400, text=text, problem=str(error), blueprint=blueprint)
-        return RedirectResponse(f"{FILES}/{saved.id}?saved=1", 303)
+        beside = f"&beside={blueprint.id}" if blueprint is not None and blueprint.id != saved.id else ""
+        return RedirectResponse(f"{FILES}/{saved.id}?saved=1{beside}", 303)
 
     @app.get(PATH + "/import", response_class=HTMLResponse)
     def import_page(request: Request) -> Response:

@@ -42,11 +42,15 @@ A Blueprint only says what it needs, such as a temperature, or an output that ca
 
 ### Changing it later
 
-Sensors break, and sometimes you find a better one. On the page of a setup, **Hardware** lists what each question was answered with. Press **Change…**, choose another one you have or a new one, and you see everything that would use it from then on: the devices of the setup, their Actions, and the widgets on its dashboards. **Change it** changes all of that at once, or nothing if something is in the way.
+Sensors break, and sometimes you find a better one. On the page of a setup, **Hardware** lists what each question was answered with. Press **Change…**, choose another one you have or a new one, and you see everything that would use it from then on: the devices of the setup, their Actions, and the widgets on its dashboards. A Function you already had, and chose to have the setup use, is among them and marked as such. **Change it** changes all of that at once, or nothing if something is in the way.
 
-You can have the old device deleted along with it, as long as nothing else uses it. What it recorded remains stored, but a graph that shows the new sensor starts where the new sensor did. A new device isn't active until you activate it.
+You can have the old device deleted along with it, as long as nothing else uses it and it has no Actions of its own. What it recorded remains stored, but a graph that shows the new sensor starts where the new sensor did. A new device isn't active until you activate it.
 
-Only what belongs to the setup changes. If a Function you added yourself uses the old sensor too, it goes on doing so, and the page tells you about it. If you gave the same sensor as the answer to two questions, changing it for one changes it for both, because Mycodo can't tell which of the two a graph was meant for.
+Only what belongs to the setup changes. If something that isn't part of it uses the old sensor too, such as a Function you added on your own, it goes on doing so, and the page tells you about it. The same goes for an Output that's never on together with another one: that isn't carried over to the new Output, so set it there before you activate it.
+
+If you gave the same sensor as the answer to two questions, changing it for one changes it for both, because Mycodo can't tell which of the two a graph was meant for.
+
+Change a sensor before you delete it, if you can. If it's gone already, **Change…** still works: Mycodo looks up in the Blueprint what the sensor was used for, and fills in what has been empty since. Where that isn't clear, for example with two empty gauges that look the same, the page names them and you choose the measurement yourself.
 
 ## Parts
 
@@ -60,7 +64,7 @@ You don't have to trust it the way you'd have to trust a module, because the fil
 
 A Blueprint can use a module that you don't have. It names the module, and you can set up the Blueprint once you've [added it](modules.md).
 
-Select a Blueprint in the list to see what it asks and what it adds, and to **Download** its file. One of your own can also be changed there with **Edit the file**, or deleted. Neither has an effect on what you've already set up with it. The files are in `/var/lib/mycodo/blueprints`, if you'd like to back them up or edit them there.
+Select a Blueprint in the list to see what it asks and what it adds, and to **Download** its file. One of your own can also be changed there with **Edit the file**, or deleted. Neither has an effect on what you've already set up with it. If you give a file another `id` while you edit it, it's saved as a second Blueprint, and the first remains. The files are in `/var/lib/mycodo/blueprints`, if you'd like to back them up or edit them there.
 
 ### Saving your own setup
 
@@ -68,7 +72,7 @@ If you've built something that works well, others may want it too, or you may wa
 
 For every sensor and output, you choose whether the file should ask for it or add the same one again. Asking is usually best: whoever uses the file may not have your sensor, but they'll have one that measures the same.
 
-The next page shows the text of the file before it's saved. Pins, addresses, passwords, Python code, and your location are never in it, and the page lists what was left out as well as every text of yours that is in it, such as the names of your devices. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](blueprint-file.md) explains the format.
+The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](blueprint-file.md) explains the format.
 
 ## Changing and removing it
 

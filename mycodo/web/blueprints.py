@@ -382,11 +382,14 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
 
         def named(uses: Sequence[Use]) -> list[tuple[str, str]]:
             found = []
+            assert plan.swap is not None
             for use in uses:
                 kind = "Widget" if use.owner_kind == "widget" else "Method"
                 if use.owner_id in every:
                     kind = _NAMES.get(every[use.owner_id].kind, "Device")
-                found.append((use.owner_name, kind))
+                found.append(
+                    (use.owner_name, f"{kind}, was there before" if use.owner_id in plan.swap.before else kind)
+                )
             return list(dict.fromkeys(found))
 
         name = str(plan.swap.held.question["id"])

@@ -30,6 +30,7 @@ MODULE: InputModule = {
         {
             "id": "host",
             "type": "text",
+            "private": True,
             "label": "Broker",
             "default": "localhost",
             "required": True,
@@ -98,6 +99,7 @@ MODULE: InputModule = {
         {
             "id": "username",
             "type": "text",
+            "private": True,
             "label": "Username",
             "section": "Login",
             "max_length": 254,
