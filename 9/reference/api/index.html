@@ -7512,6 +7512,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of WidgetOut</td>
 <td>From the top, and from left to right</td>
 </tr>
+<tr>
+<td><code>phone_order</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the widgets in the order a phone shows them, also of those that are left out there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="get-dashboardsdashboard_id">GET /dashboards/{dashboard_id}<a class="headerlink" href="#get-dashboardsdashboard_id" title="Permanent link">&para;</a></h3>
@@ -7563,6 +7568,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of WidgetOut</td>
 <td>From the top, and from left to right</td>
 </tr>
+<tr>
+<td><code>phone_order</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the widgets in the order a phone shows them, also of those that are left out there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="patch-dashboardsdashboard_id">PATCH /dashboards/{dashboard_id}<a class="headerlink" href="#patch-dashboardsdashboard_id" title="Permanent link">&para;</a></h3>
@@ -7609,6 +7619,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>string or null</td>
 <td>The dashboard to put it after. null: first. Left out: it stays where it is</td>
 </tr>
+<tr>
+<td><code>phone_order</code></td>
+<td>list of string or null</td>
+<td>The ids of its widgets in the order a phone shows them. Those that aren't in it come last. null: the order follows the grid. Left out: it stays as it is</td>
+</tr>
 </tbody>
 </table>
 <p>Gives: DashboardWithWidgets</p>
@@ -7640,6 +7655,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>widgets</code> (needed)</td>
 <td>list of WidgetOut</td>
 <td>From the top, and from left to right</td>
+</tr>
+<tr>
+<td><code>phone_order</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the widgets in the order a phone shows them, also of those that are left out there</td>
 </tr>
 </tbody>
 </table>
@@ -7712,6 +7732,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>widgets</code> (needed)</td>
 <td>list of WidgetOut</td>
 <td>From the top, and from left to right</td>
+</tr>
+<tr>
+<td><code>phone_order</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the widgets in the order a phone shows them, also of those that are left out there</td>
 </tr>
 </tbody>
 </table>
@@ -7808,6 +7833,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>Place or null</td>
 <td>Left out: below the others, as large as its kind is</td>
 </tr>
+<tr>
+<td><code>phone</code></td>
+<td>OnPhone or null</td>
+<td></td>
+</tr>
 </tbody>
 </table>
 <p>Gives: WidgetOut</p>
@@ -7843,6 +7873,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>place</code> (needed)</td>
 <td>Place</td>
+<td></td>
+</tr>
+<tr>
+<td><code>phone</code> (needed)</td>
+<td>OnPhone</td>
 <td></td>
 </tr>
 <tr>
@@ -7907,6 +7942,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
+<td><code>phone</code> (needed)</td>
+<td>OnPhone</td>
+<td></td>
+</tr>
+<tr>
 <td><code>options</code> (needed)</td>
 <td>object</td>
 <td></td>
@@ -7957,6 +7997,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>Place or null</td>
 <td></td>
 </tr>
+<tr>
+<td><code>phone</code></td>
+<td>OnPhone or null</td>
+<td>What's given in it changes. The rest stays</td>
+</tr>
 </tbody>
 </table>
 <p>Gives: WidgetOut</p>
@@ -7992,6 +8037,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>place</code> (needed)</td>
 <td>Place</td>
+<td></td>
+</tr>
+<tr>
+<td><code>phone</code> (needed)</td>
+<td>OnPhone</td>
 <td></td>
 </tr>
 <tr>
@@ -8072,6 +8122,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>place</code> (needed)</td>
 <td>Place</td>
+<td></td>
+</tr>
+<tr>
+<td><code>phone</code> (needed)</td>
+<td>OnPhone</td>
 <td></td>
 </tr>
 <tr>
