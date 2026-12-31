@@ -28,6 +28,8 @@ class Made:
     date: str
     message: str = "A change"
     passed: bool = True
+    # What GitHub says of the run of its tests, for one that didn't pass
+    run: dict = field(default_factory=lambda: {"status": "in_progress", "conclusion": None})
     # Their names, or all GitHub says of one
     files: tuple[str | dict, ...] = ("mycodo/__init__.py",)
 
@@ -91,10 +93,14 @@ class PlayedGitHub:
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         names = [made.name for made in self.commits]
         if url.path == f"/repos/{REPOSITORY}/actions/workflows/main.yml/runs":
+            only_passed = query.get("status") == "success"
             wanted = [
-                one for one in reversed(self.commits) if one.passed and query.get("head_sha", one.name) == one.name
+                one
+                for one in reversed(self.commits)
+                if (one.passed or not only_passed) and query.get("head_sha", one.name) == one.name
             ]
-            return 200, json.dumps({"workflow_runs": [self._run(one) for one in wanted[:1]]}).encode()
+            runs = [self._run(one) for one in wanted[: int(query.get("per_page", 30))]]
+            return 200, json.dumps({"workflow_runs": runs}).encode()
         between = re.fullmatch(rf"/repos/{REPOSITORY}/compare/(\w+)\.\.\.(\w+)", url.path)
         if between:
             if not set(between.groups()) <= set(names):
@@ -124,10 +130,9 @@ class PlayedGitHub:
             "head_sha": one.name,
             "head_branch": "master",
             "event": "push",
-            "status": "completed",
-            "conclusion": "success",
+            **({"status": "completed", "conclusion": "success"} if one.passed else one.run),
             "head_repository": {"full_name": REPOSITORY},
-            "head_commit": {"timestamp": one.date},
+            "head_commit": {"timestamp": one.date, "message": one.message},
         } | self.run
 
     def archive(self, name: str) -> bytes:

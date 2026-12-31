@@ -12,7 +12,7 @@ import time
 import pytest
 
 from mycodo.admin import install, switch, update
-from mycodo.admin.github import Commit, GitHub, GitHubError
+from mycodo.admin.github import RUNS, Beyond, Commit, GitHub, GitHubError
 from mycodo.admin.system import NOTE, AdminError, Result
 from mycodo.admin.update import Service, Updates
 from tests.admin.conftest import COMMIT, linux
@@ -45,7 +45,9 @@ def github():
 
 def test_the_newest_version_that_passed_and_what_is_new_in_it(github):
     asked = GitHub(github.url)
-    assert asked.newest() == Commit(NEXT, "2026-12-29T22:00:00Z")
+    # The one after it is told of too, since its tests aren't done
+    running = Beyond(LATER, 1769, "Its tests still run", "running")
+    assert asked.newest() == (Commit(NEXT, "2026-12-29T22:00:00Z"), (running,))
     new = asked.difference(COMMIT, NEXT)
     # The pull requests, the newest first. What's in their branches isn't said.
     assert new.titles == ((1768, "Mycodo 9: the <third>"), (1767, "The second"), (1766, "Mycodo 9: the first"))
@@ -62,7 +64,24 @@ def test_the_newest_version_that_passed_and_what_is_new_in_it(github):
         assert asked.passed(name) is None
     assert len(github.asked) == before
     github.commits.clear()
-    assert asked.newest() is None
+    assert asked.newest() == (None, ())
+
+
+def test_what_is_newer_and_why_it_is_not_offered(github):
+    ended = [("failure", "failed"), ("timed_out", "failed"), ("cancelled", "stopped"), (None, "running")]
+    for number, (conclusion, _) in enumerate(ended):
+        run = {"status": "completed" if conclusion else "queued", "conclusion": conclusion}
+        github.commits.append(Made(f"{number:040x}", "2026-12-30T00:00:00Z", f"Change {number}\n\nMore", False, run))
+    newest, beyond = GitHub(github.url).newest()
+    assert newest.name == NEXT and [one.why for one in beyond] == ["running", "stopped", "failed", "failed", "running"]
+    assert beyond[0] == Beyond(f"{3:040x}", None, "Change 3", "running")
+    # One that passed has those before it in it, whatever became of their own tests
+    github.commits.append(Made("d" * 40, "2026-12-30T01:00:00Z"))
+    assert GitHub(github.url).newest() == (Commit("d" * 40, "2026-12-30T01:00:00Z"), ())
+    # More of them than are looked at: the last that passed is found all the same
+    github.commits += [Made(f"{number:040x}", "2026-12-30T02:00:00Z", passed=False) for number in range(100, 130)]
+    newest, beyond = GitHub(github.url).newest()
+    assert newest.name == "d" * 40 and len(beyond) == RUNS
 
 
 @pytest.mark.parametrize(
@@ -112,7 +131,7 @@ def test_more_than_a_page_of_changes(github):
 )
 def test_a_run_that_isnt_masters_or_didnt_pass_isnt_a_version(github, run):
     github.run = run
-    assert GitHub(github.url).newest() is None and GitHub(github.url).passed(NEXT) is None
+    assert GitHub(github.url).newest()[0] is None and GitHub(github.url).passed(NEXT) is None
 
 
 @pytest.mark.parametrize(
@@ -241,6 +260,7 @@ def test_looking_for_a_newer_version(system, installed, github):
     found = installed.look()
     assert found["state"] == "update" and found["commit"] == NEXT and found["committed"] == "2026-12-29T22:00:00Z"
     assert found["titles"][0] == [1768, "Mycodo 9: the <third>"] and found["settings"] == "yes" and found["compared"]
+    assert found["beyond"] == [[LATER, 1769, "Its tests still run", "running"]]
     folder = system.path("/var/lib/mycodo-update")
     assert update.looked(folder, COMMIT) == found
     # It's about the version that ran then: not about another one
@@ -275,7 +295,13 @@ def test_a_version_that_runs_and_isnt_masters(system, installed, github):
     assert installed.look()["state"] == "current"
     # The newest that passed is the one that runs, or older than it
     file.write_text(json.dumps(about | {"commit": LATER}), encoding="utf-8")
-    assert installed.look()["state"] == "current"
+    found = installed.look()
+    assert found["state"] == "current" and found["beyond"] == []
+    # What's newer than one that runs without having passed: only what came after it
+    system.path("/var/lib/mycodo-update/looked.json").unlink()
+    github.commits.append(Made("d" * 40, "2026-12-30T00:00:00Z", "After it", passed=False))
+    found = installed.look()
+    assert found["state"] == "current" and found["beyond"] == [["d" * 40, None, "After it", "running"]]
 
 
 @linux
@@ -692,13 +718,18 @@ def test_the_command_asks_before_it_changes_anything(system, installed, github, 
     with pytest.raises(AdminError, match="nobody to ask.*update --yes"):
         update.update(system, yes=False, say=said.append)
     assert "  Mycodo 9: the <third> (#1768)" in said and "changed Mycodo's own code" not in "".join(said)
+    assert f"There's a newer version: commit {NEXT[:9]} of 2026-12-29T22:00:00Z. New in it:" in said
+    beyond = f"Master is further than that: the tests of its newest commit, {LATER[:9]}, are still running. "
+    assert f"{beyond}Not in this version:" in said and "  Its tests still run (#1769)" in said
     assert "The settings are changed for it" in said[-1] and '"When Mycodo stops"' in said[-2]
     system.typed = ["n"]
     assert update.update(system, yes=False, say=said.append) == 0 and said[-1] == "Nothing was changed"
     assert current(system) == first
     system.typed = ["y"]
     assert update.update(system, yes=False, say=said.append) == 0 and current(system) != first
-    assert update.update(system, yes=False, say=said.append) == 0 and said[-1].endswith("is up to date")
+    assert (
+        update.update(system, yes=False, say=said.append) == 0 and "is up to date: there's no newer commit" in said[-3]
+    )
     system.typed = [""]
     assert update.back(system, yes=False, say=said.append) == 0 and said[-1] == "Nothing was changed"
     assert f"Go back to release {first}" in system.asked[-1]

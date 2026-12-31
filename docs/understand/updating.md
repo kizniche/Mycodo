@@ -4,12 +4,13 @@ An update stops the thing that runs your greenhouse. It's usually over in less t
 
 ## Updating from the web interface
 
-The **System** page has a section called **Updates**. Once a day Mycodo asks GitHub whether there's a newer version, and **Look now** asks right away. If there is one, its changes are listed there. You can turn off the daily check, in which case nothing is asked until you do. GitHub is asked what's new since the version you have, so it learns your address and which version that is.
+The **System** page has a section called **Updates**. Once a day Mycodo asks GitHub whether there's a newer version, and **Look now** asks right away. If there is one, you see which commit you'd get, which one you have, and what changed in between. You can turn off the daily check, in which case nothing is asked until you do. GitHub is asked what's new since the version you have, so it learns your address and which version that is.
 
-Until Mycodo 9 is released, "newer version" means the newest state of its development that passed all of the automated tests, which includes a complete installation on a fresh system.
+Until Mycodo 9 is released, "newer version" means the newest state of its development that passed all of the automated tests, which includes a complete installation on a fresh system. That isn't always the head of master. The tests take a while, and now and then they fail. If master is further than the commit you're offered, the page says so, whether the tests of its newest commit are still running or failed, and which changes you wouldn't get yet. An update installs exactly the commit that's shown, with everything that came before it.
 
 **Update…** opens a page to read first. It shows:
 
+- the commit you'd update to and the one that runs now
 - what's new: the 10 newest changes, with the rest folded below them
 - which outputs are on now, what each of them does while Mycodo is stopped, and what it does once Mycodo runs again
 - whether your settings have to be changed for the new version
