@@ -109,7 +109,7 @@ This widget shows what an Output is at, since when, and what switched it. It has
 
 If a Function controls the Output, the buttons are a manual override, just like on the Output's own page: you decide for how long yours applies, and then the Function takes over again. If something keeps the Output off, you're asked before it's switched on anyway.
 
-To only see the state, turn off **Enable Output Controls**.
+To only see the state, turn off **Enable Output Controls**. If you make the widget very small, only what fits stays: the slider and the fields are the first to go.
 
 ## PID
 

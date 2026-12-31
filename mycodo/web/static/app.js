@@ -473,6 +473,21 @@
     if (active && active !== document.body && part.contains(active)) { return true; }
     return !!part.querySelector("form[data-typed]");
   }
+  // Why something that was asked for wasn't done stays for a while too: news would take it away unread
+  var READING = 8000;
+  function saysWhy(part) {
+    var why = part.querySelector("[data-refused]");
+    if (!why) { return false; }
+    if (!why.until) {
+      why.until = Date.now() + READING;
+      window.setTimeout(askHeld, READING + 50);
+    }
+    return Date.now() < why.until;
+  }
+  document.addEventListener("htmx:after:swap", function (event) {
+    var part = event.target && event.target.closest && event.target.closest("[hx-get]");
+    if (part) { saysWhy(part); }
+  });
   function folded(part) {
     return !!part.closest("details:not([open])");
   }
@@ -481,6 +496,7 @@
       // What's in a folded group isn't seen: it asks when the group is opened
       if (part.getAttribute("hx-get") !== address || folded(part)) { return; }
       if (inUse(part)) { held[address] = true; part.setAttribute("data-behind", ""); return; }
+      if (saysWhy(part)) { held[address] = true; return; }
       part.removeAttribute("data-behind");
       // The arrangement has its rows in it, and a row's "refresh" comes up to it: it has a name of its own
       window.htmx.trigger(part, part.hasAttribute("data-arrangement") ? "relist" : "refresh");
@@ -490,16 +506,18 @@
   document.addEventListener("htmx:before:swap", function (event) {
     var part = event.detail && event.detail.ctx && event.detail.ctx.sourceElement;
     var asks = "[data-every][hx-get], [data-device][hx-get], [data-arrangement][hx-get]";
-    if (!part || !part.matches || !part.matches(asks) || !inUse(part)) { return; }
+    if (!part || !part.matches || !part.matches(asks)) { return; }
+    var used = inUse(part);
+    if (!used && !saysWhy(part)) { return; }
     event.preventDefault();
     held[part.getAttribute("hx-get")] = true;
-    part.setAttribute("data-behind", "");
+    if (used) { part.setAttribute("data-behind", ""); }
   });
   function askHeld() {
     Object.keys(held).forEach(function (address) {
       var waiting = false;
       document.querySelectorAll("[hx-get]").forEach(function (part) {
-        if (part.getAttribute("hx-get") === address && inUse(part)) { waiting = true; }
+        if (part.getAttribute("hx-get") === address && (inUse(part) || saysWhy(part))) { waiting = true; }
       });
       if (!waiting) { delete held[address]; ask(address); }
     });

@@ -179,7 +179,7 @@ a.full-out { display: none; }
   .w .w-pid .w-values { flex: 1 1 0; flex-wrap: nowrap; }
   .w-output .o-state { flex-wrap: nowrap; white-space: nowrap; }
   .w .state-line > form { flex: none; white-space: nowrap; }
-  .w .o-state .tag + .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w .w-output .o-state .tag ~ .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .d-says p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .w-head { min-height: 0; padding-block: 2px 0; line-height: 1.3; }
   .w-head button { min-height: 18px; }
@@ -228,6 +228,16 @@ a.full-out { display: none; }
   .w-head + .w-body .w-value { flex-wrap: nowrap; }
   .w-head + .w-body .w-of { flex: 1 1 0; min-width: 0; max-width: max-content; }
   .w-head + .w-body .w-big b { font-size: min(calc(var(--size, 1) * 1em), 32cqh, var(--wide)); }
+}
+/* "Give back now" says that it's a manual override, and in the narrowest the value matters more than that */
+@container (height < 100px) and (width < 300px) {
+  .w-output .o-state:has(.o-amount):has(form) > .tag ~ .tag { display: none; }
+}
+@container (height < 44px) and (width < 300px) {
+  .w-output .o-state:has(.o-amount):has(form) > .tag { display: none; }
+}
+@container (height < 100px) and (width < 180px) {
+  .w-output .o-amount ~ form { display: none; }
 }
 @container (height < 100px) and (width < 260px) {
   .g-said, .w-pid .tag.running { display: none; }
@@ -284,10 +294,7 @@ a.full-out { display: none; }
 /* Very narrow: which button is green, or what it would do, says what the word in front of it did */
 @container (height < 74px) and (width < 180px) {
   .w :is(.w-output, .w-pid, .w-device) :is(button, .tag) { padding-inline: 5px; }
-  .w-device .state-line:has(form) > .tag.running { display: none; }
-}
-@container (height < 44px) and (width < 180px) {
-  .w-output .o-state:has(form) > .tag:first-child { display: none; }
+  .w-output .o-state:has(form) > .tag:first-child, .w-device .state-line:has(form) > .tag.running { display: none; }
 }
 @container (height < 44px) and (width < 240px) {
   .w:has(.w-values > :nth-child(2)) .w-head { display: none; }

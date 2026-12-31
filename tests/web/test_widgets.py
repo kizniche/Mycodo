@@ -145,7 +145,9 @@ def test_an_output_is_switched_from_its_widget(client, board, valves, daemon):  
     # What's wrong is said on the widget
     assert "are numbers" in press(client, switch, "channel/set", state="on", duration="soon").text
     daemon.refuse = DaemonRefused("The pump is empty")
-    assert "The pump is empty" in press(client, switch, "channel/set", state="on").text
+    refused = press(client, switch, "channel/set", state="on").text
+    # Marked, so that the page's script leaves it there long enough to be read
+    assert "data-refused>The pump is empty" in refused
     assert press(client, switch, "channel/hold", hold="off").status_code == 200
     held = part(client, switch)
     assert "Held off by" in held and "Release" in held and "/channel/set" not in held

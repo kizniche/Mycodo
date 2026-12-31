@@ -7,7 +7,7 @@
 {% elif one.empty %}
 <p class="muted">{{ {"output": _("No output is chosen yet."), "pid": _("No PID is chosen yet."), "device": _("No device is chosen yet."), "indicator": _("No light is set up yet.")}.get(one.info.kind, _("No measurement is chosen yet.")) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
 {% else %}
-{% if widget_problem %}<p class="error small" role="alert">{{ widget_problem }}</p>{% endif %}
+{% if widget_problem %}<p class="error small" role="alert" data-refused>{{ widget_problem }}</p>{% endif %}
 {% if one.info.kind == "measurement" %}
 <div class="w-values">
   {% for value in one.values %}
