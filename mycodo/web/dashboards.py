@@ -13,7 +13,6 @@ import logging
 import secrets
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -25,13 +24,15 @@ from starlette.datastructures import FormData
 from mycodo.db import Permission
 from mycodo.measurements import MeasurementStore, StoreError
 from mycodo.registry import InvalidOptions
-from mycodo.services import DashboardInfo, DashboardService, LoginInfo, NotFound, ServiceError, WidgetInfo
+from mycodo.registry.commands import offered
+from mycodo.services import DashboardInfo, DashboardService, DeviceInfo, LoginInfo, NotFound, ServiceError, WidgetInfo
 from mycodo.services.dashboards import PHONE_HEIGHTS, ROW_HEIGHTS
 from mycodo.units import Units
-from mycodo.web import forms, graphs
-from mycodo.web.ages import age_of, is_old
-from mycodo.web.devices import Site, _text, measurement_picks, number, ways
-from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, WidgetKind, span_of
+from mycodo.web import forms, graphs, operate
+from mycodo.web.devices import Site, device_picks, ways
+from mycodo.web.operate import text as _text
+from mycodo.web.widget_views import ShownWidget, Views, chosen, nameless
+from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, span_of
 
 logger = logging.getLogger("mycodo.web")
 PATH = "/dashboards"
@@ -52,128 +53,10 @@ UNDONE_KEPT = 50
 # How wide a graph is taken to be: what a browser says, within reason
 WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
 # The lists of a widget's settings that have an empty box to fill in from the start
-READY = ("lines", "values")
+READY = ("lines", "values", "lights")
+# The commands of a PID that its widget has buttons for
+COMMANDS = ("hold", "pause", "resume")
 NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
-
-
-@dataclass
-class ShownValue:
-    """One value of a Measurement widget."""
-
-    name: str
-    # What it's of, as far as the widget shows it: the device, what's measured, the channel
-    of: str = ""
-    text: str = ""
-    symbol: str = ""
-    time: str = ""
-    old: bool = False
-
-
-@dataclass
-class ShownWidget:
-    """A widget as the page shows it."""
-
-    info: WidgetInfo
-    kind: WidgetKind | None
-    title: str
-    options: Mapping[str, Any]
-    # The devices whose news it shows
-    devices: list[str] = field(default_factory=list)
-    values: list[ShownValue] = field(default_factory=list)
-    # How many of its measurements aren't there any more, or weren't chosen yet
-    missing: int = 0
-    # Whether nothing was chosen for it at all
-    empty: bool = False
-
-    @property
-    def called(self) -> str:
-        """What it's called where it has to have a name."""
-        return self.info.name or (self.kind.name if self.kind else self.info.kind)
-
-
-def chosen(options: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The items of a widget that show a measurement."""
-    return [item for item in options.get("lines") or options.get("values") or [] if isinstance(item, Mapping)]
-
-
-def _measurement(item: Mapping[str, Any]) -> str:
-    one = item.get("measurement")
-    return str(one.get("measurement") or "") if isinstance(one, Mapping) else ""
-
-
-def show(
-    units: Units,
-    info: WidgetInfo,
-    known: Mapping[str, graphs.Measured],
-    latest: Mapping[str, Mapping[str, Any]],
-    states: Mapping[str, Mapping[str, Any]],
-) -> ShownWidget:
-    """What a widget shows.
-
-    :param latest: the newest values, by measurement ID
-    :param states: how the devices are doing, as the daemon says
-    """
-    kind, options = WIDGETS.get(info.kind), info.options
-    found = ShownWidget(info, kind, info.name if options.get("show_title", True) else "", options)
-    items = chosen(options)
-    found.empty = info.kind in ("graph", "measurement") and not items
-    for item in items:
-        one = known.get(_measurement(item))
-        if one is None:
-            found.missing += 1
-            continue
-        if one.device.id not in found.devices:
-            found.devices.append(one.device.id)
-        if info.kind == "measurement":
-            state = str((states.get(one.device.id) or {}).get("state", "unknown"))
-            found.values.append(_value(units, item, options, one, latest.get(one.measurement.id), state))
-    return found
-
-
-def _value(
-    units: Units,
-    item: Mapping[str, Any],
-    options: Mapping[str, Any],
-    one: graphs.Measured,
-    point: Mapping[str, Any] | None,
-    state: str,
-) -> ShownValue:
-    measurement, device = one.measurement, one.device
-    _, symbol, convert = graphs.shown_in(units, measurement)
-    parts = []
-    if item.get("name"):
-        parts.append(str(item["name"]))
-    else:
-        if options.get("show_name", True):
-            parts.append(device.name)
-        if options.get("show_measurement", True):
-            parts.append(graphs.measures(units, device, measurement))
-    if options.get("show_channel") and measurement.channel is not None:
-        parts.append(f"CH{measurement.channel}")
-    found = ShownValue(
-        graphs.named(units, one), ", ".join(parts), symbol=symbol if options.get("show_unit", True) else ""
-    )
-    if point is None or (measurement.on_change and float(point["value"]) < 0):
-        # It has none since Mycodo's start, or it isn't known from then on
-        return found
-    value = convert(float(point["value"]))
-    if value is None:
-        return found
-    decimals = item.get("decimals")
-    if decimals is not None:
-        found.text = f"{value:,.{int(decimals)}f}"
-    elif graphs.is_on_off(measurement):
-        found.text = "On" if value else "Off"
-    else:
-        found.text = number(value)
-    found.time = str(point.get("time", ""))
-    try:
-        age = age_of(found.time)
-    except (ValueError, TypeError):
-        return found
-    most = item.get("max_age")
-    found.old = age > float(most) if most else is_old(age, state, device.period, measurement.on_change)
-    return found
 
 
 def look(info: WidgetInfo) -> dict[str, Any]:
@@ -257,16 +140,18 @@ def add_pages(
     def known() -> dict[str, graphs.Measured]:
         return graphs.measured_by_id(site.devices.all())
 
-    async def shown(widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
-        measured = await run_in_threadpool(known)
-        asked = {_measurement(item) for one in widgets if one.kind == "measurement" for item in chosen(one.options)}
-        ids = sorted(asked & measured.keys())
-        latest = await site.daemon.latest(ids) if ids else {}
-        states = await site.daemon.devices() if ids else {}
-        return [show(units, one, measured, latest, states) for one in widgets]
+    async def shown(login: LoginInfo, widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
+        devices = await run_in_threadpool(site.devices.all)
+        views = Views(site.registry, devices, names=login.user.may(Permission.VIEW_SETTINGS))
+        await views.ask(site.daemon, widgets)
+        return [views.show(one) for one in widgets]
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
-        return {"active": "dashboards", "may_edit": login.user.may(Permission.EDIT_SETTINGS), "path": PATH} | more
+        user = login.user
+        may = {"may_edit": user.may(Permission.EDIT_SETTINGS), "may_run": user.may(Permission.EDIT_CONTROLLERS)}
+        # A widget leads to its device's page for those who may open that
+        may["may_open"] = user.may(Permission.VIEW_SETTINGS)
+        return {"active": "dashboards", "path": PATH} | may | more
 
     # The list of them
 
@@ -383,7 +268,7 @@ def add_pages(
         return site.page(request, "widget.html", login, status=status, **context(login, **details | more))
 
     def picks_of() -> forms.Picks:
-        return measurement_picks(units, site.devices.all())
+        return device_picks(units, site.devices.all())
 
     @app.get(PATH + "/widgets/{widget_id}", response_class=HTMLResponse)
     async def widget_settings(request: Request, widget_id: str, added: str = "", edit: str = "") -> Response:
@@ -499,8 +384,93 @@ def add_pages(
         """What a widget shows, asked for again when one of its devices has news."""
         login = await run_in_threadpool(looks, request)
         info = await run_in_threadpool(find_widget, widget_id)
-        (found,) = await shown([info])
+        (found,) = await shown(login, [info])
         return site.page(request, "partials/widget_values.html", login, **context(login, one=found))
+
+    # What a widget switches, sent by the buttons on it. It's done to what the widget shows and to nothing else, and
+    # answered with the widget as it is then.
+
+    async def operated(request: Request, widget_id: str, kind: str) -> tuple[LoginInfo, FormData, WidgetInfo]:
+        """A form of someone who may switch, on a widget of a kind."""
+
+        def allowed() -> LoginInfo:
+            looks(request)
+            return site.logged_in(request, Permission.EDIT_CONTROLLERS)
+
+        login = await run_in_threadpool(allowed)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        info = await run_in_threadpool(find_widget, widget_id)
+        if info.kind not in kind.split():
+            raise site.refused("This widget has no such button", 404)
+        return login, form, info
+
+    async def device_of(info: WidgetInfo) -> DeviceInfo:
+        """The device whose widget it is. What isn't there any more is answered with a refusal."""
+        try:
+            return await run_in_threadpool(site.devices.get, chosen(info.options, "device"))
+        except ServiceError:
+            raise site.refused("The device of this widget isn't there any more", 404) from None
+
+    async def answer(
+        request: Request,
+        login: LoginInfo,
+        info: WidgetInfo,
+        problem: str = "",
+        confirm: Mapping[str, Any] | None = None,
+    ) -> Response:
+        if not login.user.may(Permission.VIEW_SETTINGS):
+            problem = nameless(problem)
+        if not request.headers.get("HX-Request"):
+            # Without the page's script
+            if problem or confirm:
+                raise site.refused(problem or "Something keeps it off: switch it on its Output's page", 409)
+            return RedirectResponse(f"{PATH}/{info.dashboard_id}", 303)
+        (found,) = await shown(login, [info])
+        more = context(login, one=found, widget_problem=problem, channel_confirm=confirm)
+        return site.page(request, "partials/widget_values.html", login, **more)
+
+    @app.post(PATH + "/widgets/{widget_id}/channel/{what}", response_class=HTMLResponse)
+    async def operate_channel(request: Request, widget_id: str, what: str) -> Response:
+        login, form, info = await operated(request, widget_id, "output")
+        channel, by, confirm = chosen(info.options, "channel"), f"the user {login.user.name}", None
+        if not channel:
+            raise site.refused("The Output of this widget isn't there any more", 404)
+        if what == "set":
+            problem = await operate.switch(site.daemon, channel, form, by)
+        elif what == "hold":
+            problem = await operate.hold(site.daemon, channel, form, by)
+        elif what == "override":
+            problem, confirm = await operate.override(site.daemon, channel, form, by)
+        elif what == "allow":
+            problem = await operate.allow(site.daemon, channel)
+        else:
+            raise site.refused("This widget has no such button", 404)
+        return await answer(request, login, info, problem, confirm)
+
+    @app.post(PATH + "/widgets/{widget_id}/active", response_class=HTMLResponse)
+    async def operate_active(request: Request, widget_id: str) -> Response:
+        login, form, info = await operated(request, widget_id, "device pid")
+        device = await device_of(info)
+        problem, missing = await operate.activate(site.daemon, site.devices, device.id, _text(form, "active") == "on")
+        if missing:
+            problem = "Not activated: something isn't set yet that it needs. Set it on its own page first."
+        return await answer(request, login, info, problem)
+
+    @app.post(PATH + "/widgets/{widget_id}/command/{command_id}", response_class=HTMLResponse)
+    async def operate_command(request: Request, widget_id: str, command_id: str) -> Response:
+        login, form, info = await operated(request, widget_id, "pid")
+        device = await device_of(info)
+        module = site.registry.find(device.kind, device.module)
+        command = next((one for one in offered(module, device.options) if one["id"] == command_id), None)
+        if command is None or command_id not in (*COMMANDS, "set_setpoint"):
+            raise site.refused("This widget has no such button", 404)
+        measured = (await run_in_threadpool(picks_of)).measured
+        problem, _, wrong = await operate.command(
+            site.daemon, units, device.id, device.options, command, form, measured, f"the user {login.user.name}"
+        )
+        why = " ".join(f"{name}: {text}." for name, text in wrong.items())
+        return await answer(request, login, info, f"{problem} {why}".strip())
 
     @app.get(PATH + "/widgets/{widget_id}/values")
     async def widget_values(
@@ -530,10 +500,10 @@ def add_pages(
     # A dashboard
 
     @app.get(PATH + "/{dashboard_id}", response_class=HTMLResponse)
-    async def dashboard_page(request: Request, dashboard_id: str, edit: str = "") -> Response:
+    async def dashboard_page(request: Request, dashboard_id: str, edit: str = "", full: str = "") -> Response:
         login = await run_in_threadpool(edits if edit else looks, request)
         info = await run_in_threadpool(find, dashboard_id)
-        widgets = await shown(info.widgets)
+        widgets = await shown(login, info.widgets)
         token = request.query_params.get("undo", "") if edit else ""
         was = undone.get(token)
         removed = ""
@@ -545,6 +515,7 @@ def add_pages(
             "dashboards": await run_in_threadpool(dashboards.all),
             "widgets": widgets,
             "editing": bool(edit),
+            "full": bool(full) and not edit,
             "graphs": any(one.info.kind == "graph" for one in widgets),
             "spans": SPANS,
             "columns": COLUMNS,

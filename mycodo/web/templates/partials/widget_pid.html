@@ -1,0 +1,50 @@
+{# A PID, or another Function that holds a measurement at a setpoint #}
+{% set pid = one.pid %}
+{% set row = one.row %}
+{% set opts = one.options %}
+{% set where = path ~ "/widgets/" ~ one.info.id ~ "/command" %}
+{% set part = "closest .w-part" %}
+{% macro big(value, label) %}
+  <div class="w-value{% if value and value.old %} old{% endif %}"{% if value and value.name %} title="{{ value.name }}"{% endif %}>
+    <div class="w-of">{{ label }}</div>
+    <div class="w-big"><b data-size="{{ opts.get('value_size') or 1 }}">{{ (value.text if value else "") or "–" }}</b>{% if value and value.symbol and value.text %} <span class="muted">{{ value.symbol }}</span>{% endif %}</div>
+    {% if caller %}{{ caller() }}{% endif %}
+  </div>
+{% endmacro %}
+<div class="w-pid">
+  {% if not one.title or opts.get("show_status", true) %}
+  <div class="state-line">{% if not one.title %}<span class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ row.device.name }}</a>{% else %}{{ row.device.name }}{% endif %}</span>{% endif %}
+    {% if opts.get("show_status", true) %}{% include "partials/state_tag.html" %}{% endif %}
+  </div>
+  {% endif %}
+  <div class="w-values p-two">
+    {{ big(pid.setpoint or ({"text": pid.set_to} if pid.set_to else none), _("Set")) }}
+    {% call big(pid.now, _("Now")) %}{% if opts.get("show_time", true) and pid.now and pid.now.time %}<div class="muted w-time" data-size="{{ opts.get('time_size') or 1 }}"><time datetime="{{ pid.now.time }}">{{ pid.now.time|clock }}</time>{% if pid.now.old %} · {{ _("old") }}{% endif %}</div>{% endif %}{% endcall %}
+  </div>
+  {% if row.message %}<p class="bad-text small">{{ row.message }}</p>{% endif %}
+  {% if opts.get("show_status", true) and (row.waiting or row.doing) %}<p class="muted small p-doing">{{ row.waiting or row.doing }}</p>{% endif %}
+  {% if opts.get("show_info", true) and (pid.parts or not opts.get("show_status", true)) and pid.asks %}
+  <p class="small p-info">{% for value in pid.asks %}{{ value.name }} <b>{{ value.text }} {{ value.symbol }}</b>{% if not loop.last %}, {% endif %}{% endfor %}{% if pid.parts %} = {% for value in pid.parts %}{{ value.name }} <b>{{ value.text }}</b>{% if not loop.last %} + {% endif %}{% endfor %}{% endif %}</p>
+  {% endif %}
+  {% if may_run %}
+  {% if row.device.enabled and pid.to and opts.get("set_setpoint", true) %}
+  <form class="inline-field p-set" method="post" action="{{ where }}/set_setpoint" hx-post="{{ where }}/set_setpoint" hx-target="{{ part }}" hx-swap="innerHTML">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="shown.{{ pid.to.id }}" value="1">
+    {% if pid.to.in_unit %}<input type="hidden" name="unit.{{ pid.to.id }}" value="{{ pid.to.in_unit.unit }}">{% endif %}
+    <label class="with-unit"><input name="{{ pid.to.name }}" value="{{ pid.to.text }}" inputmode="decimal" size="6" aria-label="{{ _('Setpoint') }}" autocomplete="off" required>{% if pid.to.in_unit and pid.to.in_unit.said %} {{ pid.to.in_unit.said }}{% endif %}</label>
+    <button type="submit">{{ _("Set Setpoint") }}</button>
+  </form>
+  {% endif %}
+  {% if opts.get("controls", true) %}
+  <div class="bar p-controls">
+    {% if row.device.enabled %}
+    {% for id, label in (("hold", _("Hold")), ("pause", _("Pause")), ("resume", _("Resume"))) %}
+    <form method="post" action="{{ where }}/{{ id }}" hx-post="{{ where }}/{{ id }}" hx-target="{{ part }}" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ label }}</button></form>
+    {% endfor %}
+    {% endif %}
+    {% include "partials/widget_activate.html" %}
+  </div>
+  {% endif %}
+  {% endif %}
+</div>

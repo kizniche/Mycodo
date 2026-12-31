@@ -17,6 +17,8 @@ from mycodo.registry.options import build_model
 COLUMNS, ROWS_MOST = 24, 1000
 # The lines of a graph, in the order they get them. Each is drawn in a step of its own on light and on dark.
 COLORS = ("blue", "orange", "teal", "yellow", "pink", "green")
+# Those that say how something is: the ranges of a gauge, and a light. What they mean is always written beside them.
+SIGNALS = ("green", "yellow", "orange", "red", "blue", "gray")
 SECONDS = {"minutes": 60, "hours": 3600, "days": 86400, "weeks": 604800}
 # What a graph can show at once, in seconds, and how many lines
 SPAN_LEAST, SPAN_MOST, LINES_MOST = 60, 10 * 366 * 86400, 30
@@ -239,6 +241,45 @@ _GRAPH: list[dict[str, Any]] = [
     },
 ]
 
+_NAME: dict[str, Any] = {
+    "id": "name",
+    "type": "text",
+    "label": "Name",
+    "max_length": 100,
+    "help": "Shown in place of the device's and the measurement's.",
+    "advanced": True,
+}
+_DECIMALS: dict[str, Any] = {
+    "id": "decimals",
+    "type": "integer",
+    "label": "Decimal Places",
+    "min": 0,
+    "max": 10,
+    "help": "Empty: automatic, more of them the smaller the value is.",
+    "advanced": True,
+}
+_MAX_AGE: dict[str, Any] = {
+    "id": "max_age",
+    "type": "duration",
+    "label": "Max Age",
+    "min": 1,
+    "help": "A value older than this is shown as old. Empty: automatic, once its device has missed a measurement.",
+    "advanced": True,
+}
+# What's said of a value beside it
+_NAMED: list[dict[str, Any]] = [
+    {"id": "show_name", "type": "boolean", "label": "Show Name", "help": "The device's.", "default": True},
+    {
+        "id": "show_measurement",
+        "type": "boolean",
+        "label": "Show Measurement",
+        "help": "What it measures.",
+        "default": True,
+    },
+    {"id": "show_channel", "type": "boolean", "label": "Show Channel", "default": False},
+    {"id": "show_unit", "type": "boolean", "label": "Show Unit", "default": True},
+]
+
 _MEASUREMENT: list[dict[str, Any]] = [
     {
         "id": "values",
@@ -253,44 +294,12 @@ _MEASUREMENT: list[dict[str, Any]] = [
                 "label": "Measurement",
                 "help": "Of an Input, a Function or an Output.",
             },
-            {
-                "id": "name",
-                "type": "text",
-                "label": "Name",
-                "max_length": 100,
-                "help": "Shown in place of the device's and the measurement's.",
-                "advanced": True,
-            },
-            {
-                "id": "decimals",
-                "type": "integer",
-                "label": "Decimal Places",
-                "min": 0,
-                "max": 10,
-                "help": "Empty: automatic, more of them the smaller the value is.",
-                "advanced": True,
-            },
-            {
-                "id": "max_age",
-                "type": "duration",
-                "label": "Max Age",
-                "min": 1,
-                "help": "A value older than this is shown as old. Empty: automatic, once its device has missed a "
-                "measurement.",
-                "advanced": True,
-            },
+            _NAME,
+            _DECIMALS,
+            _MAX_AGE,
         ],
     },
-    {"id": "show_name", "type": "boolean", "label": "Show Name", "help": "The device's.", "default": True},
-    {
-        "id": "show_measurement",
-        "type": "boolean",
-        "label": "Show Measurement",
-        "help": "What it measures.",
-        "default": True,
-    },
-    {"id": "show_channel", "type": "boolean", "label": "Show Channel", "default": False},
-    {"id": "show_unit", "type": "boolean", "label": "Show Unit", "default": True},
+    *_NAMED,
     {"id": "show_time", "type": "boolean", "label": "Show Timestamp", "help": "When it was measured.", "default": True},
     _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.7},
     _SIZE
@@ -307,6 +316,248 @@ _MEASUREMENT: list[dict[str, Any]] = [
         "default": 0.8,
         "show_if": {"option": "show_time", "equals": True},
     },
+]
+
+
+def _signal(id: str, label: str, default: str, **more: Any) -> dict[str, Any]:
+    choices = [{"value": name, "label": name.capitalize()} for name in SIGNALS]
+    return {
+        "id": id,
+        "type": "select",
+        "label": label,
+        "choices": choices,
+        "default": default,
+        "required": True,
+    } | more
+
+
+_GAUGE: list[dict[str, Any]] = [
+    {
+        "id": "measurement",
+        "type": "measurement",
+        "label": "Measurement",
+        "help": "Of an Input, a Function or an Output.",
+    },
+    {
+        "id": "style",
+        "type": "select",
+        "label": "Style",
+        "choices": [{"value": "needle", "label": "A needle"}, {"value": "arc", "label": "An arc that fills"}],
+        "default": "needle",
+        "required": True,
+    },
+    {
+        "id": "minimum",
+        "type": "measurement_value",
+        "of": "measurement",
+        "label": "Minimum",
+        "help": "Where the gauge begins. Empty: automatic, from the color ranges or from what's measured.",
+    },
+    {
+        "id": "maximum",
+        "type": "measurement_value",
+        "of": "measurement",
+        "label": "Maximum",
+        "help": "Where it ends. Empty: automatic.",
+    },
+    {
+        "id": "ranges",
+        "type": "group_list",
+        "label": "Color ranges",
+        "item_label": "Color range",
+        "help": "Which values are good, and which aren't: 20 to 24 °C in green, and above that in red.",
+        "max_items": LINES_MOST,
+        "options": [
+            {
+                "id": "from_value",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "From",
+                "help": "Empty: from the beginning of the gauge.",
+            },
+            {
+                "id": "to_value",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "To",
+                "help": "Empty: to its end.",
+            },
+            _signal("color", "Color", "green"),
+            {
+                "id": "name",
+                "type": "text",
+                "label": "Name",
+                "max_length": 100,
+                "help": 'Such as "Too warm". Shown while the value is in this range.',
+            },
+        ],
+    },
+    _DECIMALS,
+    _MAX_AGE,
+    *_NAMED,
+    {
+        "id": "show_time",
+        "type": "boolean",
+        "label": "Show Timestamp",
+        "help": "When it was measured.",
+        "default": False,
+    },
+    {
+        "id": "show_scale",
+        "type": "boolean",
+        "label": "Show the scale's numbers",
+        "default": True,
+        "advanced": True,
+    },
+    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.0},
+    _SIZE
+    | {
+        "id": "unit_size",
+        "label": "Unit Font Size",
+        "default": 1.0,
+        "show_if": {"option": "show_unit", "equals": True},
+    },
+    _SIZE
+    | {
+        "id": "time_size",
+        "label": "Timestamp Font Size",
+        "default": 0.8,
+        "show_if": {"option": "show_time", "equals": True},
+    },
+]
+
+_OF_A_VALUE: dict[str, Any] = {"show_if": {"option": "shows", "equals": "value"}}
+_INDICATOR: list[dict[str, Any]] = [
+    {
+        "id": "lights",
+        "type": "group_list",
+        "label": "Lights",
+        "item_label": "Light",
+        "max_items": LINES_MOST,
+        "options": [
+            {
+                "id": "shows",
+                "type": "select",
+                "label": "Goes by",
+                "choices": [
+                    {"value": "value", "label": "The value of a measurement"},
+                    {"value": "device", "label": "Whether a device is running"},
+                ],
+                "default": "value",
+                "required": True,
+            },
+            {
+                "id": "measurement",
+                "type": "measurement",
+                "label": "Measurement",
+                "help": "Of an Input, a Function or an Output. An Output has one that says whether it's on.",
+            }
+            | _OF_A_VALUE,
+            {
+                "id": "device",
+                "type": "device",
+                "label": "Device",
+                "help": "An Input, an Output or a Function.",
+                "show_if": {"option": "shows", "equals": "device"},
+            },
+            {
+                "id": "on_from",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "On from",
+                "help": "From which value on the light is on. With this and the next empty it's on for anything but 0.",
+            }
+            | _OF_A_VALUE,
+            {
+                "id": "on_to",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "On up to",
+                "help": "Up to which value. Empty: no end.",
+            }
+            | _OF_A_VALUE,
+            _NAME | {"help": "Shown in place of the device's and the measurement's.", "advanced": False},
+            {
+                "id": "invert",
+                "type": "boolean",
+                "label": "Invert Colors",
+                "help": "The color for on while it's off, and the one for off while it's on. For something that's "
+                "right when it's off, such as a leak sensor.",
+                "default": False,
+                "advanced": True,
+            },
+            _DECIMALS | _OF_A_VALUE,
+            _MAX_AGE
+            | _OF_A_VALUE
+            | {
+                "help": "A value older than this counts as none, and the light is yellow. Empty: automatic, once its "
+                "device has missed a measurement.",
+            },
+        ],
+    },
+    _signal("on_color", "Color when on", "green"),
+    _signal("off_color", "Color when off", "red", help="Gray is right for what's often off, such as a pump."),
+    {
+        "id": "show_value",
+        "type": "boolean",
+        "label": "Show Value",
+        "help": "Beside the light: the value, or how the device is doing.",
+        "default": True,
+    },
+    {"id": "show_unit", "type": "boolean", "label": "Show Unit", "default": True, "advanced": True},
+    _SIZE | {"id": "light_size", "label": "Light Size", "default": 1.0},
+    _SIZE | {"id": "value_size", "label": "Font Size", "default": 1.0},
+]
+
+
+def _shown(id: str, label: str, help: str = "", **more: Any) -> dict[str, Any]:
+    return {"id": id, "type": "boolean", "label": label, "default": True} | ({"help": help} if help else {}) | more
+
+
+_ONLY_FOR_SOME = "Only users whose role may switch have them."
+_WITH_AN_AMOUNT: dict[str, Any] = {"show_if": {"option": "channel", "types": ["pwm", "amount"]}}
+_OUTPUT: list[dict[str, Any]] = [
+    {"id": "channel", "type": "channel", "label": "Output"},
+    _shown("controls", "Enable Output Controls", f"To switch it from the dashboard. {_ONLY_FOR_SOME}"),
+    _shown("slider", "Slider", "To set the duty cycle by dragging.", show_if={"option": "channel", "types": ["pwm"]}),
+    _shown("timed", "On for a time", "A field to switch it on for so many seconds.", advanced=True),
+    _shown("show_status", "Enable Status", "Whether it's on, and what holds it or keeps it off."),
+    _shown("show_value", "Enable Value", "Its duty cycle, or the amount.") | _WITH_AN_AMOUNT,
+    _shown("show_unit", "Enable Unit", advanced=True, show_if={"option": "channel", "types": ["pwm"]}),
+    _DECIMALS | _WITH_AN_AMOUNT,
+    _shown("show_time", "Enable Timestamp", "Since when it's been so, what switched it, and when it goes off."),
+    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.3},
+    _SIZE | {"id": "time_size", "label": "Timestamp Font Size", "default": 0.9},
+]
+
+# The Functions that hold a measurement at a setpoint, and have the same commands
+REGULATING = ("pid", "bang_bang")
+_PID: list[dict[str, Any]] = [
+    {
+        "id": "device",
+        "type": "device",
+        "kinds": ["function"],
+        "modules": list(REGULATING),
+        "label": "PID",
+        "help": "A PID or a Bang-Bang Control Function.",
+    },
+    _shown("show_status", "Enable Status", "Whether it's running, and what it's doing. An error is always shown."),
+    _shown("show_info", "Show PID Info", "How much it asks of its outputs. With P, I and D where these are recorded."),
+    _shown("set_setpoint", "Show Set Setpoint", f"A field for another setpoint, where it's a number. {_ONLY_FOR_SOME}"),
+    _shown("controls", "Enable Controls", f"Activate, Deactivate, Hold, Pause and Resume. {_ONLY_FOR_SOME}"),
+    _shown("show_time", "Enable Timestamp", "When it was measured."),
+    _DECIMALS,
+    _MAX_AGE,
+    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.5},
+    _SIZE | {"id": "time_size", "label": "Timestamp Font Size", "default": 0.8},
+]
+
+_DEVICE: list[dict[str, Any]] = [
+    {"id": "device", "type": "device", "label": "Device", "help": "An Input, an Output or a Function."},
+    _shown("controls", "Enable Controls", f"Activate and Deactivate. {_ONLY_FOR_SOME}"),
+    _shown("show_doing", "Show what it's doing", "What it says of itself. An error is always shown."),
+    _shown("show_values", "Show its values", "The newest value of each of its measurements.", default=False),
+    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.0},
 ]
 
 _TEXT: list[dict[str, Any]] = [
@@ -378,6 +629,19 @@ WIDGETS: dict[str, WidgetKind] = {
             _GRAPH,
         ),
         _kind("measurement", "Measurement", "The newest value of one or several measurements.", (6, 5), _MEASUREMENT),
+        _kind("gauge", "Gauge", "One value on a scale, with a needle or an arc, and ranges in color.", (6, 8), _GAUGE),
+        _kind(
+            "indicator",
+            "Indicator",
+            "A light for each thing that's on or off, in range or not, running or not.",
+            (6, 4),
+            _INDICATOR,
+        ),
+        _kind("output", "Output", "What an Output is at, with buttons and a slider to switch it.", (6, 8), _OUTPUT),
+        _kind("pid", "PID", "A setpoint and what's measured, and changing the setpoint.", (6, 9), _PID),
+        _kind(
+            "device", "Device", "How an Input, an Output or a Function is doing, and activating it.", (6, 4), _DEVICE
+        ),
         _kind("text", "Text", "A heading, an explanation, or only some room between other widgets.", (12, 3), _TEXT),
     )
 }

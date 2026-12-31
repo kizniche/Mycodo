@@ -644,7 +644,7 @@ def test_a_widget_without_a_name_is_still_named_in_what_uses_a_device(database, 
         session.add(Dashboard(name="Chamber", widgets=[gauge]))
         session.flush()
         gauge.references.append(Reference(option="measurement", to_measurement_id=measurement_id))
-    with pytest.raises(InUse, match=r"Chamber climate is used by gauge \(dashboard Chamber\)"):
+    with pytest.raises(InUse, match=r"Chamber climate is used by Gauge \(dashboard Chamber\)"):
         devices.delete(sensor.id)
 
 

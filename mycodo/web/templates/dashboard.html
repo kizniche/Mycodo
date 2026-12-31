@@ -9,6 +9,7 @@
   {% if graphs %}<script src="{{ own_file("vendor/echarts.min.js") }}" defer></script>{% endif %}
   <script src="{{ own_file("dashboard.js") }}" defer></script>
 {% endblock %}
+{% block root %}{% if full %} data-full{% endif %}{% endblock %}
 {% block heading %}
 {%- if dashboards|length > 1 and not editing -%}
 <details class="drop pick-dashboard">
@@ -62,15 +63,17 @@
   </label>
   {% endif %}
   <span class="grow"></span>
+  {% if widgets %}<a class="button" href="{{ path }}/{{ dashboard.id }}?full=1" data-full-open title="{{ _('Without the menu, for a display on the wall') }}">{{ _("Full screen") }}</a>{% endif %}
   {% if may_edit %}
   <a class="button" href="{{ path }}/{{ dashboard.id }}?edit=1">{{ _("Edit") }}</a>
   {% endif %}
   {% endif %}
 </div>
+{% if not editing %}<a class="button full-out" href="{{ path }}/{{ dashboard.id }}" data-full-leave>{{ _("Leave full screen") }}</a>{% endif %}
 {% if not widgets %}
 <section class="card">
   <p>{{ _("There's nothing on this dashboard yet.") }}{% if may_edit and not editing %} <a href="{{ path }}/{{ dashboard.id }}?edit=1">{{ _("Edit it") }}</a>{% endif %}</p>
-  {% if editing %}<p class="muted">{{ _("Add a widget first: a graph of a measurement, its newest value, or some text.") }}</p>{% endif %}
+  {% if editing %}<p class="muted">{{ _("Add a widget first: a graph of a measurement, a gauge, or an output to switch.") }}</p>{% endif %}
 </section>
 {% endif %}
 <div class="grid-stack{% if editing %} editing{% endif %}" id="dash" data-live data-columns="{{ columns }}" data-row-height="{{ dashboard.row_height }}"{% if editing %} data-places="{{ path }}/{{ dashboard.id }}/places" data-csrf="{{ csrf }}" data-phone="{{ path }}/{{ dashboard.id }}/phone" data-sort-list="widget" data-sort-own{% if phone_view %} data-phone-view{% endif %}{% endif %}>

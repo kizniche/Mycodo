@@ -1,0 +1,28 @@
+{# A Gauge: drawn by mycodo/web/gauges.py. In a low widget there's no room for its numbers, so the value is beside it. #}
+{% set g = one.gauge %}
+{% set value = one.values[0] %}
+{% set opts = one.options %}
+{% set within = g.within.name if g.within and not value.old else "" %}
+<div class="w-gauge{% if value.old %} old{% endif %}">
+  <svg viewBox="0 0 200 160" role="img" aria-label="{{ value.name }}: {{ value.text or _("no value") }} {{ value.symbol }}{% if within %}, {{ within }}{% endif %}">
+    <path class="g-track{% if not g.needle %} g-wide{% endif %}" d="{{ g.track }}"/>
+    {% for one in g.ranges %}<path class="{{ 'g-range' if g.needle else 'g-thin' }} c-{{ one.color }}" d="{{ one.path }}"/>{% endfor %}
+    {% if g.needle %}
+    {% for tick in g.ticks %}<path class="g-tick" d="M{{ tick.line[0] }} {{ tick.line[1] }}L{{ tick.line[2] }} {{ tick.line[3] }}"/><text class="g-number" x="{{ tick.at[0] }}" y="{{ tick.at[1] }}" dy="3.5" font-size="10">{{ tick.text }}</text>{% endfor %}
+    {% if g.angle is not none %}<path class="g-needle" d="M100 30L103.5 100A3.5 3.5 0 0 1 96.5 100Z" transform="rotate({{ g.angle }} 100 100)"/>{% endif %}
+    <circle class="g-hub" cx="100" cy="100" r="6"/>
+    <text class="g-value" x="100" y="152" font-size="{{ g.value_size }}">{{ value.text or "–" }}{% if value.symbol and value.text %}<tspan class="g-unit" dx="4" font-size="{{ g.unit_size }}">{{ value.symbol }}</tspan>{% endif %}</text>
+    {% else %}
+    {% if g.filled %}<path class="g-filled {{ 'c-' ~ g.filled.color if g.filled.color else '' }}" d="{{ g.filled.path }}"/>{% endif %}
+    {% for tick in g.ticks %}<text class="g-number" x="{{ tick.at[0] }}" y="{{ tick.at[1] }}" font-size="11">{{ tick.text }}</text>{% endfor %}
+    <text class="g-value" x="100" y="108" font-size="{{ g.value_size }}">{{ value.text or "–" }}</text>
+    {% if value.symbol and value.text %}<text class="g-unit" x="100" y="128" font-size="{{ g.unit_size }}">{{ value.symbol }}</text>{% endif %}
+    {% endif %}
+  </svg>
+  <div class="g-beside" aria-hidden="true"><b>{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted">{{ value.symbol }}</span>{% endif %}</div>
+  <div class="g-said">
+    {% if value.of %}<div class="w-of">{{ value.of }}</div>{% endif %}
+    {% if within %}<div class="g-within"><i class="dot c-{{ g.within.color }}"></i> {{ within }}</div>{% endif %}
+    {% if opts.get("show_time") %}<div class="muted w-time" data-size="{{ opts.get('time_size') or 1 }}">{% if value.time %}<time datetime="{{ value.time }}">{{ value.time|clock }}</time>{% if value.old %} · {{ _("old") }}{% endif %}{% else %}{{ _("No value since Mycodo's start") }}{% endif %}</div>{% elif value.old %}<div class="muted">{{ _("old") }}</div>{% endif %}
+  </div>
+</div>

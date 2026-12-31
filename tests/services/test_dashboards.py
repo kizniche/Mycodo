@@ -132,6 +132,21 @@ def test_a_device_that_a_dashboard_shows_can_be_deleted(service, devices, sensor
     assert service.update_widget(graph.id, options=left | {"length": 3}).options["length"] == 3
 
 
+def test_a_widget_of_a_deleted_device_or_channel_asks_for_another(service, devices, sensor):
+    board = service.add("Tent")
+    lights = [
+        {"shows": "device", "device": {"device": sensor.id}},
+        {"shows": "value", **chosen(sensor.measurements[0])},
+    ]
+    watched = service.add_widget(board.id, "device", "", {"device": {"device": sensor.id}})
+    lit = service.add_widget(board.id, "indicator", "", {"lights": lights})
+    devices.delete(sensor.id, clear_uses=True)
+    assert service.widget(watched.id).options["device"] is None
+    assert [(one["device"], one["measurement"]) for one in service.widget(lit.id).options["lights"]] == [
+        (None, None)
+    ] * 2
+
+
 def test_widgets_are_arranged_together(service):
     board, other = service.add("Tent"), service.add("House")
     first, second = service.add_widget(board.id, "text"), service.add_widget(board.id, "text")
@@ -291,7 +306,13 @@ def test_values_set_in_a_unit_are_emptied_when_the_measurement_gets_another(serv
     marks = [chosen(first, from_value=1.65, name="Middle"), chosen(second, from_value=50, to_value=60)]
     graph = service.add_widget(board.id, "graph", "", {"lines": lines, "marks": marks})
     plain = service.add_widget(board.id, "measurement", "", {"values": [chosen(first)]})
-    assert devices.dashboards_with_its_values(first.id) == ["Graph (dashboard Tent)"]
+    hot = {"from_value": 30, "color": "red"}
+    options = chosen(first, minimum=0, maximum=40, ranges=[hot])
+    gauge = service.add_widget(board.id, "gauge", "", options)
+    ranges = service.add_widget(board.id, "gauge", "Only ranges", chosen(first, ranges=[hot]))
+    assert devices.dashboards_with_its_values(first.id) == [
+        "Graph (dashboard Tent)", "Gauge (dashboard Tent)", "Only ranges (dashboard Tent)",
+    ]  # fmt: skip
 
     linear = {"method": "linear", "kind": "ion_concentration", "unit": "ph"}
     linear |= {"from_min": 0, "from_max": 3.3, "to_min": 0, "to_max": 14, "invert": False}
@@ -303,6 +324,11 @@ def test_values_set_in_a_unit_are_emptied_when_the_measurement_gets_another(serv
     # Those of another measurement stay
     assert options["lines"][1]["axis_min"] == 10
     assert (options["marks"][1]["from_value"], options["marks"][1]["to_value"]) == (50, 60)
+    # A gauge has them beside its measurement, and in its ranges
+    emptied = service.widget(gauge.id).options
+    assert (emptied["minimum"], emptied["maximum"], emptied["ranges"][0]["from_value"]) == (None, None, None)
+    assert service.widget(ranges.id).options["ranges"][0]["from_value"] is None
+    assert emptied["ranges"][0]["color"] == "red" and emptied["measurement"] == {"measurement": first.id}
     assert service.widget(plain.id).options == plain.options
     assert devices.dashboards_with_its_values(first.id) == []
     # In the unit it has now, other factors change nothing of what's set

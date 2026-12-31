@@ -1,0 +1,12 @@
+{# An Indicator: a light is full when it's on and a ring when it's off, and what it says is written beside it #}
+{% set doing = {"inactive": _("Inactive"), "starting": _("Starting"), "running": _("Running"), "error": _("Error"), "stopped": _("Stopped"), "unknown": _("Not running")} %}
+<ul class="w-lights">
+  {% for light in one.lights %}
+  {% set said = doing.get(light.text, light.text) if light.href else light.text or (_("old") if light.time else _("No value")) %}
+  <li>
+    <i class="lamp {{ light.state }} c-{{ light.color }}" data-size="{{ one.options.get('light_size') or 1 }}"></i>
+    <span class="l-said" data-size="{{ one.options.get('value_size') or 1 }}"><span class="l-name">{{ light.name }}</span>
+    <span class="{{ 'l-value' if one.options.get('show_value', true) else 'unseen' }}">{{ said }}{% if light.state != "unknown" and not light.href and light.text not in ("On", "Off") %}<span class="unseen">, {{ _("On") if light.state == "on" else _("Off") }}</span>{% endif %}</span></span>
+  </li>
+  {% endfor %}
+</ul>

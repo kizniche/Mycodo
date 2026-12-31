@@ -1,0 +1,156 @@
+"""Switching an Output's channel, running a device's commands and activating it, as a form asked for it: for the
+devices' pages and for the widgets of a dashboard.
+
+Each gives what's wrong, or "" when it was done: a page shows it where the button is.
+"""
+
+import math
+from collections.abc import Mapping
+from typing import Any
+
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import FormData
+
+from mycodo.registry import InvalidOptions
+from mycodo.services import DeviceService, Incomplete, ServiceError
+from mycodo.units import Units
+from mycodo.web import forms
+from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
+
+NOT_RUNNING = "The daemon isn't running, so nothing can be switched."
+
+
+def text(form: FormData, name: str) -> str:
+    typed = form.get(name)
+    return typed.strip() if isinstance(typed, str) else ""
+
+
+def typed_number(typed: str) -> float:
+    """A number that was typed. Raises ValueError for anything else."""
+    number = float(typed)
+    if not math.isfinite(number):
+        raise ValueError(typed)
+    return number
+
+
+async def switch(daemon: DaemonClient, channel_id: str, form: FormData, by: str) -> str:
+    """On or off, a duty cycle or an amount, and for how many seconds."""
+    asked: dict[str, Any] = {"state": text(form, "state") or None}
+    try:
+        asked |= {name: typed_number(text(form, name)) for name in ("amount", "duration") if text(form, name)}
+    except ValueError:
+        return "A duty cycle and a time are numbers"
+    try:
+        await daemon.switch(channel_id, by=by, **asked)
+    except DaemonDown:
+        return NOT_RUNNING
+    except DaemonRefused as error:
+        return str(error)
+    return ""
+
+
+async def hold(daemon: DaemonClient, channel_id: str, form: FormData, by: str) -> str:
+    """Held on or off, or released."""
+    try:
+        await daemon.hold(channel_id, text(form, "hold") or None, by=by)
+    except DaemonDown:
+        return "The daemon isn't running, so nothing can be held."
+    except DaemonRefused as error:
+        return str(error)
+    return ""
+
+
+async def override(daemon: DaemonClient, channel_id: str, form: FormData, by: str) -> tuple[str, dict[str, Any] | None]:
+    """A manual override: what it's switched to, and for how long. Ended with ``end``. Also gives what to ask first,
+    where something keeps the channel off that the form doesn't name in ``despite``."""
+    state, amount, how_long = text(form, "state"), text(form, "amount"), text(form, "for")
+    despite = [one for one in form.getlist("despite") if isinstance(one, str)]
+    try:
+        if text(form, "end"):
+            await daemon.give_back(channel_id)
+            return "", None
+        asked: dict[str, Any] = {"state": state or None}
+        if amount and state != "off":
+            asked["amount"] = typed_number(amount)
+        minutes = text(form, "minutes")
+        if how_long == "minutes" or (how_long == "hour" and minutes):
+            # Minutes that were typed count, also when the choice beside them wasn't changed
+            asked["duration"] = typed_number(minutes) * 60
+        elif how_long == "hour":
+            asked["duration"] = 3600.0
+        elif how_long != "given_back":
+            raise ValueError
+        live = (await daemon.channels()).get(channel_id, {})
+        keeping = (live.get("wanted") or {}).get("kept_off_by", [])
+        if state != "off" and any(one["function"] not in despite for one in keeping):
+            again = {"state": state, "amount": amount, "for": how_long, "minutes": minutes}
+            return "", {"channel": channel_id, "keeping": keeping, "form": again}
+        await daemon.override(channel_id, by=by, despite=despite, **asked)
+    except ValueError:
+        return "Say for how long, and give a duty cycle and a time as numbers", None
+    except DaemonDown:
+        return NOT_RUNNING, None
+    except DaemonRefused as error:
+        return str(error), None
+    return "", None
+
+
+async def allow(daemon: DaemonClient, channel_id: str) -> str:
+    """It can go on again, after its longest time on was over."""
+    try:
+        await daemon.allow(channel_id)
+    except DaemonDown:
+        return NOT_RUNNING
+    except DaemonRefused as error:
+        return str(error)
+    return ""
+
+
+async def command(
+    daemon: DaemonClient,
+    units: Units,
+    device_id: str,
+    options: Mapping[str, Any],
+    asked: Mapping[str, Any],
+    form: FormData,
+    measured: Mapping[str, tuple[str, str]],
+    by: str,
+) -> tuple[str, str, dict[str, str]]:
+    """Run a command of a device: what's wrong, what it said, and what's wrong with each field by its label.
+
+    :param options: the device's own
+    :param asked: the command as its module declares it
+    :param measured: the units of the measurements there are, for fields with values of one
+    """
+    wrong: dict[str, str] = {}
+    fields = asked.get("fields", [])
+    given = forms.read(fields, form, {}, units=units, measured=measured, around=options, wrong=wrong)
+    problem, said = "", ""
+    if asked.get("confirm") and "sure" not in form:
+        problem = "Tick the box first: it's asked before this runs."
+    elif wrong:
+        problem = "Not run. Open the page again: a measurement is shown in another unit now."
+    else:
+        try:
+            said = await daemon.command(device_id, asked["id"], given, by=by)
+        except DaemonDown:
+            problem = "The daemon isn't running, so nothing can be run."
+        except DaemonRefused as error:
+            problem, wrong = str(error), dict(error.errors or {})
+    labels = {one["id"]: str(one.get("label") or one["id"]) for one in fields}
+    return problem, said or "Done.", {labels.get(name.split(".")[0], name): why for name, why in wrong.items()}
+
+
+async def activate(
+    daemon: DaemonClient, devices: DeviceService, device_id: str, active: bool
+) -> tuple[str, dict[str, str]]:
+    """Activate a device, or deactivate it: what's wrong, and which of its settings are missing."""
+    try:
+        await run_in_threadpool(lambda: devices.update(device_id, enabled=active))
+    except Incomplete as error:
+        missing = dict.fromkeys(error.missing, "Needed before the device can be activated")
+        return "Not activated: set what's marked below first.", missing
+    except (ServiceError, InvalidOptions) as error:
+        return f"Not activated. {error}", {}
+    await daemon.reload(device_id)
+    return "", {}
