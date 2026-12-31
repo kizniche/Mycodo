@@ -133,7 +133,9 @@ def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  #
     gauge = client.boards.add_widget(board.id, "gauge", "", chosen(one))
     daemon.values = {one.id: value(now(), 92159.35)}
     page = part(client, widget)
-    assert '<b data-size="1.7">1\u00a0d 1\u00a0h 36\u00a0min</b>' in page and "data-fit" in page
+    number, unit = '<b data-size="1.7">{}</b>', '<span class="muted u" data-size="0.9">{}</span>'
+    said = " ".join(number.format(a) + unit.format(b) for a, b in (("1", "d"), ("1", "h"), ("36", "min")))
+    assert said in page and "data-fit" in page
     # As large as there's room for, unless a size was chosen
     client.boards.update_widget(
         widget.id, options=client.boards.widget(widget.id).options | {"fit_value": False, "value_size": 3}
@@ -142,7 +144,8 @@ def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  #
     assert '<b data-size="3.0">' in page and "data-fit" not in page
     # A gauge has less room: without the smallest unit, and its scale begins at 0 of no unit
     page = part(client, gauge)
-    assert ">1\u00a0d 1\u00a0h<" in page and "36\u00a0min" not in page and ">0</text>" in page
+    assert page.count(">1</tspan><tspan") == 2 and ">h</tspan></text>" in page and ">0</text>" in page
+    assert "Uptime: Uptime: 1\u00a0d 1\u00a0h " in page and "min" not in page
     # The numbers of its scale are those of a calendar
     assert ">12\u00a0h<" in part(client, gauge)
     assert "1\u00a0d 1\u00a0h 36\u00a0min" in client.get("/inputs").text

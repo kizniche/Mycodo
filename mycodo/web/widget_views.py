@@ -3,6 +3,7 @@
 A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``).
 """
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -45,6 +46,8 @@ class ShownValue:
     old: bool = False
     # As a number, in the unit it's shown in
     number: float | None = None
+    # A length of time as its numbers, each with its unit: 9 d, 14 h, 24 min
+    pairs: Sequence[tuple[str, str]] = ()
 
 
 @dataclass
@@ -177,6 +180,17 @@ def _switched(item: Mapping[str, Any], convert: Callable[[float], float | None])
     return _range(low, high).has
 
 
+def _paired(text: str) -> list[tuple[str, str]]:
+    """The numbers of a length of time, each with its unit."""
+    words = text.split()
+    return list(zip(words[::2], words[1::2], strict=True)) if len(words) % 2 == 0 else []
+
+
+def _as_wide(pairs: Sequence[tuple[str, str]]) -> str:
+    """As many digits as a length of time is wide, with its units smaller than its numbers."""
+    return "0" * math.ceil(sum(len(number) + 0.6 * len(unit) + 0.4 for number, unit in pairs))
+
+
 def _short(text: str) -> str:
     """A length of time without its smallest unit, where it has three: "9 d 14 h" of "9 d 14 h 24 min"."""
     return unbroken(" ".join(text.split()[:4]))
@@ -205,8 +219,8 @@ def _told(name: str, item: Mapping[str, Any], known: histories.History, span: fl
         if known.known < 0.98 * span:
             found.known = _short(long(known.known))
             # Known from some time on, without much that's missing after that
-            rest = known.known + (known.stretches[0].seconds if known.stretches[0].on is None else 0)
-            found.known_since = rest >= 0.98 * span
+            after = sum(one.seconds for at, one in enumerate(known.stretches) if at or one.on is not None)
+            found.known_since = known.known >= 0.98 * after
         part = 100 * known.total / known.known
         found.part = "< 0.01\u00a0%" if 0 < part < 0.01 else f"{round_number(float(f'{part:.3g}'))}\u00a0%"
     if times:
@@ -364,13 +378,14 @@ class Views:
         if by_size == SECOND:
             # There's little room in the arc
             shown.text = _short(shown.text)
+            shown.pairs = _paired(shown.text)
         found.gauge = gauges.draw(
             options.get("style") != "arc",
             low,
             high,
             ranges,
             at,
-            shown.text or "–",
+            _as_wide(shown.pairs) if shown.pairs else shown.text or "–",
             shown.symbol,
             bool(options.get("show_scale", True)),
             float(options.get("value_size") or 1),
@@ -580,6 +595,7 @@ class Views:
         decimals = item.get("decimals")
         if by_size := graphs.by_size(measurement):
             found.text, unit = written(value, by_size, decimals)
+            found.pairs = () if unit else _paired(found.text)
             found.text, found.symbol = unbroken(found.text), unit if options.get("show_unit", True) else ""
         elif decimals is not None:
             found.text = f"{value:,.{int(decimals)}f}"

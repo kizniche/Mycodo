@@ -14,7 +14,8 @@
   {% for value in one.values %}
   <div class="w-value{% if value.old %} old{% endif %}" title="{{ value.name }}">
     {% if value.of %}<div class="w-of">{{ value.of }}</div>{% endif %}
-    <div class="w-big"><b data-size="{{ 1.7 if fit else one.options.get('value_size') or 1 }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
+    {% set size, unit_size = 1.7 if fit else one.options.get("value_size") or 1, one.options.get("unit_size") or 1 %}
+    <div class="w-big">{% for number, unit in value.pairs %}<b data-size="{{ size }}">{{ number }}</b><span class="muted u" data-size="{{ unit_size }}">{{ unit }}</span>{% if not loop.last %} {% endif %}{% else %}<b data-size="{{ size }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ unit_size }}">{{ value.symbol }}</span>{% endif %}{% endfor %}</div>
     {% if one.options.get("show_time", true) %}<div class="muted w-time" data-size="{{ one.options.get('time_size') or 1 }}">{% if value.time %}<time datetime="{{ value.time }}">{{ value.time|clock }}</time>{% if value.old %} · {{ _("old") }}{% endif %}{% else %}{{ _("No value since Mycodo's start") }}{% endif %}</div>{% elif value.old %}<span class="unseen">{{ _("old") }}</span>{% endif %}
   </div>
   {% endfor %}

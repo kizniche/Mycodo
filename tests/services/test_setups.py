@@ -1,17 +1,19 @@
 """Setting something up with a Blueprint: answering, looking at what it adds, adding it, and taking it away."""
 
 import copy
+import random
+from types import SimpleNamespace
 
 import pytest
 
 from mycodo.db.models import DeviceKind, Setup, SetupFile
 from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import InvalidOptions, Registry
-from mycodo.registry.blueprints import EQUIPMENT, Blueprints, read
+from mycodo.registry.blueprints import EQUIPMENT, Blueprints, BlueprintWidget, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services import setups as limits
 from mycodo.services.devices import NotAllowed
-from mycodo.services.setups import CantAdd, SetupService
+from mycodo.services.setups import CantAdd, SetupService, _Planner
 
 BREWING = {
     "id": "brewing",
@@ -200,6 +202,30 @@ def test_a_widget_takes_the_room_of_one_left_out_above_or_below(make, boards):
     places = {one.name: (one.x, one.y, one.width, one.height) for one in boards.get(board.id).widgets}
     # The last one isn't as wide as the one below it was
     assert places == {"Wort": (0, 0, 8, 8), "Relay": (8, 0, 8, 8), "Control": (16, 0, 4, 4)}
+
+
+def test_no_widget_is_ever_over_another():
+    chance = random.Random(4)
+    for _ in range(300):
+        # Columns of widgets, some as wide as two of them
+        widgets, tops = [], [0, 0, 0, 0]
+        for _ in range(chance.randint(3, 12)):
+            column, high = chance.randrange(4), chance.randint(1, 5)
+            wide = 2 if column < 3 and chance.random() < 0.3 else 1
+            y = max(tops[column : column + wide])
+            tops[column : column + wide] = [y + high] * wide
+            widgets.append(
+                BlueprintWidget("text", str(len(widgets)), 1, {}, None, place=(6 * column, y, 6 * wide, high))
+            )
+        there = [(one, {}) for one in widgets if chance.random() < 0.6]
+        planner = SimpleNamespace(_shown_ones=lambda _, there=there: there)
+        taken = [
+            (column, row)
+            for one in _Planner._placed(planner, widgets)
+            for column in range(one.place[0], one.place[0] + one.place[2])
+            for row in range(one.place[1], one.place[1] + one.place[3])
+        ]
+        assert len(taken) == len(set(taken))
 
 
 def everything(devices, boards):

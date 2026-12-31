@@ -1350,26 +1350,28 @@ class _Planner:
         others are above or below of the same width, one of them takes the room."""
         there = self._shown_ones(widgets)
         kept = [one for one, _ in there]
-        places = {id(one): one.place for one in kept if one.place}
-        for gone in widgets:
-            if gone.place is None or any(gone is one for one in kept):
-                continue
-            x, y, wide, high = gone.place
-            for one, (left, top, width, height) in places.items():
-                if (left, width) == (x, wide) and y in (top + height, top - high):
-                    places[one] = (left, min(top, y), width, height + high)
-                    break
 
         def rows_of(listed: Sequence[BlueprintWidget]) -> set[int]:
             return {row for one in listed if one.place for row in range(one.place[1], one.place[1] + one.place[3])}
 
-        empty = rows_of(widgets) - rows_of([one for one, _ in there])
+        empty = rows_of(widgets) - rows_of(kept)
+
+        def closed(place: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+            x, y, wide, high = place
+            top, ends = (at - sum(row < at for row in empty) for at in (y, y + high))
+            return x, top, wide, ends - top
+
+        places = {id(one): closed(one.place) for one in kept if one.place}
+        for gone in widgets:
+            if gone.place is None or any(gone is one for one in kept):
+                continue
+            x, y, wide, high = closed(gone.place)
+            for one, (left, top, width, height) in places.items():
+                if (left, width) == (x, wide) and y in (top + height, top - high):
+                    places[one] = (left, min(top, y), width, height + high)
+                    break
         for widget, options in there:
-            assert widget.place is not None
-            x, y, wide, high = places[id(widget)]
-            yield PlannedWidget(
-                widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options, widget.phone
-            )
+            yield PlannedWidget(widget.kind, widget.name, places[id(widget)], options, widget.phone)
 
     def _widgets(self, rows: Sequence[Row]) -> Iterator[PlannedWidget]:
         """Those that have something to show, where the others leave their room to them."""

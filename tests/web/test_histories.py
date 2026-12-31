@@ -10,6 +10,7 @@ from mycodo.measurements import MemoryStore, Point, StoreError
 from mycodo.web import histories
 from mycodo.web.graphs import Measured
 from mycodo.web.histories import Histories, History, drawn
+from mycodo.web.widget_views import _told
 
 from .test_dashboards import board, chosen, client, daemon, store, tank, text  # noqa: F401
 from .test_widgets import part, valves  # noqa: F401
@@ -225,6 +226,25 @@ def test_how_much_of_the_time_is_known(client, board, valves, store):  # noqa: F
     points_of(store, state, (7200, 0))
     found = " ".join(said_by(part(client, widget)).split())
     assert "Off for 2 h" in found and "Never in the last 2 h" in found
+    client.boards.update_widget(widget.id, options={"things": [{**chosen(state), "on_text": "Open"}], "length": 30})
+    assert "Open: never in the last 2 h" in " ".join(said_by(part(client, widget)).split())
+
+
+def test_a_time_with_much_missing_isnt_the_last(relay):
+    """However little is known: a sensor that was added an hour ago, and has said nothing for half of it."""
+    minute = timedelta(minutes=1)
+
+    def told(*parts):
+        found, at_ = [], NOON
+        for minutes, on in reversed(parts):
+            found.insert(0, histories.Stretch(at_ - minutes * minute, at_, on))
+            at_ -= minutes * minute
+        return _told("", {}, histories.History(found), 30 * DAY)
+
+    before = 30 * 24 * 60 - 60
+    assert not told((before, None), (30, False), (30, None)).known_since
+    assert told((before, None), (60, False)).known_since
+    assert not told((before, False), (60, None)).known
 
 
 def test_what_isnt_there_is_said(client, board, valves, store):  # noqa: F811

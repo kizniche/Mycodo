@@ -39,6 +39,9 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-time { line-height: 1.25; }
 .w-big { line-height: 1.15; }
 .w-big b { font-family: var(--mono); font-weight: 600; line-height: 1.15; }
+/* The units of a length of time, each close to its number, and the next number away from it */
+.u { margin-left: .15em; }
+.u + b { margin-left: .22em; }
 .w-value.old b { color: var(--muted); font-weight: 400; }
 
 .w-graph { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
