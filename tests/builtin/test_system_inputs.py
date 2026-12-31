@@ -77,7 +77,7 @@ def test_memory(tmp_path, monkeypatch):
     )
     (tmp_path / "self" / "status").write_text("Name:\tpython\nUid:\t1 1 1 1\nVmRSS:\t  100000 kB\n")
     module = create(system_memory.SystemMemory, {}, FakeContext())
-    assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4}
+    assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4, 4: 25.0}
     # The web server is a program of its own, among others
     for number, command in (
         ("10", b"/opt/mycodo/current/venv/bin/python\0/opt/mycodo/current/venv/bin/mycodo-web\0"),
@@ -90,7 +90,7 @@ def test_memory(tmp_path, monkeypatch):
         (tmp_path / number / "status").write_text("VmRSS:\t   50000 kB\n")
     # It ended while it was looked for
     (tmp_path / "14").mkdir()
-    assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4, 3: 51.2}
+    assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4, 3: 51.2, 4: 25.0}
     (tmp_path / "meminfo").write_text("MemTotal:        8000000 kB\n")
     with pytest.raises(ModuleError, match="no MemAvailable"):
         module.measure()
@@ -104,12 +104,37 @@ def test_disk_space(monkeypatch, tmp_path):
 
     def usage(folder):
         asked.append(folder)
-        return SimpleNamespace(total=64e9, used=20.5e9, free=40e9)
+        return SimpleNamespace(total=64e9, used=20e9, free=30e9)
 
     monkeypatch.setattr(system_disk.shutil, "disk_usage", usage)
-    assert create(system_disk.SystemDisk, {}, FakeContext()).measure() == {0: 40.0, 1: 20.5}
+    assert create(system_disk.SystemDisk, {}, FakeContext()).measure() == {0: 30.0, 1: 20.0, 2: 40.0}
     create(system_disk.SystemDisk, {"path": " /mnt/usb "}, FakeContext()).measure()
     assert asked == ["/", "/mnt/usb"]
+
+
+def test_the_disks_there_are_to_choose_from(tmp_path, monkeypatch):
+    monkeypatch.setattr(system_disk, "MOUNTS", tmp_path / "mounts")
+    sizes = {"/": 64e9, "/mnt/my disk": 2e12}
+    monkeypatch.setattr(system_disk.shutil, "disk_usage", lambda path: SimpleNamespace(total=sizes[path]))
+    with pytest.raises(ModuleError, match="doesn't say which disks"):
+        system_disk.SystemDisk.find("path")
+    (tmp_path / "mounts").write_text(
+        "proc /proc proc rw 0 0\n/dev/sda1 /mnt/my\\040disk ext4 rw 0 0\n/dev/mmcblk0p2 / ext4 rw 0 0\n"
+        "/dev/mmcblk0p2 /var/lib/docker ext4 rw 0 0\n/dev/loop3 /snap/core squashfs ro 0 0\n"
+    )
+    assert system_disk.SystemDisk.find("path") == [
+        ("/", "/ (64 GB, ext4)"),
+        ("/mnt/my disk", "/mnt/my disk (2000 GB, ext4)"),
+    ]
+
+
+def test_the_sensors_there_are_to_choose_from(thermal):
+    assert system_temperature.SystemTemperature.find("zone") == []
+    zones(thermal, ("cpu-thermal", 48312), ("iwlwifi_1", "none"))
+    assert system_temperature.SystemTemperature.find("zone") == [
+        ("cpu-thermal", "cpu-thermal (48 °C)"),
+        ("iwlwifi_1", "iwlwifi_1"),
+    ]
 
 
 def test_a_folder_that_isnt_there():

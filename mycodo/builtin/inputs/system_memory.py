@@ -43,6 +43,13 @@ MODULE: InputModule = {
             "name": "Mycodo's web server",
             "help": "The part of Mycodo that makes its pages. There's no value while it isn't running.",
         },
+        {
+            "channel": 4,
+            "kind": "memory_use",
+            "unit": "percent",
+            "name": "In use",
+            "help": "What's used, of all the memory there is.",
+        },
     ],
 }
 
@@ -58,7 +65,7 @@ class SystemMemory(Input):
             daemon = _sizes(PROC / "self" / "status")["VmRSS"]
         except KeyError as missing:
             raise ModuleError(f"Linux doesn't say how much memory there is: no {missing.args[0]}") from None
-        found = {0: available, 1: used, 2: daemon}
+        found = {0: available, 1: used, 2: daemon, 4: 100 * used / everything["MemTotal"]}
         if (web := _web_server()) is not None:
             found[3] = web
         return found

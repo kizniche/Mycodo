@@ -769,3 +769,30 @@ async def test_a_module_says_that_a_value_came_late(daemon, add, monkeypatch):
     await eventually(lambda: len(seen) == 3)
     assert [(value, late) for value, late, _ in seen] == [(50.0, True), (51.0, False), (52.0, False)]
     assert seen[0][2] == datetime(2026, 12, 1, tzinfo=UTC)
+
+
+async def test_one_thats_tried_before_its_added_has_a_process_of_its_own_too(daemon, write_module, registry):
+    tried, device = await daemon.try_input("tried", {"measure": "said = {0: 212.0, 1: float(os.getpid())}"})
+    assert tried.works and tried.values[device.measurements[0].id] == 100.0
+    pid = int(tried.values[device.measurements[1].id])
+    assert pid != os.getpid() and not is_there(pid)
+    tried, _ = await daemon.try_input("tried", {"measure": "raise ModuleError('No sensor')"})
+    assert (tried.works, tried.said) == (False, "No sensor")
+    assert daemon.devices.all() == []
+
+
+async def test_what_there_is_to_choose_from_is_looked_for_in_a_process_too(daemon, write_module, registry):
+    finds = TRIED.replace('"id": "tried"', '"id": "finds"').replace(
+        '"label": "Setup"}', '"label": "Setup", "finds": True}'
+    )
+    finds += """
+    @classmethod
+    def find(cls, option):
+        if option != "setup":
+            raise ModuleError("Nothing")
+        return [(str(os.getpid()), "This process")]
+"""
+    registry.add_file(write_module(finds, "finds.py"))
+    assert registry.problems == {}
+    ((found),) = await daemon.find("input", "finds", "setup")
+    assert found["label"] == "This process" and int(found["value"]) != os.getpid()

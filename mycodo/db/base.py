@@ -1,6 +1,10 @@
 """What every table of the settings database shares: the base class, IDs and times."""
 
+import itertools
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, MetaData
@@ -22,7 +26,23 @@ ID_LENGTH = 36
 
 def new_id() -> str:
     """A new row's ID: a UUID, the one ID used in URLs, the API, references and InfluxDB tags."""
-    return str(uuid.uuid4())
+    made = _made_by.get()
+    return made() if made is not None else str(uuid.uuid4())
+
+
+_made_by: ContextVar[Callable[[], str] | None] = ContextVar("made_by", default=None)
+
+
+@contextmanager
+def ids_from(seed: uuid.UUID) -> Iterator[None]:
+    """New IDs follow from this one, in their order: rows that are made a second time in the same way, after the
+    first time was taken back, have the same IDs."""
+    numbers = itertools.count()
+    before = _made_by.set(lambda: str(uuid.uuid5(seed, str(next(numbers)))))
+    try:
+        yield
+    finally:
+        _made_by.reset(before)
 
 
 def utcnow() -> datetime:

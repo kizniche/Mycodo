@@ -478,6 +478,13 @@ class Module:
         """
 
     @classmethod
+    def find(cls, option: str) -> Sequence[tuple[str, str]]:
+        """What's there to choose from for a text option declared with ``"finds": True``: the fans of the computer,
+        the plugs in the network. Each is the value the option gets, and how a page describes it. There's no
+        device yet, so nothing of ``self`` is there. Raise ModuleError when it can't be looked for."""
+        return []
+
+    @classmethod
     def upgrade_options(cls, version: int, options: dict[str, Any]) -> dict[str, Any]:
         """Convert options saved by ``options_version`` ``version`` of this module to the current ones."""
         return options

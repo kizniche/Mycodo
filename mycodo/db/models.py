@@ -454,6 +454,57 @@ class Reference(Base):
     to_method: Mapped[Method | None] = relationship(foreign_keys=[to_method_id])
 
 
+class Setup(Base):
+    """What was set up with a Blueprint: its answers, and what of Mycodo belongs to it (its parts). See
+    ``mycodo.services.setups``."""
+
+    __tablename__ = "setup"
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    name: Mapped[str]
+    # The Blueprint's id and the version of its file that was used last
+    blueprint: Mapped[str]
+    blueprint_version: Mapped[str] = mapped_column(default="")
+    # The group its devices were put in. They can be moved, and the group can be deleted.
+    group_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device_group.id", ondelete="SET NULL"))
+    # What was answered and chosen when it was added
+    answers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # What's being answered now and isn't added yet: all of a new one, or more parts of one that's there
+    draft: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # When it was added. NULL: it's a draft, and nothing of it is there
+    added_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    pieces: Mapped[list["SetupPiece"]] = relationship(
+        back_populates="setup", cascade="all, delete-orphan", passive_deletes=True, order_by="SetupPiece.position"
+    )
+
+
+class SetupPiece(Base):
+    """A device or a dashboard that belongs to a setup, or a device that was there before and that it uses."""
+
+    __tablename__ = "setup_piece"
+    __table_args__ = (
+        CheckConstraint("(device_id IS NOT NULL) + (dashboard_id IS NOT NULL) = 1", name="one_thing"),
+        Index(None, "setup_id"),
+        Index(None, "device_id"),
+        Index(None, "dashboard_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    setup_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("setup.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(default=0)
+    # The part of the Blueprint it's of ("": of all of them), and what its file calls it
+    part: Mapped[str] = mapped_column(default="")
+    name: Mapped[str]
+    device_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
+    dashboard_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("dashboard.id", ondelete="CASCADE"))
+    # Whether the setup added it. What was there before isn't deleted with it.
+    added: Mapped[bool] = mapped_column(default=True)
+
+    setup: Mapped[Setup] = relationship(back_populates="pieces")
+
+
 note_tag = Table(
     "note_tag",
     Base.metadata,

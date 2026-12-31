@@ -7,6 +7,7 @@ a write, and a time to wait for another process's write before giving up.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,8 @@ class Database:
 
     def __init__(self, path: Path, busy_timeout: float = BUSY_TIMEOUT) -> None:
         self.path = path
+        # The session that everything shares in this thread now, while together() lasts
+        self._shared: ContextVar[Session | None] = ContextVar("shared", default=None)
         # What was to be written isn't in the text of an error: that's logged, and it can be a secret or a place
         self.engine = create_engine(URL.create("sqlite", database=str(path)), hide_parameters=True)
         # The same connections, with transactions that take the write lock when they begin
@@ -57,16 +60,39 @@ class Database:
     @contextmanager
     def read(self) -> Iterator[Session]:
         """A session for reading. The database refuses any change made in it."""
+        if (shared := self._shared.get()) is not None:
+            yield shared
+            return
         with Session(self.engine) as session:
             yield session
 
     @contextmanager
     def write(self) -> Iterator[Session]:
         """A session for changing things, saved together when the block ends, or not at all if it raises."""
+        if (shared := self._shared.get()) is not None:
+            # What this block did is taken back if it raises, and the rest stays for whoever catches that
+            with shared.begin_nested():
+                yield shared
+            return
         with Session(self.write_engine) as session, session.begin():
             # Take the write lock now, not at the first statement
             session.connection()
             yield session
+
+    @contextmanager
+    def together(self) -> Iterator[Session]:
+        """One write for all that's read and written in the block, by whichever service: saved together when it ends,
+        or not at all if it raises."""
+        with self.write() as session:
+            before = self._shared.set(session)
+            try:
+                yield session
+            finally:
+                self._shared.reset(before)
+
+    @property
+    def is_together(self) -> bool:
+        return self._shared.get() is not None
 
     def close(self) -> None:
         self.engine.dispose()

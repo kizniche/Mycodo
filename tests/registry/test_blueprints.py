@@ -1,0 +1,166 @@
+"""Reading a Blueprint's file, and what's said about one that isn't right."""
+
+import copy
+
+import pytest
+
+from mycodo.module.loading import ModuleLoadError
+from mycodo.registry import Registry
+from mycodo.registry.blueprints import FILE_MOST, Blueprints, check_blueprint, read
+from mycodo.widgets import WIDGETS
+
+SMALL = {
+    "id": "small",
+    "name": "Small",
+    "version": "1.0",
+    "description": "Watches one thing.",
+    "questions": [{"id": "every", "type": "duration", "label": "Measure every"}],
+    "add": [{"as": "heat", "input": "system_temperature", "period": {"answer": "every"}}],
+    "dashboard": {
+        "rows": [
+            {"height": 6, "widgets": [{"kind": "gauge", "options": {"measurement": {"measurement": "heat.0"}}}]},
+        ]
+    },
+}
+
+
+def file(value):
+    return f'"""What it is."""\n\nBLUEPRINT = {value!r}\n'
+
+
+def wrong(text):
+    with pytest.raises(ModuleLoadError) as raised:
+        read(text, "it.py")
+    return [str(problem) for problem in raised.value.problems]
+
+
+def with_changed(path, value):
+    """The small one with one thing changed, by where it is: "add.0.period"."""
+    found = copy.deepcopy(SMALL)
+    *way, last = [int(one) if one.isdigit() else one for one in path.split(".")]
+    holder = found
+    for one in way:
+        holder = holder[one]
+    holder[last] = value
+    return found
+
+
+def problems(path, value):
+    return " | ".join(str(problem) for problem in check_blueprint(with_changed(path, value)))
+
+
+def test_a_file_is_read():
+    found = read(file(SMALL), "it.py")
+    assert (found.id, found.name, found.has_parts, found.source) == ("small", "Small", False, "custom")
+    ((part, item),) = found.items_of([""])
+    assert (part, item.name, item.kind, item.module, item.tried, item.optional) == (
+        "", "heat", "input", "system_temperature", True, True,
+    )  # fmt: skip
+    assert [one["id"] for one in found.questions_of([])] == ["every"]
+    assert found.parts[0].rows[0].widgets[0].kind == "gauge"
+    assert found.modules == [("input", "system_temperature")]
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("import os\nBLUEPRINT = {}", "Line 1: a Blueprint is only BLUEPRINT"),
+        ("BLUEPRINT = {}\nprint(1)", "Line 2: a Blueprint is only BLUEPRINT"),
+        ("BLUEPRINT = {}\nBLUEPRINT = {}", "Line 2: a Blueprint is only BLUEPRINT"),
+        ("BLUEPRINT = dict(id=1)", "Line 1: only texts, numbers"),
+        ("BLUEPRINT = {'id': [one for one in 'ab']}", "Line 1: only texts, numbers"),
+        ("BLUEPRINT = {'id': f'{1}'}", "Line 1: only texts, numbers"),
+        ("BLUEPRINT = {**{}}", "Line 1: only texts, numbers"),
+        ("BLUEPRINT = {'id': -'a'}", "texts, numbers, lists and dicts only"),
+        ("BLUEPRINT = {[]: 1}", "texts, numbers, lists and dicts only"),
+        ("MODULE = {}", "a Blueprint is only BLUEPRINT"),
+        ("'only this'", "no BLUEPRINT = {...}"),
+        ("BLUEPRINT = {", "Line 1"),
+        ("BLUEPRINT = " + "[" * 5000, "file"),
+        ("BLUEPRINT = []", "BLUEPRINT is a dict"),
+        ("#" * (FILE_MOST + 1), "more than 500 kB"),
+        ("BLUEPRINT = {'id': '\\ud800'}", "half a character"),
+    ],
+)
+def test_a_file_that_isnt_only_data_isnt_read(text, said):
+    assert said in " ".join(wrong(text))
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "said"),
+    [
+        ("id", "Not This", "lowercase letters"),
+        ("name", " ", "This is needed"),
+        ("autor", "me", "Is it misspelled?"),
+        ("link", "javascript:alert(1)", "a web address"),
+        ("guide", "one text", "guide is a list"),
+        ("requires_mycodo", "newest", "a version of Mycodo"),
+        ("requires_mycodo", "99.0", "It's for Mycodo 99.0 or newer"),
+        ("parts", [], "There's no field with this name here"),
+        ("questions.0.type", "code", "can't be of the type code"),
+        ("questions.0.type", "secret", "can't be of the type secret"),
+        ("questions.0.type", "gpio", "Unknown option type 'gpio'"),
+        ("questions.0.id", "heat", "Something else is called heat already"),
+        ("add.0.as", "Heat!", "Say what it's called"),
+        ("add.0.output", "gpio_output", "Say which module it is"),
+        ("add.0.in", "heat", "only an Action does"),
+        ("add.0.period", 0, "a number of seconds"),
+        ("add.0.period", True, "a number of seconds"),
+        ("add.0.period", {"answer": "often"}, "the id of a question"),
+        ("add.0.if", {"answer": "every"}, "'equals': value"),
+        ("add.0.if", {"answer": "often", "equals": 1}, "There's no question 'often'"),
+        ("add.0.optional", "yes", "True or False"),
+        ("add.0.options", {"host": "mqtt://192.0.2.7"}, "An address of somebody's own"),
+        ("add.0.options", {"to": [{"mail": "someone@example.org"}]}, "An address of somebody's own"),
+        ("add.0.options", {"zone": {"answer": "often"}}, "the id of a question"),
+        ("dashboard.rows", {}, "A dashboard is"),
+        ("dashboard.rows.0.height", 0, "A row is 1 to"),
+        ("dashboard.rows.0.widgets", [], "widgets is a list"),
+        ("dashboard.rows.0.widgets.0.kind", "spinner", "There's no such widget"),
+        ("dashboard.rows.0.widgets.0.width", 25, "its share of the row"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "cold.0"}}, "is called 'cold'"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "heat"}}, "is named as heat.0"),
+        ("dashboard.rows.0.widgets.0.options", {"device": {"device": "heat.0"}}, "is named as heat"),
+        ("dashboard.rows.0.widgets.0.options", {"channel": {"channel": "heat.0"}}, "isn't an Output"),
+    ],
+)
+def test_what_isnt_right_is_said_with_where_it_is(path, value, said):
+    assert said in problems(path, value)
+
+
+def test_parts_have_ids_of_their_own_and_share_whats_above_them():
+    part = {"id": "boil", "name": "Boil", "add": [{"as": "load", "input": "system_cpu_load"}]}
+    whole = {name: SMALL[name] for name in ("id", "name", "version", "description", "questions", "add")}
+    found = read(file(whole | {"parts": [part, part | {"id": "chill", "add": []}]}), "it.py")
+    assert found.has_parts and [one.id for one in found.parts] == ["boil", "chill"]
+    assert [(part, item.name) for part, item in found.items_of(["boil"])] == [("", "heat"), ("boil", "load")]
+    assert [(part, item.name) for part, item in found.items_of(["chill"])] == [("", "heat")]
+    assert "an id of its own" in str(check_blueprint(whole | {"parts": [part, part]}))
+    assert "parts is a list" in str(check_blueprint(whole | {"parts": "boil"}))
+    assert "no field with this name" in str(check_blueprint(whole | {"parts": [part], "dashboard": {}}))
+
+
+def test_what_nobody_expected_is_a_problem_of_that_file_only(tmp_path):
+    (tmp_path / "bad.py").write_text("BLUEPRINT = 7")
+    (tmp_path / "good.py").write_text(file(SMALL))
+    (tmp_path / "zagain.py").write_text(file(SMALL))
+    (tmp_path / "latin.py").write_bytes(b"BLUEPRINT = {'id': '\xe9'}")
+    found = Blueprints()
+    found.add_directory(tmp_path, "custom")
+    assert [one.id for one in found.all()] == ["small"]
+    said = {path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]: str(problems[0]) for path, problems in found.problems.items()}
+    assert set(said) == {"bad.py", "zagain.py", "latin.py"}
+    assert "already" in said["zagain.py"] and "can't be read" in said["latin.py"]
+
+
+def test_the_ones_that_come_with_mycodo_are_right():
+    found, registry = Blueprints.with_builtin(), Registry.with_builtin()
+    assert found.problems == {} and registry.problems == {}
+    assert found.find("system_measurements") is not None
+    for blueprint in found.all():
+        for kind, module_id in blueprint.modules:
+            assert registry.find(kind, module_id) is not None, module_id
+        for part in blueprint.parts:
+            assert all(widget.kind in WIDGETS for row in part.rows for widget in row.widgets)
+        for _, item in blueprint.items_of([part.id for part in blueprint.parts]):
+            assert item.about, f"{item.name} doesn't say what it's there for"
