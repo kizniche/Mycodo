@@ -10,7 +10,8 @@
     <dt>{{ _("Runs now") }}</dt><dd>{% if about.commit %}{{ version_of.commit(about.commit, about.committed, found.compared) }}{% else %}{{ _("not known") }}{% endif %}</dd>
   </dl>
   <p class="apart">{{ _("It goes to the last commit on master that passed all of Mycodo's tests, with everything that came before it.") }}</p>
-  {{ version_of.beyond(found.beyond or []) }}
+  {{ version_of.beyond(found) }}
+  {% if found.at %}<p class="muted small">{{ _("Last looked:") }} <time data-with-day datetime="{{ found.at }}">{{ found.at }}</time></p>{% endif %}
 </section>
 <section class="card">
   <h2>{{ _("What's new") }}</h2>

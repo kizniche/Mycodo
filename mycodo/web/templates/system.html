@@ -42,7 +42,7 @@
   {% else %}
   <p>{{ _("Whether there's a newer version isn't known for the one that runs now.") }}</p>
   {% endif %}
-  {% if looked and looked.state in ("update", "current") %}{{ version_of.beyond(looked.beyond or []) }}{% endif %}
+  {% if looked and looked.state in ("update", "current") and not going_on %}{{ version_of.beyond(looked) }}{% endif %}
   {% if looked and looked.error %}<p class="error" role="alert">{{ _("It couldn't be looked for a newer version:") }} {{ looked.error }}</p>{% endif %}
   {% if looked and looked.at %}<p class="muted small">{{ _("Last looked:") }} <time data-with-day datetime="{{ looked.at }}">{{ looked.at }}</time></p>{% endif %}
   {% if may_update and not going_on %}

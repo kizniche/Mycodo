@@ -82,6 +82,10 @@ def test_what_is_newer_and_why_it_is_not_offered(github):
     github.commits += [Made(f"{number:040x}", "2026-12-30T02:00:00Z", passed=False) for number in range(100, 130)]
     newest, beyond = GitHub(github.url).newest()
     assert newest.name == "d" * 40 and len(beyond) == RUNS
+    # One of them passed between the two questions: only those after it aren't in it
+    asked = GitHub(github.url)
+    asked._passed = lambda which: Commit(beyond[3].name, "2026-12-30T01:00:00Z")
+    assert asked.newest() == (Commit(beyond[3].name, "2026-12-30T01:00:00Z"), beyond[:3])
 
 
 @pytest.mark.parametrize(
@@ -260,7 +264,7 @@ def test_looking_for_a_newer_version(system, installed, github):
     found = installed.look()
     assert found["state"] == "update" and found["commit"] == NEXT and found["committed"] == "2026-12-29T22:00:00Z"
     assert found["titles"][0] == [1768, "Mycodo 9: the <third>"] and found["settings"] == "yes" and found["compared"]
-    assert found["beyond"] == [[LATER, 1769, "Its tests still run", "running"]]
+    assert found["beyond"] == [[LATER, 1769, "Its tests still run", "running"]] and not found["beyond_more"]
     folder = system.path("/var/lib/mycodo-update")
     assert update.looked(folder, COMMIT) == found
     # It's about the version that ran then: not about another one
@@ -719,7 +723,7 @@ def test_the_command_asks_before_it_changes_anything(system, installed, github, 
         update.update(system, yes=False, say=said.append)
     assert "  Mycodo 9: the <third> (#1768)" in said and "changed Mycodo's own code" not in "".join(said)
     assert f"There's a newer version: commit {NEXT[:9]} of 2026-12-29T22:00:00Z. New in it:" in said
-    beyond = f"Master is further than that: the tests of its newest commit, {LATER[:9]}, are still running. "
+    beyond = f"Master is further than this update: the tests of its newest commit, {LATER[:9]}, are still running. "
     assert f"{beyond}Not in this version:" in said and "  Its tests still run (#1769)" in said
     assert "The settings are changed for it" in said[-1] and '"When Mycodo stops"' in said[-2]
     system.typed = ["n"]
@@ -760,8 +764,9 @@ def test_a_command_is_followed_line_by_line_and_told_to_stop(tmp_path):
         system.follow(["/not/there"], tmp_path, lines.append)
     # One that puts something back before it ends is waited for
     waits = (
-        "import signal, sys, time\n"
-        "def told(*a):\n time.sleep(0.3); print('put back', flush=True); sys.exit(5)\n"
+        # Written past the buffer: the signal can come while "ready" is still on its way out of it
+        "import os, signal, time\n"
+        "def told(*a):\n time.sleep(0.3); os.write(1, b'put back\\n'); os._exit(5)\n"
         "signal.signal(signal.SIGTERM, told); print('ready', flush=True); time.sleep(30)"
     )
 

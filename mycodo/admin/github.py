@@ -106,8 +106,12 @@ class GitHub:
                 return commit, tuple(beyond)
             if commit is not None:
                 beyond.append(_beyond(commit, run))
-        # None among the newest: the last one that did is further back
-        return self._passed(""), tuple(beyond)
+        # None among the newest: the last one that did is further back, or one of these passed since they were asked for
+        newest = self._passed("")
+        names = [one.name for one in beyond]
+        if newest is not None and newest.name in names:
+            beyond = beyond[: names.index(newest.name)]
+        return newest, tuple(beyond)
 
     def passed(self, name: str) -> Commit | None:
         """A commit, when it's one of master's that passed its tests."""

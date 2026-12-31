@@ -178,7 +178,18 @@ def test_up_to_date_and_master_is_further(client, updating):
     updating.wrote("looked.json", **LOOKED | {"state": "current", "beyond": BEYOND[:1]})
     text = client.get("/system").text
     assert "Mycodo is up to date." in text and "no newer commit on master that passed" in text
-    assert "Master is further than that." in text and "pull/1803" in text
+    assert "Master is further than the version that runs here." in text and "pull/1803" in text
+    assert "and maybe more" not in text
+    # Not while an update goes on: which one that goes to is on its own page
+    updating.wrote("looked.json", **LOOKED | {"beyond": BEYOND})
+    updating.going(state="running", step="getting")
+    text = client.get("/system").text
+    assert "Mycodo is being updated." in text and "Master is further" not in text
+    updating.going(state="done", step="starting")
+    updating.wrote("looked.json", **LOOKED | {"beyond": BEYOND, "beyond_more": True})
+    for path in ("/system", "/system/update"):
+        text = client.get(path).text
+        assert "Master is further than this update." in text and "and maybe more" in text and "Last looked:" in text
 
 
 def test_a_mycodo_that_was_not_installed_is_not_updated_from_the_page(client, updating):

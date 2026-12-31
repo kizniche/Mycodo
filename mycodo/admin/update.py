@@ -34,7 +34,7 @@ from typing import Any
 
 from mycodo import __version__, config
 from mycodo.admin import install, switch
-from mycodo.admin.github import COMMIT, REPOSITORY, Commit, GitHub, GitHubError
+from mycodo.admin.github import COMMIT, REPOSITORY, RUNS, Commit, GitHub, GitHubError
 from mycodo.admin.status import ask_daemon
 from mycodo.admin.system import (
     CONFIG,
@@ -168,6 +168,8 @@ class Updates:
             # What runs didn't pass itself: only those after it are newer
             beyond = beyond[: names.index(runs["commit"])]
         found["beyond"] = [[one.name, one.number, one.title, one.why] for one in beyond]
+        # None of those that were asked for passed: there can be more of them further back
+        found["beyond_more"] = len(beyond) >= RUNS
         if newest is None:
             return found
         is_newer, what = self._compared(runs, newest)
@@ -593,11 +595,14 @@ def _say_beyond(found: Mapping[str, Any], say: switch.Say) -> None:
         return
     reasons = {"running": "are still running", "failed": "failed"}
     say(
-        f"Master is further than that: the tests of its newest commit, {beyond[0][0][:9]}, "
+        f"Master is further than {'this update' if found['state'] == 'update' else 'the version that runs here'}: "
+        f"the tests of its newest commit, {beyond[0][0][:9]}, "
         f"{reasons.get(beyond[0][3], 'stopped before they were done')}. Not in this version:"
     )
     for _, number, title, _ in beyond:
         say(f"  {title}{f' (#{number})' if number else ''}")
+    if found.get("beyond_more"):
+        say("  and maybe more")
 
 
 def back(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
