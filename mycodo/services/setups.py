@@ -199,6 +199,8 @@ class Swap:
     # may be, but can't be told apart
     gaps: dict[tuple[str, str], list[refill.Gap]] = field(default_factory=dict)
     unclear: list[str] = field(default_factory=list)
+    # The lists it's put into again, though a user can have taken it out of them before
+    put_back: list[str] = field(default_factory=list)
     # Whether that device can be deleted with it, and whether it is
     can_go: bool = False
     goes: bool = False
@@ -604,49 +606,45 @@ class SetupService:
         return swap
 
     def _look_for_gaps(self, info: SetupInfo, swap: Swap) -> None:
-        """What has nothing chosen since a piece of equipment was deleted. The Blueprint's file says what it was
-        for, and what isn't clear by that is named."""
+        """What has nothing chosen since a piece of equipment was deleted, by how the Blueprint's file had it. What
+        isn't clear by that is named."""
         blueprint, there = self.blueprint(info.blueprint_id), self.there(info)
-        every = self.equipment(info)
+        every, questions = self.equipment(info), blueprint.questions_of(info.parts)
         deleted = {str(one.question["id"]) for one in every if one.device is None}
         # The same equipment can be the answer to several
         these = {str(one.question["id"]) for one in every if one.value == swap.held.value}
         target = str(swap.held.question["type"])
+        plan = Plan(blueprint, info.name, list(info.parts), questions, _known(info))
+        with _of_its_file(blueprint.id):
+            items, shown = _Planner(self, plan, info, questions, {}, deleted).as_it_was()
 
-        def note(kind: str, id: str, name: str, said: Any, now: Any) -> None:
-            gaps, unclear = refill.gaps_in(said, now, deleted)
-            if gaps := [one for one in gaps if one.question in these]:
-                swap.gaps.setdefault((kind, id), []).extend(gaps)
+        def note(kind: str, id: str, name: str, said: Any, now: Any) -> list[refill.Gap]:
+            found = refill.missing(said, now)
+            gaps = [one for one in found.gaps if one.wanted.question in these]
+            if gaps:
+                swap.gaps[kind, id] = gaps
                 swap.uses += [Use(kind, id, name, one.path, target, "") for one in gaps]
-            if unclear and refill.asks_inside(said, these) and name not in swap.unclear:
+            if found.unclear & these:
                 swap.unclear.append(name)
+            return gaps
 
-        for _, item in blueprint.items_of(info.parts):
-            if (device := there.get(item.name)) is not None:
-                note("device", device.id, device.name, item.options, device.options)
-        boards = {one.id: one for one in self.dashboards_of(info)}
-        for piece in info.pieces:
-            part, board = blueprint.part(piece.part), boards.get(str(piece.dashboard_id))
-            if part is None or board is None:
-                continue
-            wanting = [one for one in part.widgets if refill.asks_inside(one.options, deleted)]
-            said = [{"kind": one.kind, "name": one.name, "options": one.options} for one in wanting]
+        for name, options in items.items():
+            device = there[name]
+            module = self.module(device.kind, device.module)
+            labels = {str(one["id"]): str(one.get("label", one["id"])) for one in module.options} if module else {}
+            for gap in note("device", device.id, device.name, options, device.options):
+                if gap.taken_out:
+                    option = gap.path.partition(".")[0]
+                    swap.put_back.append(f"{device.name}: {labels.get(option, option)}")
+        for board in self.dashboards_of(info):
+            part = next(one.part for one in info.pieces if one.dashboard_id == board.id)
             widgets = self._widgets_of(board.id)
-
-            def fits(one: Mapping[str, Any], widget: WidgetInfo) -> bool:
-                gaps, unclear = refill.gaps_in(one["options"], widget.options, deleted)
-                return (one["kind"], one["name"]) == (widget.kind, widget.name) and (bool(gaps) or unclear)
-
-            pairs, _ = refill.paired(said, widgets, fits, deleted)
-            clear = {widget.id for _, widget in pairs}
-            for one, widget in pairs:
-                note("widget", widget.id, _shown_as(widget, board), one["options"], widget.options)
-            for widget in widgets:
-                of_its_kind = [one for one in said if one["kind"] == widget.kind and refill.asks_inside(one, these)]
-                if widget.id not in clear and any(
-                    any(refill.gaps_in(one["options"], widget.options, deleted)) for one in of_its_kind
-                ):
-                    swap.unclear.append(_shown_as(widget, board))
+            now = [{"kind": one.kind, "name": one.name, "options": one.options} for one in widgets]
+            pairs, unclear = refill.paired(shown.get(part, []), now, "kind")
+            for said, index in pairs:
+                widget = widgets[index]
+                note("widget", widget.id, _shown_as(widget, board), said["options"], widget.options)
+            swap.unclear += [_shown_as(widgets[index], board) for index, of in unclear.items() if of & these]
 
     def _widgets_of(self, dashboard_id: str) -> Sequence[Any]:
         return self._dashboards.get(dashboard_id).widgets
@@ -1008,8 +1006,12 @@ class _Planner:
         info: SetupInfo,
         questions: Sequence[Mapping[str, Any]],
         chosen: Mapping[str, Mapping[str, Any]],
+        deleted: Collection[str] | None = None,
     ) -> None:
-        self._service, self._plan, self._info = service, plan, info
+        """
+        :param deleted: for ``as_it_was``: the questions whose equipment was deleted
+        """
+        self._service, self._plan, self._info, self._deleted = service, plan, info, deleted
         self._questions, self._chosen = {str(one["id"]): one for one in questions}, chosen
         self._shown = option_tools.shown_options(questions, plan.answers)
         self._there = service.there(info)
@@ -1039,6 +1041,27 @@ class _Planner:
                     plan.dashboards.append(PlannedDashboard(one.id, called[:NAME_MAX], widgets))
         plan.devices = list(self._by_name.values())
         return plan
+
+    def as_it_was(self) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+        """How the file and the answers had what's there: the options of its devices by their names, and the widgets
+        of each part. With refill.Wanted for what was deleted since."""
+        blueprint, items = self._plan.blueprint, dict[str, dict[str, Any]]()
+        there = [item for item in blueprint.items_of(self._plan.parts) if item[1].name in self._there]
+        for part, item in there:
+            self._item(part, item)
+        for _, item in there:
+            items[item.name] = {}
+            for name, value in item.options.items():
+                with contextlib.suppress(_LeftOut):
+                    if not self._isnt_asked(value):
+                        items[item.name][name] = _settled(self._resolved(value), self._there)
+        shown = dict[str, list[dict[str, Any]]]()
+        for one in blueprint.parts:
+            for widget, options in self._shown_ones(one.widgets):
+                with contextlib.suppress(_LeftOut):
+                    found = {"kind": widget.kind, "name": widget.name, "options": _settled(options, self._there)}
+                    shown.setdefault(one.id, []).append(found)
+        return items, shown
 
     def _equipment(self, question: Mapping[str, Any]) -> None:
         """A new device that was chosen for a question."""
@@ -1248,6 +1271,8 @@ class _Planner:
             self._need(of)
             return Stands("state", of, int(number or 0))
         value = self._answered(name)
+        if isinstance(value, refill.Wanted):
+            return replace(value, state=True)
         if isinstance(value, Stands):
             return replace(value, target="state")
         try:
@@ -1260,7 +1285,9 @@ class _Planner:
         question = self._questions[name]
         value = self._plan.answers.get(name) if name in self._shown else None
         if question["type"] not in EQUIPMENT:
-            return value
+            return value if self._deleted is None else refill.ANY
+        if value and self._deleted is not None and name in self._deleted:
+            return refill.Wanted(name)
         if not value:
             raise _LeftOut(f"It needs an answer to “{question.get('label', name)}”")
         if "new" not in value and "with" not in value:

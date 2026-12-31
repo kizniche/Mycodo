@@ -22,6 +22,10 @@
   <p>{{ _("These go on using %(name)s, as they aren't part of this setup or use something else of it:", name=old.name) }}</p>
   <ul>{% for name, kind in stays_with %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% endif %}
+  {% if plan.swap.put_back %}
+  <p>{{ _("It's put into these lists again. If you had taken the old one out there yourself, take this one out too:") }}</p>
+  <ul>{% for name in plan.swap.put_back %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
   {% if plan.swap.unclear %}
   <p>{{ _("Something may be missing in these since the old one was deleted. Mycodo can't tell what it was, so look at them afterwards:") }}</p>
   <ul>{% for name in plan.swap.unclear %}<li>{{ name }}</li>{% endfor %}</ul>

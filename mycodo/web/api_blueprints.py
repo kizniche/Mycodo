@@ -200,6 +200,10 @@ class PlanOut(BaseModel):
         description="Then, after the old one was deleted: the names of what may have nothing chosen since, and has to "
         "be set by hand"
     )
+    back_in_lists: list[str] = Field(
+        description="Then, after the old one was deleted: the lists of measurements it's put into again, also when "
+        "the old one had been taken out there"
+    )
     never_together: list[str] = Field(
         description="Then: the names of the Outputs that the old one is never on together with. The new one can be"
     )
@@ -300,6 +304,7 @@ def _plan(plan: Plan) -> PlanOut:
         will_use_it=list(dict.fromkeys(use.owner_id for use in swap.uses)) if swap is not None else [],
         keep_the_old=list(dict.fromkeys(use.owner_id for use in swap.others)) if swap is not None else [],
         may_be_empty=swap.unclear if swap is not None else [],
+        back_in_lists=swap.put_back if swap is not None else [],
         never_together=swap.apart if swap is not None else [],
         actions_of_the_old=swap.actions if swap is not None else [],
         ready=not plan.problems,

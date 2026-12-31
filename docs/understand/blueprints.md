@@ -50,7 +50,7 @@ Only what belongs to the setup changes. If something that isn't part of it uses 
 
 If you gave the same sensor as the answer to two questions, changing it for one changes it for both, because Mycodo can't tell which of the two a graph was meant for.
 
-Change a sensor before you delete it, if you can. If it's gone already, **Change…** still works: Mycodo looks up in the Blueprint what the sensor was used for, and fills in what has been empty since. Where that isn't clear, for example with two empty gauges that look the same, the page names them and you choose the measurement yourself.
+Change a sensor before you delete it, if you can. If it's gone already, **Change…** still works: Mycodo looks up in the Blueprint what the sensor was used for, and fills in what has been empty since. Where that isn't clear, for example with two empty gauges that look the same, the page names them and you choose the measurement yourself. The same goes for a line, a condition, or a widget that you've changed since you set it up.
 
 ## Parts
 

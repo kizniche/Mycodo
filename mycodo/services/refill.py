@@ -1,20 +1,31 @@
 """Where a setup used a piece of equipment that was deleted.
 
-Deleting it emptied every option that named it, so nothing says any more what those were for. The Blueprint does: its
-file has the answer to a question there. What's empty now is matched with that where it's clear which is which. For the
-rest a person has to say.
+Deleting it emptied every option that named it, so nothing says any more what those were for. The Blueprint does: with
+the answers it had, its file says how everything was. That's laid beside how it is now. An empty option is only taken
+for one of the file's when nothing else can be meant: the wrong sensor would be worse than none. What isn't clear is
+named, and a person has to say.
 """
 
 import copy
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, TypeVar
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
 from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import referred
 
-T = TypeVar("T")
 _EMPTY: tuple[Any, ...] = (None, "", [], {})
+# In what's expected: a value that a user gave, which may be another one by now
+ANY = object()
+
+
+@dataclass(frozen=True, slots=True)
+class Wanted:
+    """In what's expected: the equipment that a question had, which was deleted."""
+
+    question: str
+    # What records the state of the channel, and not the channel
+    state: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,110 +33,178 @@ class Gap:
     """An option that's empty since its equipment was deleted."""
 
     path: str
-    # The question it was the answer to
-    question: str
-    # It wants what records the state of the channel, and not the channel
-    state: bool = False
+    wanted: Wanted
     # One of several measurements that a list is made of. It was taken out of it
     taken_out: bool = False
 
 
-def asks(said: Any, questions: Collection[str]) -> tuple[str, bool] | None:
-    """The question of these that a value in a file is the answer to, and whether it's for its state."""
-    if isinstance(said, Mapping) and len(said) == 1:
-        ((name, question),) = said.items()
-        if name in ("answer", "state") and str(question) in questions:
-            return str(question), name == "state"
-    return None
+@dataclass
+class Missing:
+    gaps: list[Gap] = field(default_factory=list)
+    # The questions of what may be missing too, and can't be told apart
+    unclear: set[str] = field(default_factory=set)
 
 
-def asks_inside(said: Any, questions: Collection[str]) -> bool:
-    return bool(_all_asked(said, questions))
+def missing(expected: Any, now: Any, path: str = "") -> Missing:
+    """What's empty of what's expected.
 
-
-def gaps_in(said: Any, now: Any, questions: Collection[str], path: str = "") -> tuple[list[Gap], bool]:
-    """What's empty of the options that a file sets to the answers of these questions, and whether there's more
-    that's empty and can't be told apart.
-
-    :param said: the options in the file
+    :param expected: options as the file and the answers had them, with Wanted for what was deleted
     :param now: as they are
-    :param questions: those whose equipment was deleted
     """
-    if (asked := asks(said, questions)) is not None:
-        return ([Gap(path, *asked)] if now in _EMPTY else []), False
-    if isinstance(said, Mapping):
-        if referred(said) is not None or not isinstance(now, Mapping):
-            return [], False
-        found: list[Gap] = []
-        unclear = False
-        for name, one in said.items():
-            inside, more = gaps_in(one, now.get(name), questions, f"{path}.{name}" if path else str(name))
-            found, unclear = found + inside, unclear or more
-        return found, unclear
-    if not isinstance(said, list | tuple):
-        return [], False
-    if not any(isinstance(one, Mapping) and _plain(one) for one in said):
+    found = Missing()
+    if isinstance(expected, Wanted):
+        found.gaps += [Gap(path, expected)] if now in _EMPTY else []
+    elif _is_item(expected):
+        inside = [
+            missing(one, now.get(name), f"{path}.{name}" if path else str(name))
+            for name, one in (expected.items() if isinstance(now, Mapping) else ())
+        ]
+        for part in inside:
+            found.gaps += part.gaps
+            found.unclear |= part.unclear
+    elif isinstance(expected, list) and not any(_is_item(one) for one in expected):
         # Several measurements: those that were deleted aren't in the list any more
-        wanted = [(index, asks(one, questions)) for index, one in enumerate(said)]
-        return [Gap(f"{path}.{index}", *asked, taken_out=True) for index, asked in wanted if asked is not None], False
-    items = list(enumerate(now if isinstance(now, list) else []))
-    wanting = [one for one in said if asks_inside(one, questions)]
-    pairs, left = paired(wanting, items, lambda one, item: _alike(one, item[1]) and _empty(one, item[1], questions),
-                         questions)  # fmt: skip
-    gaps: list[Gap] = []
-    for one, (index, item) in pairs:
-        inside, more = gaps_in(one, item, questions, f"{path}.{index}")
-        gaps, left = gaps + inside, left or more
-    return gaps, left
-
-
-def _empty(said: Any, now: Any, questions: Collection[str]) -> bool:
-    gaps, unclear = gaps_in(said, now, questions)
-    return bool(gaps) or unclear
+        found.gaps += [
+            Gap(f"{path}.{index}", one, taken_out=True) for index, one in enumerate(expected) if isinstance(one, Wanted)
+        ]
+    elif isinstance(expected, list):
+        items = now if isinstance(now, list) else []
+        pairs, unclear = paired(expected, items)
+        found.unclear |= {question for one in unclear.values() for question in one}
+        for one, index in pairs:
+            inner = missing(one, items[index], f"{path}.{index}")
+            found.gaps += inner.gaps
+            found.unclear |= inner.unclear
+    return found
 
 
 def paired(
-    said: Sequence[Mapping[str, Any]], there: Sequence[T], fits: Callable[[Mapping[str, Any], T], bool],
-    questions: Collection[str],
-) -> tuple[list[tuple[Mapping[str, Any], T]], bool]:  # fmt: skip
-    """Each thing the file has with the one it became, and whether some can't be told apart. Several that look the
-    same are only clear when they're all for the same question: a user can have put them in another order."""
-    found: list[tuple[Mapping[str, Any], T]] = []
-    unclear = False
-    for one in said:
-        those = [item for item in there if fits(one, item)]
-        same = [other for other in said if any(fits(other, item) for item in those)]
-        place = next(index for index, other in enumerate(same) if other is one) if those else 0
-        if len(those) == len(same) > 0 and all(
-            _all_asked(other, questions) == _all_asked(one, questions) for other in same
-        ):
-            found.append((one, those[place]))
-        else:
-            unclear = unclear or bool(those)
-    return found, unclear
+    expected: Sequence[Mapping[str, Any]], there: Sequence[Any], kind: str = ""
+) -> tuple[list[tuple[Mapping[str, Any], int]], dict[int, set[str]]]:
+    """Each thing that lacks what was deleted, with which of those there it is. And of the rest, which may lack
+    something, with the questions it can be for.
+
+    :param kind: the field that says what can never have been another one
+    """
+    pairs, taken = [], set[int]()
+    lacking = [one for one in expected if any(_wanted(one))]
+    for one in lacking:
+        index = _which(one, expected, there)
+        if index is not None and index not in taken:
+            pairs.append((one, index))
+            taken.add(index)
+    unclear = {
+        index: questions
+        for index, item in enumerate(there)
+        if index not in taken
+        and isinstance(item, Mapping)
+        and (
+            questions := {
+                question
+                for one in lacking
+                if not kind or one.get(kind) == item.get(kind)
+                for question in _may_lack(one, item)
+            }
+        )
+    }
+    return pairs, unclear
 
 
-def _all_asked(said: Any, questions: Collection[str]) -> list[tuple[str, bool]]:
-    """What a value in a file is the answers to, in their order."""
-    if (asked := asks(said, questions)) is not None:
-        return [asked]
-    inside = said.values() if isinstance(said, Mapping) else said if isinstance(said, list | tuple) else ()
-    return [asked for one in inside for asked in _all_asked(one, questions)]
+def _which(one: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], there: Sequence[Any]) -> int | None:
+    """Which of those there is the one that's expected. None unless it can be no other.
+
+    Of what looks alike there have to be as many as the file has, and each that has its equipment still has to be
+    there with it. A user can have removed one, added one, or put them in another order.
+    """
+    same = [other for other in expected if _alike(one, other)]
+    those = [index for index, item in enumerate(there) if _alike(one, item)]
+    if len(same) != len(those):
+        return None
+
+    def can_be(other: Mapping[str, Any]) -> list[int]:
+        return [
+            index
+            for index in those
+            if _alike(other, there[index])
+            and _fits(other, there[index])
+            and (len(same) == 1 or set(_named(other)) <= set(_named(there[index])))
+        ]
+
+    left = list(those)
+    for other in same:
+        if not any(_wanted(other)):
+            index = next((index for index in can_be(other) if index in left), None)
+            if index is None:
+                return None
+            left.remove(index)
+    lacking = [other for other in same if any(_wanted(other))]
+    candidates = [[index for index in can_be(other) if index in left] for other in lacking]
+    place = next(index for index, other in enumerate(lacking) if other is one)
+    if all(list(_wanted(other)) == list(_wanted(one)) for other in lacking) and all(
+        found == left for found in candidates
+    ):
+        # Whichever is which, they get the same
+        return left[place]
+    mine = candidates[place]
+    others = {index for number, found in enumerate(candidates) if number != place for index in found}
+    return mine[0] if len(mine) == 1 and mine[0] not in others else None
 
 
-def _plain(item: Mapping[str, Any]) -> bool:
-    """Whether an item of a list has fields of its own, and isn't a reference by itself."""
-    return referred(item) is None and set(item) not in ({"answer"}, {"state"})
+def _is_item(value: Any) -> bool:
+    """Whether it has fields of its own, and isn't a reference by itself."""
+    return isinstance(value, Mapping) and referred(value) is None
 
 
-def _alike(said: Mapping[str, Any], now: Any) -> bool:
-    """Whether everything else that the file sets is as it was."""
-    plain = {name: one for name, one in said.items() if not isinstance(one, Mapping | list | tuple)}
-    return isinstance(now, Mapping) and all(now.get(name) == one for name, one in plain.items())
+def _alike(expected: Mapping[str, Any], other: Any) -> bool:
+    """Whether what the file sets of it is the same, apart from what it names."""
+    plain = {name: one for name, one in expected.items() if isinstance(one, str | int | float) or one is None}
+    return isinstance(other, Mapping) and all(name in other and other[name] == one for name, one in plain.items())
 
 
-def fill(options: Mapping[str, Any], gaps: Sequence[Gap], chosen: Mapping[str, str], state: Mapping[str, str] | None,
-         ) -> dict[str, Any]:  # fmt: skip
+def _fits(expected: Any, now: Any) -> bool:
+    """Whether what it names is what's expected, and nothing where that was deleted. Lists aren't looked into."""
+    if isinstance(expected, Wanted):
+        return now in _EMPTY
+    if _is_item(expected):
+        return isinstance(now, Mapping) and all(_fits(one, now.get(name)) for name, one in expected.items())
+    return not isinstance(expected, Mapping) or now == expected
+
+
+def _inside(value: Any) -> Iterator[Any]:
+    """Everything in a value that's a reference or stands for one, in its order."""
+    if isinstance(value, Wanted) or (isinstance(value, Mapping) and referred(value) is not None):
+        yield value
+    elif isinstance(value, Mapping | list):
+        for one in value.values() if isinstance(value, Mapping) else value:
+            yield from _inside(one)
+
+
+def _wanted(value: Any) -> Iterator[Wanted]:
+    return (one for one in _inside(value) if isinstance(one, Wanted))
+
+
+def _named(value: Any) -> Iterator[tuple[str, str] | None]:
+    return (referred(one) for one in _inside(value) if not isinstance(one, Wanted))
+
+
+def _may_lack(expected: Any, now: Any) -> set[str]:
+    """The questions of what's empty in something, were it the one that's expected."""
+    if isinstance(expected, Wanted):
+        return {expected.question} if now in _EMPTY else set()
+    if _is_item(expected):
+        parts = expected.items() if isinstance(now, Mapping) else ()
+        return {question for name, one in parts for question in _may_lack(one, now.get(name))}
+    if not isinstance(expected, list):
+        return set()
+    if not any(_is_item(one) for one in expected):
+        return {one.question for one in expected if isinstance(one, Wanted)}
+    items = now if isinstance(now, list) else []
+    return {question for one in expected for item in items for question in _may_lack(one, item)}
+
+
+def fill(
+    options: Mapping[str, Any], gaps: Sequence[Gap], chosen: Mapping[str, str], state: Mapping[str, str] | None
+) -> dict[str, Any]:
     """The options with another piece of equipment where there's nothing.
 
     :param chosen: {"measurement": id} or {"channel": id}
@@ -133,15 +212,15 @@ def fill(options: Mapping[str, Any], gaps: Sequence[Gap], chosen: Mapping[str, s
     """
     filled = copy.deepcopy(dict(options))
     for gap in gaps:
-        value = dict(chosen) if not gap.state else dict(state) if state is not None else None
+        value = chosen if not gap.wanted.state else state
         if value is None:
             continue
         if not gap.taken_out:
-            option_tools.set_path(filled, gap.path, value)
+            option_tools.set_path(filled, gap.path, dict(value))
             continue
         path, _, index = gap.path.rpartition(".")
         listed = list(option_tools.get_path(filled, path) or [])
         if value not in listed:
-            listed.insert(min(int(index), len(listed)), value)
+            listed.insert(min(int(index), len(listed)), dict(value))
             option_tools.set_path(filled, path, listed)
     return filled

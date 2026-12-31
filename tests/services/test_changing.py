@@ -284,6 +284,83 @@ def test_what_cant_be_told_apart_after_deleting_is_named(climate, devices, board
     assert [one["measurement"] for one in shown] == [measured(new, 1)]
 
 
+TWO = {
+    "id": "two",
+    "name": "Two",
+    "version": "1.0",
+    "description": "Two sensors of the same kind.",
+    "questions": [
+        {"id": one, "type": "measurement", "label": one.title(), "kinds": ["temperature"], "required": True}
+        for one in ("air", "water")
+    ],
+    "add": [
+        {
+            "as": "control",
+            "function": "test_regulator",
+            "name": "Control",
+            "options": {
+                "also_watch": [{"answer": "air"}, {"answer": "water"}],
+                "conditions": [
+                    {"measurement": {"answer": "air"}, "above": 5},
+                    {"measurement": {"answer": "water"}, "above": 9},
+                ],
+            },
+        },
+    ],
+    "dashboard": {
+        "widgets": [
+            {"kind": "gauge", "place": [0, 0, 8, 6], "options": {"measurement": {"answer": "air"}}},
+            {"kind": "gauge", "place": [8, 0, 8, 6], "options": {"measurement": {"answer": "water"}}},
+        ],
+    },
+}
+
+
+@pytest.fixture
+def two(make, devices):  # noqa: F811
+    """A setup with two sensors, and two more to put in their place."""
+    setups = make(TWO)  # noqa: F811
+    probes = [
+        devices.add("input", "test_sensor", name=f"Probe {number}", options=CITY["options"]) for number in range(4)
+    ]
+    started = setups.begin("two")
+    setups.answer(started.id, answers={"air": measured(probes[0], 0), "water": measured(probes[1], 0)})
+    return setups, setups.add(started.id), probes
+
+
+def test_the_second_of_two_isnt_put_where_the_first_was(two, devices, boards):  # noqa: F811
+    """The gauge for the water was removed. Of the one for the air nobody can say any more what it was for."""
+    setups, info, probes = two  # noqa: F811
+    (board,) = setups.dashboards_of(info)
+    air, water = sorted(boards.get(board.id).widgets, key=lambda one: one.x)
+    boards.delete_widget(water.id)
+    for one in probes[:2]:
+        devices.delete(one.id, clear_uses=True)
+    for question, probe in (("air", probes[2]), ("water", probes[3])):
+        plan, info = swap_sensor(setups, info, question, measured(probe, 0))
+        assert plan.swap.unclear == ["Gauge (dashboard Two)"]
+        assert boards.widget(air.id).options["measurement"] is None
+    # What can be told apart is as it was
+    options = setups.there(info)["control"].options
+    assert [one["measurement"] for one in options["conditions"]] == [measured(one, 0) for one in probes[2:]]
+
+
+def test_what_was_changed_since_and_is_empty_is_named(two, devices):  # noqa: F811
+    setups, info, probes = two  # noqa: F811
+    control = setups.there(info)["control"]
+    first, second = control.options["conditions"]
+    devices.update(
+        control.id, options=control.options | {"conditions": [first | {"above": 6}, second], "also_watch": []}
+    )
+    devices.delete(probes[0].id, clear_uses=True)
+    plan, info = swap_sensor(setups, info, "air", measured(probes[2], 0))
+    assert "Control" in plan.swap.unclear
+    options = setups.there(info)["control"].options
+    assert [one["measurement"] for one in options["conditions"]] == [None, measured(probes[1], 0)]
+    # Whether it was taken out of this one before isn't known, so it's said
+    assert plan.swap.put_back == ["Control: Also watch"] and options["also_watch"] == [measured(probes[2], 0)]
+
+
 def test_what_a_user_set_since_then_is_left_as_it_is(climate, devices, boards):  # noqa: F811
     setups, info = climate  # noqa: F811
     devices.delete(setups.there(info)["heater"].id, clear_uses=True)
