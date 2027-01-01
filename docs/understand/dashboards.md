@@ -96,6 +96,8 @@ A gauge shows one value on a scale, so you can tell from a distance whether it's
 
 The end of the scale can be a measurement as well. Select one under **Maximum from a measurement** for anything that has a limit which isn't the same everywhere: the used and the total size of a disk, or the weight of a keg and what it weighed when it was full. It has to measure the same kind of thing as the gauge. With **Show the maximum beside the value** the gauge then reads "24 of 30 GB".
 
+To see where the value is supposed to be, select what holds it under **Show the setpoint of**: a PID, a Bang-Bang Control, or a Run a Program. The setpoint is then marked on the scale and written below it, and it follows when it changes, for instance with the next step of a program. For a program, Mycodo finds out by itself which of its values the gauge is about, because Run a Program knows what measures each of them. If nothing holds the value, **Or a setpoint of your own** marks a number you enter.
+
 Under **Color ranges** you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list. A range can also go by **How full the gauge is, in %**, so that "from 90" is right for a disk of any size.
 
 ## Indicator

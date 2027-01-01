@@ -26,7 +26,7 @@ With three vessels and no pump for the wort, nothing can heat the mash once it's
 5. [Try the outputs](blueprints.md#trying-the-outputs) before you activate the rest. A pump and a heating element that got mixed up are much easier to find now than with 30 liters of wort in between. Put water on the heaters first.
 6. Press **Activate all of it**. The program begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.
 
-If you want messages on your phone, set them up under [Notifications](notifications.md). Until that's done, the Actions that send them report that they can't.
+If you want messages on your phone, set them up under [Notifications](notifications.md). Until that's done, no messages are sent, and the setup's page reminds you of it.
 
 ## Try it with water first
 

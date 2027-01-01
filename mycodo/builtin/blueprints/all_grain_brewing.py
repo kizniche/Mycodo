@@ -1074,7 +1074,11 @@ BLUEPRINT = {
                                 "options": {"device": {"device": "run"}},
                                 "phone": {"position": 1},
                             },
-                            {"kind": "steps", "name": "Steps", "options": {"device": {"device": "run"}}},
+                            {
+                                "kind": "steps",
+                                "name": "Steps",
+                                "options": {"device": {"device": "run"}, "show_why": False},
+                            },
                         ],
                     },
                     {
@@ -1083,17 +1087,32 @@ BLUEPRINT = {
                             {
                                 "kind": "gauge",
                                 "name": "Hot water",
-                                "options": {"measurement": {"answer": "hot_probe"}, "minimum": 0, "maximum": 100},
+                                "options": {
+                                    "measurement": {"answer": "hot_probe"},
+                                    "minimum": 0,
+                                    "maximum": 100,
+                                    "setpoint_of": {"device": "run"},
+                                },
                             },
                             {
                                 "kind": "gauge",
                                 "name": "Mash",
-                                "options": {"measurement": {"answer": "mash_probe"}, "minimum": 0, "maximum": 100},
+                                "options": {
+                                    "measurement": {"answer": "mash_probe"},
+                                    "minimum": 0,
+                                    "maximum": 100,
+                                    "setpoint_of": {"device": "run"},
+                                },
                             },
                             {
                                 "kind": "gauge",
                                 "name": "Kettle",
-                                "options": {"measurement": {"answer": "kettle_probe"}, "minimum": 0, "maximum": 100},
+                                "options": {
+                                    "measurement": {"answer": "kettle_probe"},
+                                    "minimum": 0,
+                                    "maximum": 100,
+                                    "setpoint_of": {"device": "run"},
+                                },
                             },
                         ],
                     },

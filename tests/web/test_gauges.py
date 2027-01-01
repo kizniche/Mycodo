@@ -36,6 +36,18 @@ def test_where_a_scale_begins_and_ends(low, high, ranges, usual, value, wanted):
     assert found == pytest.approx(wanted)
 
 
+def test_a_setpoint_is_marked_where_its_value_is():
+    def mark(needle, **more):
+        return gauges.draw(needle, 0, 100, [], 50, "50", "%", **more).mark
+
+    # Straight up, across the scale
+    x1, y1, x2, y2 = mark(True, setpoint=50)
+    assert (x1, x2) == pytest.approx((100, 100)) and y2 < y1 < 100
+    # One that isn't on the scale is at its end, and without one there's no mark
+    assert mark(False, setpoint=300) == mark(False, setpoint=100)
+    assert mark(True) is None
+
+
 @pytest.mark.parametrize("ends", [(0, 100), (10, 35), (0, 0.3), (-5, 5), (950, 1050), (0, 5000), (1e-6, 3e-6)])
 def test_numbers_on_a_scale_are_few_and_round(ends):
     found = gauges.steps(*ends)

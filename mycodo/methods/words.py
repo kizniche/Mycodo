@@ -4,7 +4,7 @@ import math
 from datetime import datetime
 
 from mycodo.methods.types import Answer, Is, Side, Stands
-from mycodo.text import lasts, named
+from mycodo.text import are_done, lasts
 
 
 def _when(moment: datetime) -> str:
@@ -56,7 +56,7 @@ def waits(stands: Stands, goal: str = "") -> str:
     if stands.frozen:
         return "frozen"
     if stands.waits_for:
-        return f"waits until {named(stands.waits_for)} is done"
+        return f"waits until {are_done(stands.waits_for)}"
     if stands.waiting:
         return 'waits for "Next step"'
     if not stands.near:

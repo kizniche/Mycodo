@@ -26,7 +26,7 @@ from mycodo.web import forms, gauges, graphs, histories, programs, trends
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient
 from mycodo.web.devices import KINDS, ChannelView, Row, Value, row_of, shown_values, unbroken
-from mycodo.widgets import WIDGETS, WidgetKind, span_of
+from mycodo.widgets import RUNS, WIDGETS, WidgetKind, span_of
 
 # Where a gauge begins and ends by itself, by what's measured: the unit these are in, and the two ends
 USUAL = {
@@ -178,6 +178,8 @@ class ShownWidget:
     # By the kind of widget: a gauge's drawing, an Indicator's lights, an Output's channel with its name and its
     # device, how a device is doing, and a PID
     gauge: gauges.Drawing | None = None
+    # What a gauge's value should be, in words
+    setpoint: str = ""
     lights: list[Light] = field(default_factory=list)
     # None: they aren't worked out yet, and the page asks for them
     histories: list[ShownHistory] | None = None
@@ -343,10 +345,19 @@ class Views:
         controls = [self.devices.get(chosen(one.options, "device")) for one in widgets if one.kind == "pid"]
         if any(one is not None and one.options.get("setpoint_source") == "method" for one in controls):
             self.method_names = {one.id: one.name for one in await run_in_threadpool(self.methods.all)}
-        runs = {chosen(one.options, "device") for one in widgets if one.kind in OF_A_RUN} & self.devices.keys()
+        runs = {chosen(one.options, "device") for one in widgets if one.kind in OF_A_RUN}
+        runs |= {
+            id
+            for one in widgets
+            if one.kind == "gauge" and self._is_run(id := chosen(one.options, "device", "setpoint_of"))
+        }
+        runs &= self.devices.keys()
         if runs:
             kept = await daemon.runs()
             await run_in_threadpool(self._read_programs, runs, kept)
+
+    def _is_run(self, device_id: str) -> bool:
+        return device_id in self.devices and self.devices[device_id].module in RUNS
 
     def _read_programs(self, runs: Iterable[str], kept: Mapping[str, Mapping[str, Any]]) -> None:
         methods = {one.id: one for one in self.methods.all()}
@@ -362,7 +373,9 @@ class Views:
         if info.kind == "measurement":
             return [chosen(item) for item in items(options, "values")]
         if info.kind == "gauge":
-            return [chosen(options), chosen(options, option="maximum_of")]
+            holds = self.devices.get(chosen(options, "device", "setpoint_of"))
+            own = [one.id for one in holds.measurements if one.channel == 0] if holds is not None else []
+            return [chosen(options), chosen(options, option="maximum_of"), *own]
         if info.kind == "indicator":
             return [chosen(item) for item in items(options, "lights")]
         if info.kind == "history":
@@ -463,6 +476,12 @@ class Views:
             # There's little room in the arc
             shown.text = _short(shown.text)
             shown.pairs = _paired(shown.text)
+        setpoint = self._should_be(found, one, unit)
+        if setpoint is not None:
+            if by_size:
+                found.setpoint = unbroken(said(setpoint, by_size))
+            else:
+                found.setpoint = unbroken(f"{round_number(setpoint)} {symbol}".rstrip())
         found.gauge = gauges.draw(
             options.get("style") != "arc",
             low,
@@ -476,7 +495,38 @@ class Views:
             float(options.get("unit_size") or 1),
             said=(lambda value: unbroken(said(value, by_size)) if value else "0") if by_size else "{:,.6g}".format,
             sizes=STEPS if by_size == SECOND else (),
+            setpoint=setpoint,
         )
+
+    def _should_be(self, found: ShownWidget, one: graphs.Measured, unit: str) -> float | None:
+        """What a gauge's value should be, in its unit: what the Function that holds it goes by, or the program's
+        value that's measured with the same measurement, or else the number that was set."""
+        device = self.devices.get(chosen(found.options, "device", "setpoint_of"))
+        try:
+            if device is None:
+                fixed = found.options.get("setpoint")
+                _, _, convert = graphs.shown_in(self.units, one.measurement)
+                return convert(float(fixed)) if fixed is not None else None
+            if device.id not in found.devices:
+                found.devices.append(device.id)
+            if self._is_run(device.id):
+                program, its = self.programs.get(device.id), one.measurement.id
+                measured = {str(item.get("value")): chosen(item) for item in items(device.options, "others")}
+                which = next((id for id, by in measured.items() if by == its), None)
+                which = "" if chosen(device.options) == its else which
+                if program is None or which is None or which not in program.gives:
+                    return None
+                value, kind = program.gives[which]
+                return self.units.convert(value, self.units.values_in(kind), unit)
+            own = next((each for each in device.measurements if each.channel == 0), None)
+            if own is None or self._state(device.id) != "running":
+                return None
+            shown = self.value({}, {}, graphs.Measured(device, own))
+            if shown.number is None or not shown.text or shown.old:
+                return None
+            return self.units.convert(shown.number, graphs.shown_in(self.units, own)[0], unit)
+        except (UnitError, ArithmeticError, ValueError):
+            return None
 
     def _most(self, found: ShownWidget, unit: str) -> float | None:
         """The end of a gauge's scale that's measured: the newest value of the measurement it goes by. None without

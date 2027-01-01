@@ -34,7 +34,7 @@ from mycodo.daemon.sending import Mail, NotSent, SomeRefused, without_addresses
 from mycodo.db import DeviceKind
 from mycodo.module import ModuleError
 from mycodo.services.notifications import EMAIL, NTFY, UNSET, WAYS, NotificationService
-from mycodo.text import addresses
+from mycodo.text import NOT_SENT, addresses
 
 logger = logging.getLogger(__name__)
 
@@ -626,7 +626,7 @@ class Notifier:
         page: str = "",
     ) -> str:
         """Queue a message of a device's, given by its ID and name. Returns a line that says how it's sent. Raises
-        ModuleError when it isn't.
+        ModuleError when it isn't, but for one that goes by all that's set up while nothing is.
 
         :param needed: ``now``, ``still`` or ``soon`` when somebody has something to do. Those are counted apart
         :param page: the device whose page it opens, when that's another
@@ -639,7 +639,8 @@ class Notifier:
             if way not in set_up:
                 raise ModuleError(f"Not sent: {_NAMES[way]} isn't set up on the Notifications page")
         if not ways:
-            raise ModuleError("Not sent: neither ntfy nor email is set up on the Notifications page")
+            # By all that's set up, and that's nothing yet: as it was asked for, and no fault of the device
+            return f"{NOT_SENT} neither ntfy nor email is set up on the Notifications page"
         try:
             others = tuple(addresses("\n".join(to)))
         except ValueError as error:

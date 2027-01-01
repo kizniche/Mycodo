@@ -77,6 +77,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-gauge .g-value { font-family: var(--mono); font-weight: 600; }
 .w-gauge .g-unit { fill: var(--muted); font-family: system-ui, "Segoe UI", Roboto, sans-serif; font-weight: 400; }
 .w-gauge .g-needle, .g-hub { fill: var(--text); }
+.g-mark { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
 .w-gauge.old .g-value, .w-gauge.old .g-needle { fill: var(--muted); }
 .w-gauge.old .g-filled { opacity: .45; }
 .g-beside { display: none; }

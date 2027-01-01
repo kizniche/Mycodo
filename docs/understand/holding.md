@@ -89,7 +89,7 @@ A controller only knows the temperature. You know that the water should boil vig
 
 If Mycodo is restarted, your setting stays, unless it was off for more than 10 minutes. After that nobody knows whether it's still what you want, and the controller regulates again.
 
-This differs from **Hold**, which keeps the output at whatever the controller last gave, and from **Pause**, which lets go of the output altogether.
+This differs from **Hold**, which keeps the output at whatever the controller last gave, and from **Pause**, which lets go of the output altogether. None of the three stops a program that the controller follows: [that's done in Run a Program](methods.md#stopping-the-program-or-one-heater).
 
 ## Dosing pumps
 

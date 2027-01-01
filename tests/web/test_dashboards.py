@@ -660,6 +660,26 @@ def test_a_program_that_runs_has_its_widgets(client, board, brew, daemon):
     assert 'Waits for "Next step"' in said and "End this step now?" not in said and "at the earliest" in said
 
 
+def test_a_gauge_marks_what_the_program_says(client, board, brew, tank, daemon):  # noqa: F811
+    by = chosen(tank.measurements[0])
+    gauge = client.boards.add_widget(board.id, "gauge", "", by | {"setpoint_of": {"device": brew.device.id}})
+    at = f"/dashboards/widgets/{gauge.id}/part"
+    brew.put(1, 60)
+    # Not before the run knows that this measurement is its value's
+    assert "g-mark" not in client.get(at).text
+    options = client.devices.get(brew.device.id).options
+    client.devices.update(brew.device.id, options=options | by)
+    assert "g-mark" in client.get(at).text and "Setpoint 66 °C" in seen(client.get(at))
+
+
+def test_what_it_waits_for_is_said_once(client, board, brew):
+    made = widgets_of(client, board, brew.device)
+    quiet = client.boards.add_widget(board.id, "steps", "", {"device": {"device": brew.device.id}, "show_why": False})
+    brew.put(0, 60)
+    loud, calm = (seen(client.get(f"/dashboards/widgets/{one.id}/part")) for one in (made["steps"], quiet))
+    assert "aits for" in loud and "aits for" not in calm and "Mash in" in calm
+
+
 # The step a button of the Program widget was pressed in
 HERE = {"shown.step": "1", "option.step": "2", "shown.round": "1", "option.round": "1"}
 

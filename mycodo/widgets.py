@@ -402,6 +402,23 @@ _GAUGE: list[dict[str, Any]] = [
         "default": False,
     },
     {
+        "id": "setpoint_of",
+        "type": "device",
+        "kinds": ["function"],
+        "modules": ["pid", "bang_bang", "run_program"],
+        "label": "Show the setpoint of",
+        "help": "A Function that holds this measurement, or the program that says what it should be. It's marked on "
+        "the scale, and said below. A program has to measure its value with the same measurement.",
+    },
+    {
+        "id": "setpoint",
+        "type": "measurement_value",
+        "of": "measurement",
+        "label": "Or a setpoint of your own",
+        "help": "A number to mark, for what isn't held by a Function.",
+        "advanced": True,
+    },
+    {
         "id": "ranges",
         "type": "group_list",
         "label": "Color ranges",
@@ -882,6 +899,7 @@ _STEPS: list[dict[str, Any]] = [
     _RUN,
     _shown("show_value", "Show the value of each step"),
     _shown("show_length", "Show how long each step lasts"),
+    _shown("show_why", "Show what it waits for", "Of the step it's in. A Program widget beside it says it, too."),
     _shown("show_over", "Show the steps that are over"),
     _SIZE | {"id": "value_size", "label": "Font Size", "default": 1.0},
 ]

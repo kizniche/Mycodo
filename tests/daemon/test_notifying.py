@@ -498,8 +498,8 @@ async def test_what_an_action_sends(told):
         told.notifier.send(dose, "x", by=["email"])
     told.service.save({"ntfy": False})
     await told.notifier.settings_changed()
-    with pytest.raises(ModuleError, match="neither ntfy nor email"):
-        told.notifier.send(dose, "x")
+    # By all that's set up, which is nothing: it's said, and it's no error of the device
+    assert told.notifier.send(dose, "x").startswith("Not sent: neither ntfy nor email is set up")
 
 
 async def test_whats_to_do_is_counted_apart_and_opens_its_page(told):

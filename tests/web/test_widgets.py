@@ -97,6 +97,27 @@ def test_a_gauge_is_drawn_with_its_ranges(client, board, tank, daemon):  # noqa:
     assert 'value="24"' in page and "Add color range" in page
 
 
+def test_a_gauge_marks_the_setpoint_of_what_holds_it(client, board, tank, heat, daemon):  # noqa: F811
+    its = chosen(tank.measurements[0]) | {"minimum": 0, "maximum": 100}
+    of_heat = client.boards.add_widget(board.id, "gauge", "", its | {"setpoint_of": {"device": heat.id}})
+    daemon.values = {tank.measurements[0].id: value(now(), 21)}
+    # Nothing is held until it runs and has said its setpoint
+    assert "g-mark" not in part(client, of_heat)
+    daemon.values[next(one for one in heat.measurements if one.channel == 0).id] = value(now(), 24)
+    assert "g-mark" not in part(client, of_heat)
+    daemon.states = {heat.id: RUNNING, tank.id: RUNNING}
+    shown = part(client, of_heat)
+    assert "g-mark" in shown and "Setpoint</span> 24\u00a0°C" in shown and "setpoint 24\u00a0°C" in shown
+    # Another setpoint is news for it
+    assert heat.id in client.get(f"/dashboards/{board.id}").text
+    own = client.boards.add_widget(board.id, "gauge", "", its | {"setpoint": 30})
+    assert "Setpoint</span> 30\u00a0°C" in part(client, own)
+    # Only a Function that has one can be chosen
+    timer = client.devices.add("function", "timer")
+    with pytest.raises(InvalidOptions, match="setpoint_of"):
+        client.boards.add_widget(board.id, "gauge", "", its | {"setpoint_of": {"device": timer.id}})
+
+
 def test_a_gauge_shows_how_much_of_how_much(client, board, daemon):  # noqa: F811
     memory = client.devices.add("input", "system_memory")
     by = {one.channel: one for one in memory.measurements}

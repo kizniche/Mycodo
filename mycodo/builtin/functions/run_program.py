@@ -296,7 +296,8 @@ MODULE: FunctionModule = {
             "id": "freeze",
             "label": "Freeze",
             "help": "Stops its time. It stays at this step and day until it's resumed, and what goes by it goes on: a "
-            "temperature is held. To switch it all off, use Stop.",
+            "temperature is held. To switch it all off, use Stop. To take over a single heater, use "
+            "Hold, Set by hand or Pause of the PID that drives it.",
         },
         {
             "id": "stop",
