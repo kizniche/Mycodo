@@ -148,6 +148,21 @@ What happens if you don't get to it is up to you:
 
 A sensor can press **Done** for you. Beside each thing to do is a list that says **you say when it's done**. Select one of the [program's values](#several-values-in-one-program) there instead, such as a level switch, or a thermometer that has to be at least at 78 °C. As soon as it's due and the sensor says so, it's ticked off. The button stays, for the day the switch gets stuck. In Run a Program, select what measures that value.
 
+### Being told in time
+
+Being told that the hops are due is of little use if they're still in the freezer. Under **Reminders**, each thing to do has two times, both of them optional:
+
+- **Tell me before** sends word a few minutes ahead, so you can weigh the hops while the boil is still going. This looks ahead through the steps whose length is known, even into the next ones. It can't look past a step that waits for a measurement or for you, since nobody knows how long that will take. You're then told as soon as it can be known.
+- **Again until it's done, every** repeats it until you've pressed **Done**, 30 times at most.
+
+What you're told with is up to you, because a reminder runs Actions of Run a Program. For a message on your phone, add **Send a message** to the lists **Some time before there's something to do** and **When there's something to do**. In a noisy brewery, a lamp or a buzzer may be the better choice: any Output will do. Turn it on in **When there's something to do**, and off in **When nothing is left to do**.
+
+If you've entered the address of your Mycodo under [Notifications](notifications.md#a-message-from-a-function), tapping the message opens the page with the button **Done**.
+
+Above the buttons, the page of the Function and the [Program widget](dashboards.md#a-program-and-its-steps) show when **You're needed** next, and for what: "in 25 min: Add the aroma hops". That's how you know whether there's enough time to walk the dog. If there's a step in between whose length isn't known, it says "at the earliest".
+
+### When the time counts
+
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
 
 A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under **Goes by the run**.
@@ -195,6 +210,16 @@ These only reach what goes by the run and what its Actions switched. If you turn
 A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under **Starts on** is.
 
 The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for its other values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.
+
+## What happened in a run
+
+A brew that turned out well is worth repeating, and one that didn't is worth understanding. Run a Program keeps a log of every run. You'll find the newest ones under **Runs** on its page.
+
+Select one to see each step it went through: when it began, how long it was meant to last and how long it did, what ended it, and the lowest, average, and highest value of everything the run measured. Below each step is what happened in it, with the time. That includes what you ticked off and what you didn't, every value you set by hand, a freeze, and how long Mycodo was off.
+
+There's room for a **Note** as well, such as "Missed the mash temperature by 2 °C, next time heat the water to 74 °C".
+
+A run is over when the program has finished, when you begin another one, or when you deactivate the Function. The 50 newest are kept, which you can change under **Runs kept in the log**. Deleting a run only deletes its log and its note, not what was measured. If you delete the Function, its log is deleted with it.
 
 ## Several programs in step with each other
 

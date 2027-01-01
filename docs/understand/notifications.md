@@ -46,6 +46,10 @@ Added to an Input, it runs with every measurement that's stored. It can't yet be
 
 Two limits prevent a mistake from turning into hundreds of messages. **Shortest time between two messages** applies to each Action, and is 5 minutes by default. The maximum number per hour applies to all messages from Actions and modules together. When that number is reached, further ones aren't sent, and the log of the device says so. They're counted separately from messages about problems, so a chatty Function can't prevent you from hearing about a broken heater.
 
+What there is to do in a [program](methods.md#being-told-in-time) is an exception to both. You asked to be told in time, so these messages don't wait for the 5 minutes, and have a limit of their own: 60 in an hour.
+
+With **Address of this Mycodo** filled in, tapping a message in ntfy opens the page of the device it's about, and an email contains the link. Enter it the way you open Mycodo in your browser, such as `https://192.168.1.20`. An address like that only works while your phone is on the same network. It's part of the message, so the servers the message passes through can see it.
+
 ## When a message can't be sent
 
 If the internet connection is down, messages are kept, and sent within five minutes of its return. A message that arrives late says when it was from. After a day a message is given up, but not what it was about: as soon as one can be sent, you get a new message that says how the device is by then.
