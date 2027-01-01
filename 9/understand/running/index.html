@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/understand/running/">
       
       
-        <link rel="prev" href="../outputs/">
+        <link rel="prev" href="../rules/">
       
       
         <link rel="next" href="../dashboards/">
@@ -532,6 +532,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -643,6 +645,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Who decides about an output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rules
   
 
     
@@ -1636,7 +1666,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="when-a-function-fails">When a Function fails<a class="headerlink" href="#when-a-function-fails" title="Permanent link">&para;</a></h2>
 <p>If a run fails, the Function tries again within a minute. A request it made earlier isn't extended in the meantime, so a relay that was supposed to be on for 9 seconds isn't on for longer than that. If it fails twice in a row, all of its requests end, and its outputs go to their default state, or to whatever other Functions request.</p>
 <h2 id="when-you-stop-or-update-mycodo">When you stop or update Mycodo<a class="headerlink" href="#when-you-stop-or-update-mycodo" title="Permanent link">&para;</a></h2>
-<p>The Functions stop first, without switching anything. Each output is then set to the state selected under <strong>When Mycodo stops</strong>, which can be off, on, or left as it is. One that you hold off stays off. <a href="../updating/">What happens during an update</a> describes the rest.</p>
+<p>The Functions stop first, without switching anything. Each output is then set to the state selected under <strong>When Mycodo stops</strong>, which can be off, on, or left as it is. One that you hold off stays off, and so does one that a <a href="../rules/">Rule</a> keeps off. <a href="../updating/">What happens during an update</a> describes the rest.</p>
 <h2 id="when-mycodo-crashes">When Mycodo crashes<a class="headerlink" href="#when-mycodo-crashes" title="Permanent link">&para;</a></h2>
 <p>The operating system notices, sets the outputs in the same way as if you had stopped Mycodo, and starts it again after a few seconds. It also notices if Mycodo is still running but no longer responding.</p>
 <h2 id="during-a-power-outage">During a power outage<a class="headerlink" href="#during-a-power-outage" title="Permanent link">&para;</a></h2>
@@ -1681,7 +1711,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../outputs/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Who decides about an output">
+          <a href="../rules/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Rules">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1691,7 +1721,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
                 Previous
               </span>
               <div class="md-ellipsis">
-                Who decides about an output
+                Rules
               </div>
             </div>
           </a>

@@ -532,6 +532,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -723,6 +725,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Who decides about an output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rules
   
 
     
@@ -1520,6 +1550,14 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><a href="../../reference/functions/timer/">Timer</a>, with Actions</td>
 </tr>
 <tr>
+<td>Keep a pump off while the tank is empty, or run a fan for as long as the light is on</td>
+<td><a href="../../reference/functions/rule/">Rule</a>, explained under <a href="../rules/">Rules</a></td>
+</tr>
+<tr>
+<td>Get a message when something has been too warm for a while</td>
+<td><a href="../../reference/functions/rule/">Rule</a>, with an Action</td>
+</tr>
+<tr>
 <td>Do several things in sequence at the press of a button</td>
 <td><a href="../../reference/functions/run_actions/">Run Actions</a></td>
 </tr>
@@ -1529,9 +1567,9 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
-<p>There's a difference among these that's easy to overlook. Bang-Bang Control, PID, and Follow continuously maintain a state: they check it over and over, and correct whatever has changed. At Set Times, Timer, Run Actions, and Run a Program do something at a particular moment and are then finished until the next one. If your light could be controlled either way, choose the kind that maintains it. After a power outage at noon, a Follow Function turns the light back on because it's daytime, whereas an Action that ran at 6:00 won't run again until tomorrow.</p>
+<p>There's a difference among these that's easy to overlook. Bang-Bang Control, PID, and Follow continuously maintain a state: they check it over and over, and correct whatever has changed. So does a Rule with the outputs in its list. At Set Times, Timer, Run Actions, and Run a Program do something at a particular moment and are then finished until the next one. If your light could be controlled either way, choose the kind that maintains it. After a power outage at noon, a Follow Function turns the light back on because it's daytime, whereas an Action that ran at 6:00 won't run again until tomorrow.</p>
 <h2 id="actions">Actions<a class="headerlink" href="#actions" title="Permanent link">&para;</a></h2>
-<p>At Set Times, Timer, Run Actions, and Run a Program determine <em>when</em> something happens, and the Actions you add to them determine <em>what</em>. They run in order, each one waiting for the one before it to finish. To run two pumps with a pause in between, you'd add three Actions: turn on the first pump for 60 seconds, wait 300 seconds, and turn on the second pump for 60 seconds.</p>
+<p>At Set Times, Timer, Run Actions, Run a Program, and Rule determine <em>when</em> something happens, and the Actions you add to them determine <em>what</em>. They run in order, each one waiting for the one before it to finish. To run two pumps with a pause in between, you'd add three Actions: turn on the first pump for 60 seconds, wait 300 seconds, and turn on the second pump for 60 seconds.</p>
 <p>An Action is inactive when it's added, just like a device, so that it can't run before it's been configured. Activate each of the Actions, and then the Function they belong to.</p>
 <p>Inputs can have Actions as well, which run each time a measurement is stored.</p>
 <p>An Action doesn't have to switch anything. It can also write a line to the log or <a href="../notifications/#a-message-from-a-function">send you a message</a>.</p>
