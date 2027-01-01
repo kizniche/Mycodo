@@ -16,6 +16,7 @@ An Input acquires measurements and stores them. It usually reads a sensor, but i
 | What you have | Input |
 | --- | --- |
 | A sensor that's wired to the computer, for example over I2C | The one with the sensor's name, such as [HTU21D](../reference/inputs/htu21d.md) |
+| A pH, conductivity or PT1000 probe on a board of Atlas Scientific | [Atlas pH](../reference/inputs/atlas_ph.md), [Atlas EC](../reference/inputs/atlas_ec.md), [Atlas PT-1000](../reference/inputs/atlas_pt1000.md) |
 | A DS18B20 or a relative of it, on a 1-Wire bus | [DS18B20](../reference/inputs/ds18b20.md) |
 | A sensor that gives a voltage, such as many for soil moisture or pressure | [ADS1115](../reference/inputs/ads1115.md), a converter that the sensor is connected to. What the voltage stands for is set with [rescaling](measurements.md#rescaling) |
 | A switch, a door contact, or a float switch on a pin | [GPIO pin: switch](../reference/inputs/gpio_switch.md) |
@@ -24,7 +25,7 @@ An Input acquires measurements and stores them. It usually reads a sensor, but i
 | A LoRaWAN node on The Things Network | [The Things Network: values of a device](../reference/inputs/ttn_storage.md) |
 | Nothing yet, or you want to keep an eye on the computer | The [System Measurements](../blueprints/system-measurements.md) Blueprint, which adds the Inputs for it together with a dashboard |
 
-The Inputs for the DS18B20, the SHT3x, the SCD4x and the ADS1115 are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, [tell us](https://github.com/kizniche/Mycodo/issues) whether it works, and above all if it doesn't.
+The Inputs for the DS18B20, the SHT3x, the SCD4x, the ADS1115 and the boards of Atlas Scientific are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, [tell us](https://github.com/kizniche/Mycodo/issues) whether it works, and above all if it doesn't.
 
 If your sensor isn't among them, it takes a [module](../develop/modules.md), which is a file that describes how the sensor is read.
 

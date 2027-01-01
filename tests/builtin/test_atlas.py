@@ -2,7 +2,7 @@
 
 import pytest
 
-from mycodo.builtin.inputs import _atlas, atlas_ph
+from mycodo.builtin.inputs import _atlas, atlas_ec, atlas_ph, atlas_pt1000
 from mycodo.module import ModuleError, NoAnswer, SetupError
 from mycodo.module.testing import FakeContext, create
 
@@ -128,3 +128,57 @@ def test_another_address():
     assert board.written == [b"I2C,100"]
     with pytest.raises(ModuleError, match="from 0x08 to 0x77"):
         module.set_i2c_address("0x7F")
+
+
+def an_ec(recorded, on):
+    context = FakeContext(measurements=dict.fromkeys(recorded))
+    board = context.bus.device(0x64)
+    changes = len(set(recorded) ^ {atlas_ec.VALUES.index(name) for name in on})
+    board.replies = [says("?i,EC,2.16"), says(",".join(["?,O", *on])), *[says()] * changes]
+    module = create(atlas_ec.AtlasEC, {}, context)
+    module.setup()
+    return board, module
+
+
+def test_the_ec_board_gives_the_recorded_values():
+    board, module = an_ec([0, 1, 2, 3], ["EC"])
+    assert board.written == [b"i", b"O,?", b"O,TDS,1", b"O,S,1", b"O,SG,1"]
+    board.replies = [says("1413,763,0.70,1.000")]
+    assert module.measure() == {0: 1413.0, 1: 763.0, 2: 0.7, 3: 1.0}
+    # One that isn't recorded is turned off, so that each value is taken for what it is
+    board, module = an_ec([0, 2], ["EC", "TDS", "S"])
+    assert board.written[2:] == [b"O,TDS,0"]
+    board.replies = [says("1413,0.70")]
+    assert module.measure() == {0: 1413.0, 2: 0.7}
+    for answer in ("no output", "1413", "1413,763,0.70"):
+        board.replies = [says(answer)]
+        with pytest.raises(ModuleError, match="not with 2 values"):
+            module.measure()
+
+
+def test_the_ec_board_is_calibrated():
+    board, module = an_ec([0], ["EC"])
+    board.written.clear()
+    for command, values in (("dry", []), ("single", [84]), ("low", [12880]), ("high", [1234567.5])):
+        board.replies = [says(), says("?CAL,2")]
+        assert getattr(module, f"{command}_calibrate")(*values) == "Calibrated at 2 points"
+    assert [sent for sent in board.written if sent != b"Cal,?"] == [
+        *[b"Cal,dry", b"Cal,84"],
+        *[b"Cal,low,12880", b"Cal,high,1234567.5"],
+    ]
+
+
+def test_the_pt1000():
+    context = FakeContext()
+    board = context.bus.device(0x66)
+    board.replies = [says("?i,RTD,2.01"), says()]
+    module = create(atlas_pt1000.AtlasPT1000, {}, context)
+    module.setup()
+    assert board.written == [b"i", b"S,c"]
+    board.replies = [says("25.104"), says("-1023.000")]
+    assert module.measure() == {0: 25.104}
+    with pytest.raises(ModuleError, match="no probe"):
+        module.measure()
+    board.replies = [says(), says("?Cal,1"), says(), says("?Cal,0")]
+    assert module.calibrate_temp(99.5) == "Calibrated" and module.calibrate_temp_clear() == "Not calibrated"
+    assert board.written[-4:] == [b"Cal,99.50", b"Cal,?", b"Cal,clear", b"Cal,?"]
