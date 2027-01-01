@@ -8,7 +8,7 @@ from mycodo import methods as calc
 from mycodo.module import uptime
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.options import Chosen
-from mycodo.services import DeviceService, MethodService, ServiceError, waiting
+from mycodo.services import DeviceService, InUse, MethodService, ServiceError, waiting
 from mycodo.services.methods import InvalidMethod
 from mycodo.services.places import Ran, after_off
 
@@ -169,8 +169,9 @@ def test_a_controller_has_to_hold_it_closer_than_the_step_allows(devices, method
     devices.update(heater.id, options=heats(kettle, run, below=0.4))
     beside = {"in_step": [{"program": {"method": mash.id}}]}
     options = {"program": {"method": other.id}, "measurement": kettle[0]}
-    devices.update(run.id, options=options | beside)
+    devices.update(run.id, options=options)
     assert devices.get(heater.id).options["setpoint_program"] == {"method": other.id}
+    devices.update(run.id, options=options | beside)
     # It holds one that's in step with the run's own: how close that comes is no matter of the run's steps
     given = heats(kettle, run, below=3.0, setpoint_program={"method": mash.id})
     assert devices.update(heater.id, options=given).options["setpoint_program"] == {"method": mash.id}
@@ -571,6 +572,28 @@ def test_all_that_goes_by_a_run_goes_along_with_another_program(database, regist
             change(run.id, {"program": {"method": to.id}})
         assert [devices.get(one.id).options["setpoint_program"] for one in readers] == [{"method": to.id}] * 3
         assert sorted(looked) == ["Its 1", "Its 2", "Its 3"]
+
+
+def test_what_goes_by_a_run_keeps_its_program_while_the_run_has_it(devices, methods, kettle):
+    first, second, third = (plain(methods, name) for name in ("First", "Second", "Third"))
+
+    def has(own, *beside):
+        listed = [{"program": {"method": one.id}} for one in beside]
+        devices.update(run.id, options={"program": {"method": own.id}, "in_step": listed})
+        return [devices.get(one.id).options["setpoint_program"]["method"] for one in readers]
+
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    devices.update(run.id, options=run.options | {"in_step": [{"program": {"method": second.id}}]})
+    readers = [
+        devices.add("function", "bang_bang", options=heats(kettle, run, setpoint_program={"method": one.id}))
+        for one in (first, second)
+    ]
+    # The two are exchanged, and then the one it runs is another
+    assert has(second, first) == [first.id, second.id]
+    assert has(third, first) == [first.id, third.id]
+    # Deleted only when nothing has it any more
+    with pytest.raises(InUse):
+        methods.delete(first.id)
 
 
 def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, methods, kettle):

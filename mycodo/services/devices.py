@@ -1944,11 +1944,10 @@ class DeviceService:
                 continue
             options = copy.deepcopy(reader.options or {})
             for path, its in option_tools.goes_by(reads.options, options, run.id).items():
-                if its == has:
+                if its in there:
+                    # Its own or one in step, also when those two were exchanged
                     continue
                 if its and its != had:
-                    if its in there:
-                        continue
                     said = f"{reader.name} goes by one of the programs that were in step with this, and isn't any more"
                     raise InvalidOptions({IN_STEP: said})
                 if isinstance(before, methods.Program) and isinstance(after, methods.Program) and its:
