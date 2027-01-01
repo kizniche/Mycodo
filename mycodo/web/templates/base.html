@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Mycodo{% endblock %}</title>
+  <title>{% if title_front %}{{ title_front }} · {% endif %}{% block title %}Mycodo{% endblock %}</title>
   {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow.
      An answer that's an error is never put into a page: what was there stays until the next good one. #}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>

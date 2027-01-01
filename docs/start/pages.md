@@ -12,6 +12,8 @@ The web interface has a menu at the side, which on a phone is opened with the bu
 | **Notifications** | Messages to your phone or by email when a device has a problem. [More](../understand/notifications.md) |
 | **System** | The state of Mycodo and of the computer it runs on. |
 
+If you have more than one Mycodo, their tabs in the browser look the same. Under **Title of the browser tab** on the **System** page you can have each title begin with the name of the computer or one you choose, such as "Greenhouse · Overview".
+
 After you log in, the first dashboard opens, or the **Overview** as long as there are no dashboards. You can choose another one on the page of your account.
 
 The top right shows whether the daemon is running, which is the part of Mycodo that measures and regulates, and your username. Open the menu under your username to change the theme, the spacing, and the position of the menu, or to go to **Your account**.
