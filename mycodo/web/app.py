@@ -535,9 +535,9 @@ def create_app(
     runs = RunLog(database)
     run_pages.add_pages(app, site, runs, past_values)
     setups = SetupService(
-        database, registry, blueprints or Blueprints.with_builtin(config.blueprints), devices, dashboards
+        database, registry, blueprints or Blueprints.with_builtin(config.blueprints), devices, dashboards, methods
     )
-    maker = BlueprintMaker(registry, devices, dashboards)
+    maker = BlueprintMaker(registry, devices, dashboards, methods)
     blueprint_file_pages.add_pages(app, site, setups, maker)
     blueprint_pages.add_pages(app, site, setups)
     notification_pages.add_pages(app, site, site.notifications)

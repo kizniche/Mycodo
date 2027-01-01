@@ -439,6 +439,36 @@ def build(
     )
 
 
+def set_of(type: str, settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Those of a method's settings that aren't what they are at first."""
+    begins = _SETTINGS[type]().model_dump(mode="json")
+    found = {name: value for name, value in settings.items() if name != "laid" and value != begins.get(name)}
+    if found.get("others"):
+        found["others"] = [_but_defaults(OtherStored, one) for one in found["others"]]
+    return found
+
+
+def set_of_row(type: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """The same for a step or point. Its value is always there. Its tasks come without their IDs: each gets its own."""
+    found = _but_defaults(_ROWS[type], row)
+    if found.get("does") == Does.FOLLOW.value:
+        found.pop("value", None)
+    else:
+        found["value"] = row.get("value")
+    if found.get("tasks"):
+        found["tasks"] = [_but_defaults(TaskStored, {**one, "id": ""}) for one in found["tasks"]]
+    return found
+
+
+def _but_defaults(model: type[_Stored], given: Mapping[str, Any]) -> dict[str, Any]:
+    begins = {name: one.get_default(call_default_factory=True) for name, one in model.model_fields.items()}
+    return {name: value for name, value in given.items() if name not in begins or value != _as_json(begins[name])}
+
+
+def _as_json(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, datetime.time) else value
+
+
 def _held(method: methods.Method) -> list[str]:
     """The IDs of the methods one holds itself: laid over it, and the schedules its steps follow."""
     held = [entry.method for entry in method.laid]

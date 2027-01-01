@@ -21,6 +21,14 @@
     {% include "partials/blueprint_pieces.html" %}
   </tbody></table>
 </section>
+{% if methods %}
+<section class="card flush">
+  <h2 class="padded">{{ _("Programs and schedules") }}</h2>
+  <table class="list"><tbody>
+    {% for one in methods %}<tr><td><a href="{{ one.href }}">{{ one.name }}</a><div class="muted small">{{ _("Program") if one.type == "program" else _("Schedule") }} · {{ one.summary }}</div></td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
 {% if equipment %}
 <section class="card flush">
   <div class="padded">

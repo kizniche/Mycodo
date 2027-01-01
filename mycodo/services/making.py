@@ -1,7 +1,7 @@
 """Making a Blueprint from what there is: the text of its file, and what isn't in it.
 
 It's for giving to others, so what's somebody's own stays out: passwords and keys, Python code, pins, buses and
-addresses, where they live, and methods. What's connected to something can be asked for in its place, so whoever uses
+addresses, and where they live. What's connected to something can be asked for in its place, so whoever uses
 the file picks what they have. Every text that a user typed and that is in the file is named, to be looked at before
 it's given away.
 """
@@ -16,7 +16,7 @@ from mycodo import __version__
 from mycodo.db import DeviceKind
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
-from mycodo.registry.blueprints import ADDRESS, EQUIPMENT
+from mycodo.registry.blueprints import ADDRESS, EQUIPMENT, METHOD, ROWS_OF
 from mycodo.registry.check import MODULE_ID
 from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
 from mycodo.services.devices import (
@@ -33,12 +33,13 @@ from mycodo.services.devices import (
     sends_again,
     state_of,
 )
+from mycodo.services.methods import MethodInfo, MethodService, set_of, set_of_row
 from mycodo.widgets import COLUMNS, WIDGETS
 
 # Options that say where on this computer something is connected
 CONNECTED = {"gpio_pin", "i2c", "spi", "uart", "bluetooth"}
 # Those whose value is of one computer, or nobody else's business
-OWN = {"secret", "code", "method"} | CONNECTED
+OWN = {"secret", "code"} | CONNECTED
 # And options that are, by their ID
 PLACE = {"latitude", "longitude"}
 TEXTS = {"text", "multiline_text"}
@@ -69,8 +70,10 @@ def asked_for(module: LoadedModule | None, kind: str) -> bool:
 
 
 class BlueprintMaker:
-    def __init__(self, registry: Registry, devices: DeviceService, dashboards: DashboardService) -> None:
-        self._registry, self._devices, self._dashboards = registry, devices, dashboards
+    def __init__(
+        self, registry: Registry, devices: DeviceService, dashboards: DashboardService, methods: MethodService
+    ) -> None:
+        self._registry, self._devices, self._dashboards, self._methods = registry, devices, dashboards, methods
 
     def dashboards(self) -> list[DashboardInfo]:
         """Those that can be in a Blueprint."""
@@ -110,7 +113,7 @@ class BlueprintMaker:
             raise NotFound(f"There's no device {min(unknown)}")
         if asked is None:
             asked = [one.id for one in every if asked_for(self._registry.find(one.kind, one.module), one.kind)]
-        return _Making(self._registry, every, set(devices), set(asked), boards).made(
+        return _Making(self._registry, every, set(devices), set(asked), boards, self._methods.all()).made(
             name.strip(), description.strip(), author.strip()
         )
 
@@ -127,8 +130,12 @@ class _Making:
         chosen: set[str],
         asked: set[str],
         boards: Sequence[DashboardInfo],
+        methods: Sequence[MethodInfo],
     ) -> None:
         self._registry, self._boards = registry, boards
+        self._methods = {one.id: one for one in methods}
+        # Those that something in the file goes by, each as it's written there
+        self._with: dict[str, dict[str, Any]] = {}
         self._devices = {one.id: one for one in every}
         asked = {one.id for one in every if one.id in asked and one.kind in EQUIPMENT.values()}
         chosen |= {one.id for one in every if one.parent_id in chosen}
@@ -160,6 +167,7 @@ class _Making:
         shown = [one for one in shown if one["widgets" if "widgets" in one else "rows"]]
         if self._questions:
             found["questions"] = list(self._questions.values())
+        add += self._with.values()
         if add:
             found["add"] = add
         if len(shown) == 1:
@@ -333,6 +341,8 @@ class _Making:
 
     def _refer(self, target: str, id: str, option: Mapping[str, Any]) -> dict[str, str]:
         """What names another device in the file: that one, or a question for it."""
+        if target == METHOD:
+            return {METHOD: self._method(id)}
         if target == "device":
             if id not in self._names:
                 raise _NotThere
@@ -355,6 +365,41 @@ class _Making:
             # What a Function works out can't be asked for: it's of that one only
             raise _NotThere
         return {"answer": self._ask(target, device, part)}
+
+    def _method(self, id: str) -> str:
+        """What a method is called in the file, which has it from then on."""
+        method = self._methods.get(id)
+        if method is None or method.fault:
+            raise _NotThere
+        if id not in self._with:
+            self._names[id] = self._called(method.name)
+            # Before the one it holds: that's found by this
+            found = self._with[id] = {"as": self._names[id], METHOD: method.type, "name": self._own_text(method.name)}
+            if options := set_of(method.type, method.settings):
+                found["options"] = options
+                for other in options.get("others", ()):
+                    self._own_text(other["name"])
+            found[ROWS_OF[method.type]] = [self._row(method, row.options) for row in method.rows]
+            if method.laid:
+                self._say(f"What's laid over {method.name}")
+        return self._names[id]
+
+    def _row(self, method: MethodInfo, options: Mapping[str, Any]) -> dict[str, Any]:
+        found = set_of_row(method.type, options)
+        if found.get("schedule"):
+            found["schedule"] = {METHOD: self._method(str(found["schedule"]))}
+        if found.get("name"):
+            self._own_text(found["name"])
+        kept = []
+        for task in found.get("tasks", ()):
+            if ADDRESS.search(task.get("text", "")):
+                self._say(f"Something to do in {method.name}: there's an address in it")
+            else:
+                self._own_text(task.get("text", ""))
+                kept.append(task)
+        if "tasks" in found:
+            found["tasks"] = kept
+        return {name: _whole(one) if isinstance(one, float) else one for name, one in found.items()}
 
     def _number(self, device: DeviceInfo, part: ChannelInfo | MeasurementInfo) -> int | None:
         if isinstance(part, ChannelInfo):

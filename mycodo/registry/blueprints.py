@@ -40,6 +40,11 @@ QUESTIONS = frozenset({
 # And those of them that ask for a piece of equipment, which can be a new device: by its kind
 EQUIPMENT = {"measurement": DeviceKind.INPUT, "channel": DeviceKind.OUTPUT}
 KINDS = tuple(DeviceKind)
+# And what's no device: a method, by its type, and what its points or steps are called in the file
+METHOD = "method"
+ROWS_OF = {"program": "steps", "schedule": "points"}
+# The answers that can be added up
+NUMBERS = {"integer", "number", "duration", "measurement_value"}
 WIDTH_MOST, HEIGHT_MOST = COLUMNS, 200
 _FILE = {"id", "name", "version", "author", "link", "requires_mycodo", "description", "guide", "needs", "questions"}
 _PART = {"id", "name", "description", "questions", "add", "dashboard", "chosen"}
@@ -47,6 +52,7 @@ _ITEM = {
     "as", *KINDS, "name", "about", "period", "options", "channels", "measurements", "optional", "try", "if", "in",
     "list",
 }  # fmt: skip
+_METHOD = {"as", METHOD, "name", "about", "options", "optional", "if", *ROWS_OF.values()}
 # What can be set of a channel and of a measurement of a device
 CHANNEL_FIELDS, MEASUREMENT_FIELDS = {"name", "options", "settings"}, {"name", "enabled"}
 _WIDGET = {"kind", "name", "options", "if", "phone"}
@@ -82,7 +88,8 @@ class Item:
     # Whether the user can leave it out, and whether it can be tried before it's added
     optional: bool
     tried: bool
-    only_if: Mapping[str, Any] | None
+    # A condition, or a list of them that all have to be met
+    only_if: Any
     # For an Action: the item it's an Action of, and the list there
     parent: str
     action_list: str
@@ -92,13 +99,29 @@ class Item:
 
 
 @dataclass(frozen=True, slots=True)
+class MethodItem:
+    """A method that a Blueprint adds."""
+
+    name: str
+    # program or schedule
+    type: str
+    title: str
+    about: str
+    # Its settings, and its steps or points
+    options: Mapping[str, Any]
+    rows: tuple[Mapping[str, Any], ...]
+    optional: bool
+    only_if: Any
+
+
+@dataclass(frozen=True, slots=True)
 class BlueprintWidget:
     kind: str
     name: str
     # Its share of the row
     width: int
     options: Mapping[str, Any]
-    only_if: Mapping[str, Any] | None
+    only_if: Any
     # Where it is, in a dashboard that isn't made of rows: column, row, width, height
     place: tuple[int, int, int, int] | None = None
     # What's its own on a phone: position (from 1), height and hidden
@@ -128,6 +151,7 @@ class Part:
     rows: tuple[Row, ...]
     # In place of rows: widgets that each have a place
     placed: tuple[BlueprintWidget, ...] = ()
+    methods: tuple[MethodItem, ...] = ()
 
     @property
     def widgets(self) -> list[BlueprintWidget]:
@@ -153,6 +177,7 @@ class Blueprint:
     source: str = "builtin"
     path: Path | None = None
     declaration: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    methods: tuple[MethodItem, ...] = ()
 
     @property
     def has_parts(self) -> bool:
@@ -170,6 +195,11 @@ class Blueprint:
         """What these parts add, each with the part it's of: "" for what's there for all."""
         own = [(part.id, one) for part in self.parts if part.id in parts for one in part.items]
         return [*(("", one) for one in self.items), *own]
+
+    def methods_of(self, parts: Sequence[str]) -> list[tuple[str, MethodItem]]:
+        """The methods these parts add, each with the part it's of: "" for what's there for all."""
+        own = [(part.id, one) for part in self.parts if part.id in parts for one in part.methods]
+        return [*(("", one) for one in self.methods), *own]
 
     @property
     def modules(self) -> list[tuple[str, str]]:
@@ -551,17 +581,24 @@ class _Check:
                 continue
             if name in self._items or name in self._questions:
                 self._wrong(f"{here}.as", f"Something else is called {name} already")
-            kinds = [kind for kind in KINDS if kind in item]
+            kinds = [kind for kind in (*KINDS, METHOD) if kind in item]
             if len(kinds) != 1 or not isinstance(item[kinds[0]], str):
                 self._wrong(here, "Say which module it is, such as 'input': 'system_temperature'")
+                continue
+            if kinds[0] == METHOD and item[METHOD] not in ROWS_OF:
+                self._wrong(f"{here}.{METHOD}", "A method is a 'program' or a 'schedule'")
                 continue
             self._items[name], self._where[name] = kinds[0], where
             yield here, item
 
     def _item(self, item: Mapping[str, Any], where: str) -> None:
-        self._known(item, f"{where}.", _ITEM)
         self._item_now = item["as"]
         self._needs[self._item_now] = set()
+        if METHOD in item:
+            self._method(item, where)
+            self._item_now = ""
+            return
+        self._known(item, f"{where}.", _ITEM)
         for name in ("name", "about", "in", "list"):
             self._text(item, name, f"{where}.{name}")
         for name in ("optional", "try"):
@@ -588,6 +625,24 @@ class _Check:
         if kind == DeviceKind.ACTION and ("channels" in item or "measurements" in item):
             self._wrong(where, "An Action has no channels or measurements")
         self._item_now = ""
+
+    def _method(self, item: Mapping[str, Any], where: str) -> None:
+        """A program or a schedule. Whether its settings and steps can be like that is known when it's added."""
+        rows = ROWS_OF[item[METHOD]]
+        self._known(item, f"{where}.", _METHOD - set(ROWS_OF.values()) | {rows})
+        for name in ("name", "about"):
+            self._text(item, name, f"{where}.{name}")
+        self._flag(item, "optional", f"{where}.optional")
+        self._condition(item.get("if"), f"{where}.if")
+        self._options(item.get("options", {}), f"{where}.options")
+        listed = item.get(rows)
+        if not isinstance(listed, list) or not listed or not all(isinstance(one, Mapping) for one in listed):
+            self._wrong(f"{where}.{rows}", f"{rows} is a list of dicts, one for each")
+            return
+        for index, row in enumerate(listed):
+            here = f"{where}.{rows}[{index}]"
+            self._condition(row.get("if"), f"{here}.if")
+            self._options({name: one for name, one in row.items() if name != "if"}, here)
 
     def _of_channels(self, given: Any, where: str, names: set[str]) -> None:
         """What's set of the channels of a device. Whether it can be is known when it's added."""
@@ -696,14 +751,25 @@ class _Check:
     def _condition(self, condition: Any, where: str) -> None:
         if condition is None:
             return
-        if not isinstance(condition, Mapping) or set(condition) not in ({"answer", "equals"}, {"answer", "in"}):
-            self._wrong(where, "This is {'answer': id, 'equals': value} or {'answer': id, 'in': [values]}")
+        if isinstance(condition, list):
+            for index, one in enumerate(condition):
+                self._condition({} if one is None or isinstance(one, list) else one, f"{where}[{index}]")
+            return
+        known = ({"answer", "equals"}, {"answer", "in"}, {"answer", "given"})
+        if not isinstance(condition, Mapping) or set(condition) not in known:
+            self._wrong(
+                where,
+                "This is {'answer': id, 'equals': value}, {'answer': id, 'in': [values]} or {'answer': id, 'given': "
+                "True}, or a list of them that all have to be met",
+            )
         elif condition["answer"] not in self._questions:
             self._wrong(where, f"There's no question {condition['answer']!r}")
         elif self._where.get(condition["answer"], "") not in ("", self._now):
             self._in_reach(condition["answer"], where)
         elif not isinstance(condition.get("in", []), list):
             self._wrong(where, "'in' is a list of values")
+        elif not isinstance(condition.get("given", True), bool):
+            self._wrong(where, "'given' is True if it has to be answered, and False if it must not be")
 
     def _answer(self, value: Mapping[str, Any], where: str, types: set[str] | None = None) -> None:
         question = self._questions.get(str(value.get("answer")))
@@ -711,6 +777,8 @@ class _Check:
             self._wrong(where, "This is {'answer': the id of a question}")
         elif types is not None and question.get("type") not in types:
             self._wrong(where, f"The question {question['id']} is of another type: {question.get('type')}")
+        elif question.get("type") in EQUIPMENT and self._items.get(self._item_now) == METHOD:
+            self._wrong(where, "A method names no equipment: what goes by it does")
         else:
             self._in_reach(str(value["answer"]), where)
 
@@ -726,6 +794,8 @@ class _Check:
             elif isinstance(value, Mapping):
                 if "answer" in value:
                     self._answer(value, here)
+                elif set(value) == {"sum"}:
+                    self._sum(value["sum"], here)
                 elif set(value) == {"state"}:
                     self._state(value["state"], here)
                 elif (reference := referred(value)) is not None:
@@ -733,9 +803,24 @@ class _Check:
                 else:
                     waiting += [(f"{here}.{name}", one) for name, one in value.items()]
             elif isinstance(value, list | tuple):
-                waiting += [(f"{here}.{index}", one) for index, one in enumerate(value)]
+                for index, one in enumerate(value):
+                    if isinstance(one, Mapping) and "if" in one:
+                        self._condition(one["if"], f"{here}.{index}.if")
+                        one = {name: each for name, each in one.items() if name != "if"}
+                    waiting.append((f"{here}.{index}", one))
             elif value is not None and not isinstance(value, str | int | float):
                 self._wrong(here, "This is text, a number, True, False, None, a list or a dict")
+
+    def _sum(self, values: Any, where: str) -> None:
+        """The one calculation there is: numbers and answers that are added up."""
+        if not isinstance(values, list) or not values:
+            self._wrong(where, "This is {'sum': [...]}, a list of numbers and answers")
+            return
+        for index, one in enumerate(values):
+            if isinstance(one, Mapping):
+                self._answer(one, f"{where}.{index}", NUMBERS)
+            elif isinstance(one, bool) or not isinstance(one, int | float):
+                self._wrong(f"{where}.{index}", "This is a number, or {'answer': the id of a question}")
 
     def _state(self, name: Any, where: str) -> None:
         """What an Output's channel is at: of one that's asked for, or of an Output of this file."""
@@ -752,8 +837,13 @@ class _Check:
         kind = self._items.get(item)
         if kind is None:
             self._wrong(where, f"Nothing in this file is called {item!r}")
-        elif (target == "device") == bool(dot) or (dot and not _CHANNEL.fullmatch(channel)):
-            shown = "heat" if target == "device" else "heat.0, with the number of its channel"
+        elif self._items.get(self._item_now) == METHOD and target != METHOD:
+            self._wrong(where, "A method names no device: what goes by it does")
+        elif (target == METHOD) != (kind == METHOD):
+            called = "a method" if kind == METHOD else "a device"
+            self._wrong(where, f"{item} is {called} of this file, and this has to be {_A[target]}")
+        elif (target in ("device", METHOD)) == bool(dot) or (dot and not _CHANNEL.fullmatch(channel)):
+            shown = "heat" if target in ("device", METHOD) else "heat.0, with the number of its channel"
             self._wrong(where, f"A {target} is named as {shown}")
         elif target == "channel" and kind != DeviceKind.OUTPUT:
             self._wrong(where, f"{item} isn't an Output, so it has no channel to switch")
@@ -763,12 +853,20 @@ class _Check:
                 self._needs[self._item_now].add(item)
 
 
+_A = {
+    "device": "a device",
+    "channel": "a channel of an Output",
+    "measurement": "a measurement of a device",
+    METHOD: "a method",
+}
+
+
 def referred(value: Any) -> tuple[str, str] | None:
     """What a value in a Blueprint's options names of the same file: ("measurement", "heat.0"). None for the rest."""
     if not isinstance(value, Mapping) or len(value) != 1:
         return None
     ((target, name),) = value.items()
-    return (target, name) if target in REFERENCES and target != "method" and isinstance(name, str) else None
+    return (target, name) if target in REFERENCES and isinstance(name, str) else None
 
 
 def _whole(value: Any, most: int) -> bool:
@@ -796,7 +894,8 @@ def _made(found: Mapping[str, Any], source: str, path: Path | None) -> Blueprint
         guide=tuple(found.get("guide", ())),
         needs=found.get("needs", ""),
         questions=tuple(questions),
-        items=tuple(_item_of(one) for one in found.get("add", ())) if parts is not None else (),
+        items=_items_of(found) if parts is not None else (),
+        methods=_methods_of(found) if parts is not None else (),
         parts=made,
         source=source,
         path=path,
@@ -812,7 +911,8 @@ def _part_of(part: Mapping[str, Any]) -> Part:
         description=part.get("description", ""),
         chosen=part.get("chosen", True),
         questions=tuple(MappingProxyType(dict(one)) for one in part.get("questions", ())),
-        items=tuple(_item_of(one) for one in part.get("add", ())),
+        items=_items_of(part),
+        methods=_methods_of(part),
         dashboard=dashboard.get("name", ""),
         rows=tuple(
             Row(
@@ -843,6 +943,27 @@ def _part_of(part: Mapping[str, Any]) -> Part:
             )
             for one in dashboard.get("widgets", ())
         ),
+    )
+
+
+def _items_of(holder: Mapping[str, Any]) -> tuple[Item, ...]:
+    return tuple(_item_of(one) for one in holder.get("add", ()) if METHOD not in one)
+
+
+def _methods_of(holder: Mapping[str, Any]) -> tuple[MethodItem, ...]:
+    return tuple(
+        MethodItem(
+            name=one["as"],
+            type=one[METHOD],
+            title=one.get("name", ""),
+            about=one.get("about", ""),
+            options=one.get("options", {}),
+            rows=tuple(one[ROWS_OF[one[METHOD]]]),
+            optional=one.get("optional", False),
+            only_if=one.get("if"),
+        )
+        for one in holder.get("add", ())
+        if METHOD in one
     )
 
 

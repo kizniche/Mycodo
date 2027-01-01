@@ -15,7 +15,7 @@ import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -24,7 +24,17 @@ from mycodo.db import Database, DeviceKind, Setup, SetupFile, SetupPiece
 from mycodo.db.base import utcnow
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
-from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Part, Row, referred
+from mycodo.registry.blueprints import (
+    EQUIPMENT,
+    Blueprint,
+    Blueprints,
+    BlueprintWidget,
+    Item,
+    MethodItem,
+    Part,
+    Row,
+    referred,
+)
 from mycodo.registry.options import REFERENCES
 from mycodo.services import refill
 from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
@@ -42,6 +52,7 @@ from mycodo.services.devices import (
     measured_on,
     state_of,
 )
+from mycodo.services.methods import MethodInfo, MethodService
 from mycodo.widgets import COLUMNS, WIDGETS
 
 # What becomes of something a Blueprint would add
@@ -49,6 +60,10 @@ ADD, USE, OUT, THERE = "add", "use", "leave_out", "there"
 # The order they're activated in: what's read and switched is there before what does it
 ACTIVATED = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.ACTION, DeviceKind.FUNCTION)
 SETUPS_MOST = 200
+
+# What's there by now of a plan, by its name in the file
+Made = Mapping[str, DeviceInfo | MethodInfo]
+_ItemT = TypeVar("_ItemT", Item, MethodItem)
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +79,7 @@ class CantAdd(ServiceError):
 
 @dataclass(frozen=True, slots=True)
 class PieceInfo:
-    """A device or a dashboard of a setup."""
+    """A device, a dashboard or a method of a setup."""
 
     part: str
     name: str
@@ -72,6 +87,7 @@ class PieceInfo:
     dashboard_id: str | None
     # False for a device that was there before
     added: bool
+    method_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +170,31 @@ class Planned:
         return self.take != OUT and not self.problem
 
 
+@dataclass
+class PlannedMethod:
+    """One method of a plan."""
+
+    name: str
+    part: str
+    # program or schedule
+    type: str
+    title: str
+    about: str = ""
+    take: str = ADD
+    why: str = ""
+    problem: str = ""
+    optional: bool = False
+    # Its settings, and its steps or points
+    settings: dict[str, Any] = field(default_factory=dict)
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    # As it's stored: the one that's there, or what it was when it was looked at
+    method: MethodInfo | None = None
+
+    @property
+    def is_there(self) -> bool:
+        return self.take != OUT and not self.problem
+
+
 @dataclass(frozen=True, slots=True)
 class PlannedWidget:
     kind: str
@@ -217,6 +258,7 @@ class Plan:
     questions: list[Mapping[str, Any]]
     answers: dict[str, Any]
     devices: list[Planned] = field(default_factory=list)
+    methods: list[PlannedMethod] = field(default_factory=list)
     dashboards: list[PlannedDashboard] = field(default_factory=list)
     # What's wrong with an answer, by the question. And with all of it
     errors: dict[str, str] = field(default_factory=dict)
@@ -226,7 +268,8 @@ class Plan:
 
     @property
     def problems(self) -> dict[str, str]:
-        found = {one.name: f"{one.title}: {one.problem}" for one in self.devices if one.problem}
+        every: list[PlannedMethod | Planned] = [*self.methods, *self.devices]
+        found = {one.name: f"{one.title}: {one.problem}" for one in every if one.problem}
         labels = {str(one["id"]): str(one.get("label", one["id"])) for one in self.questions}
         found |= {name: f"{labels.get(name, name)}: {wrong}" for name, wrong in self.errors.items()}
         return found | ({"": self.problem} if self.problem else {})
@@ -246,6 +289,9 @@ class Going:
     staying: tuple[DeviceInfo, ...]
     # What else uses what goes
     uses: tuple[Use, ...]
+    # Its methods, and those of them that stay as something else goes by them: each as its ID and its name
+    methods: tuple[tuple[str, str], ...] = ()
+    methods_staying: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,9 +342,11 @@ class SetupService:
         blueprints: Blueprints,
         devices: DeviceService,
         dashboards: DashboardService,
+        methods: MethodService | None = None,
     ) -> None:
         self._database, self._registry, self.blueprints = database, registry, blueprints
         self._devices, self._dashboards = devices, dashboards
+        self._methods = methods or MethodService(database, registry)
 
     # What there is
 
@@ -660,9 +708,22 @@ class SetupService:
 
         :param info: the setup it's for. None: it's only looked at
         """
-        made = {one.name: one.device for one in plan.devices if one.device is not None}
-        titles = {one.name: one.title for one in plan.devices}
+        made: dict[str, DeviceInfo | MethodInfo] = {
+            one.name: one.device for one in plan.devices if one.device is not None
+        }
+        titles = {one.name: one.title for one in plan.methods} | {one.name: one.title for one in plan.devices}
         group = self._group_for(plan, info)
+        # Before the devices, which go by them
+        for method in plan.methods:
+            if method.take == THERE and method.method is not None:
+                made[method.name] = method.method
+            elif method.take == ADD and not method.problem:
+                try:
+                    settings, rows = _settled(method.settings, made), _settled(method.rows, made)
+                    added_method = self._methods.add(method.type, method.title, settings)
+                    made[method.name] = method.method = self._methods.change(added_method.id, rows=rows)
+                except (ServiceError, _LeftOut) as error:
+                    method.problem = str(error)
         for one in plan.devices:
             if one.take != ADD or one.problem:
                 continue
@@ -709,7 +770,7 @@ class SetupService:
         elif info is not None and not plan.problems:
             self._keep(plan, info, group, made, boards)
 
-    def _settle(self, device: DeviceInfo, planned: Planned, made: Mapping[str, DeviceInfo]) -> DeviceInfo:
+    def _settle(self, device: DeviceInfo, planned: Planned, made: Made) -> DeviceInfo:
         """Set what's to be set of the channels and measurements of a device that was just added."""
         channels = {one.number: one for one in device.channels}
         for number, given in planned.channels.items():
@@ -740,7 +801,7 @@ class SetupService:
                 hidden={id: True for id, one in own.items() if one.get("hidden")},
             )
 
-    def _have_it_use(self, plan: Plan, swap: Swap, info: SetupInfo | None, made: Mapping[str, DeviceInfo]) -> None:
+    def _have_it_use(self, plan: Plan, swap: Swap, info: SetupInfo | None, made: Made) -> None:
         """Put the new piece of equipment where the setup has the one before."""
         name, before = str(swap.held.question["id"]), dict(swap.held.value)
         chosen = plan.answers[name]
@@ -827,7 +888,7 @@ class SetupService:
         plan: Plan,
         swap: Swap,
         info: SetupInfo,
-        made: Mapping[str, DeviceInfo],
+        made: Made,
         chosen: Mapping[str, str],
     ) -> None:
         name, before = str(swap.held.question["id"]), swap.held.device
@@ -867,13 +928,20 @@ class SetupService:
         plan: Plan,
         info: SetupInfo,
         group: str | None,
-        made: Mapping[str, DeviceInfo],
+        made: Made,
         boards: Sequence[tuple[str, str]],
     ) -> None:
         """Remember what belongs to it, and the answers. Not the settings of its devices: those have them."""
         with self._database.write() as session:
             row = self._row(session, info.id)
             place, new = len(row.pieces), list[SetupPiece]()
+            for method in plan.methods:
+                if method.take == ADD:
+                    piece = SetupPiece(position=place, part=method.part, name=method.name)
+                    piece.method_id = made[method.name].id
+                    row.pieces.append(piece)
+                    new.append(piece)
+                    place += 1
             for one in plan.devices:
                 if one.take in (ADD, USE):
                     added = one.take == ADD
@@ -933,11 +1001,24 @@ class SetupService:
             if use.owner_id not in (ids if use.owner_kind == "device" else widgets)
         ]
         order = [one.device_id for one in info.pieces]
+        named = {one.id: one.name for one in self._methods.all()}
+        methods = {str(one.method_id): named[str(one.method_id)] for one in gone if one.method_id in named}
+        # What else goes by one keeps it, and so do the methods that one holds
+        kept, before = set[str](), None
+        while kept != before:
+            before = set(kept)
+            kept |= {
+                id
+                for id in methods
+                if any(use.owner_id not in (ids | methods.keys()) - kept for use in self._methods.used_by(id))
+            }
         return Going(
             tuple(sorted(going, key=lambda one: order.index(one.id))),
             tuple((board.id, board.name) for board in boards),
             tuple(devices[str(one.device_id)] for one in staying if one.device_id in devices),
             tuple(uses),
+            tuple((id, name) for id, name in methods.items() if id not in kept),
+            tuple((id, name) for id, name in methods.items() if id in kept),
         )
 
     def remove(self, setup_id: str, parts: Collection[str] | None = None, clear_uses: bool = False) -> Going:
@@ -954,6 +1035,13 @@ class SetupService:
                 self._dashboards.delete(dashboard_id)
             for device in sorted(going.devices, key=lambda one: one.kind != DeviceKind.ACTION):
                 self._devices.delete(device.id, clear_uses=True)
+            waiting = [id for id, _ in going.methods]
+            while waiting:
+                # One that another of them holds goes after that one
+                ready = [id for id in waiting if not self._methods.used_by(id)]
+                for id in ready or waiting:
+                    self._methods.delete(id)
+                waiting = [id for id in waiting if ready and id not in ready]
             left = [part for part in info.parts if parts is not None and part not in parts]
             with self._database.write() as session:
                 row = self._row(session, setup_id)
@@ -986,7 +1074,8 @@ class SetupService:
             elif blueprint is not None:
                 # What's for all parts goes when none that's left uses it. Without the file that isn't known
                 needed = needed_by(blueprint, left)
-                gone += [one for one in info.pieces if not one.part and one.device_id and one.name not in needed]
+                shared = [one for one in info.pieces if not one.part and (one.device_id or one.method_id)]
+                gone += [one for one in shared if one.name not in needed]
         gone = [one for one in gone if one.added]
         return gone, [one for one in info.pieces if one not in gone]
 
@@ -1001,6 +1090,11 @@ class SetupService:
         """The devices of a setup that are there, by what the Blueprint calls them."""
         devices = {one.id: one for one in self._devices.all()}
         return {one.name: devices[one.device_id] for one in info.pieces if one.device_id and one.device_id in devices}
+
+    def methods_of(self, info: SetupInfo) -> dict[str, MethodInfo]:
+        """The methods of a setup that are there, by what the Blueprint calls them."""
+        every = {one.id: one for one in self._methods.all()} if any(one.method_id for one in info.pieces) else {}
+        return {one.name: every[one.method_id] for one in info.pieces if one.method_id and one.method_id in every}
 
     def added(self, info: SetupInfo) -> list[DeviceInfo]:
         """The devices of a setup that it added, and that are there: not those that were there before."""
@@ -1043,8 +1137,9 @@ class _Planner:
         self._service, self._plan, self._info, self._deleted = service, plan, info, deleted
         self._questions, self._chosen = {str(one["id"]): one for one in questions}, chosen
         self._shown = option_tools.shown_options(questions, plan.answers)
-        self._there = service.there(info)
+        self._there, self._methods_there = service.there(info), service.methods_of(info)
         self._by_name: dict[str, Planned] = {}
+        self._methods: dict[str, PlannedMethod] = {}
 
     def make(self) -> Plan:
         plan, blueprint = self._plan, self._plan.blueprint
@@ -1057,6 +1152,10 @@ class _Planner:
             plan.devices = list(self._by_name.values())
             return plan
         needed = needed_by(blueprint, plan.parts)
+        for part, method in _in_order(blueprint.methods_of(plan.parts), plan):
+            if part or not blueprint.has_parts or method.name in needed:
+                self._method(part, method)
+        plan.methods = list(self._methods.values())
         for part, item in _in_order(blueprint.items_of(plan.parts), plan):
             # What's for all parts is there for those that use it. Without parts there's nothing to choose
             if part or not blueprint.has_parts or item.name in needed:
@@ -1075,6 +1174,9 @@ class _Planner:
         """How the file and the answers had what's there: the options of its devices by their names, and the widgets
         of each part. With refill.Wanted for what was deleted since."""
         blueprint, items = self._plan.blueprint, dict[str, dict[str, Any]]()
+        for part, method in blueprint.methods_of(self._plan.parts):
+            if method.name in self._methods_there:
+                self._method(part, method)
         there = [item for item in blueprint.items_of(self._plan.parts) if item[1].name in self._there]
         for part, item in there:
             self._item(part, item)
@@ -1083,14 +1185,56 @@ class _Planner:
             for name, value in item.options.items():
                 with contextlib.suppress(_LeftOut):
                     if not self._isnt_asked(value):
-                        items[item.name][name] = _settled(self._resolved(value), self._there)
+                        items[item.name][name] = _settled(self._resolved(value), self._all_there)
         shown = dict[str, list[dict[str, Any]]]()
         for one in blueprint.parts:
             for widget, options in self._shown_ones(one.widgets):
                 with contextlib.suppress(_LeftOut):
-                    found = {"kind": widget.kind, "name": widget.name, "options": _settled(options, self._there)}
+                    found = {"kind": widget.kind, "name": widget.name, "options": _settled(options, self._all_there)}
                     shown.setdefault(one.id, []).append(found)
         return items, shown
+
+    @property
+    def _all_there(self) -> Made:
+        return {**self._there, **self._methods_there}
+
+    def _method(self, part: str, item: MethodItem) -> None:
+        """A program or a schedule."""
+        there = self._methods_there.get(item.name)
+        if there is not None:
+            planned = PlannedMethod(item.name, part, there.type, there.name, item.about, take=THERE, method=there)
+            self._methods[item.name] = planned
+            return
+        if not self._holds(item.only_if):
+            return
+        name = f"{self._plan.name}: {item.title}" if item.title else self._plan.name
+        planned = PlannedMethod(item.name, part, item.type, name[:NAME_MAX], item.about, optional=item.optional)
+        self._methods[item.name] = planned
+        if item.optional and self._chosen.get(item.name, {}).get("take") == OUT:
+            planned.take, planned.why = OUT, "You left it out"
+            return
+        try:
+            planned.settings = self._asked(item.options)
+            planned.rows = [self._asked(row) for row in item.rows if self._holds(row.get("if"))]
+        except _LeftOut as error:
+            planned.take, planned.why = OUT, str(error)
+            return
+        # A value that isn't there with these answers isn't in any step
+        others = [one for one in item.options.get("others", ()) if isinstance(one, Mapping)]
+        out = {one.get("id") for one in others} - {one.get("id") for one in planned.settings.get("others", ())}
+        for row in planned.rows:
+            if isinstance(row.get("others"), dict):
+                row["others"] = {id: value for id, value in row["others"].items() if id not in out}
+            if isinstance(row.get("schedule"), Stands):
+                # That's an ID by itself there
+                row["schedule"] = {"id_of": row["schedule"]}
+
+    def _asked(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            name: self._resolved(value)
+            for name, value in options.items()
+            if name != "if" and not self._isnt_asked(value)
+        }
 
     def _equipment(self, question: Mapping[str, Any]) -> None:
         """A new device that was chosen for a question."""
@@ -1150,9 +1294,7 @@ class _Planner:
         try:
             if item.parent:
                 self._need(item.parent)
-            options = {
-                name: self._resolved(value) for name, value in item.options.items() if not self._isnt_asked(value)
-            }
+            options = self._asked(item.options)
             for option in module.options:
                 if option["id"] in options and option["type"] in ("code", "secret"):
                     planned.problem = f"A Blueprint can't set {option.get('label', option['id'])}: only you can"
@@ -1224,9 +1366,10 @@ class _Planner:
 
     def _typed(self, value: Any) -> Any:
         if isinstance(value, Stands):
-            device = self._by_name[value.name].device
-            if device is not None:
-                return _settled(value, {value.name: device})
+            method = self._methods.get(value.name)
+            there = method.method if method is not None else self._by_name[value.name].device
+            if there is not None:
+                return _settled(value, {value.name: there})
             kinds = f":{','.join(value.kinds)}" if value.kinds else ""
             target = "measurement" if value.target == "state" else value.target
             return {target: f"@{value.name}.{value.channel}{kinds}"}
@@ -1245,22 +1388,25 @@ class _Planner:
             return {name: self._pointed(one) for name, one in value.items()}
         return [self._pointed(one) for one in value] if isinstance(value, list) else copy.deepcopy(value)
 
-    def _holds(self, condition: Mapping[str, Any] | None) -> bool:
+    def _holds(self, condition: Any) -> bool:
         if condition is None:
             return True
+        if isinstance(condition, list):
+            return all(self._holds(one) for one in condition)
         name = str(condition["answer"])
         value = self._plan.answers.get(name) if name in self._shown else None
+        if "given" in condition:
+            return bool((value not in (None, "", [], {})) == condition["given"])
         return bool(value in condition["in"] if "in" in condition else value == condition["equals"])
 
-    def _need(self, name: str) -> Planned:
+    def _need(self, name: str) -> None:
         """Something else of the file. Raises _LeftOut when it isn't there."""
-        found = self._by_name.get(name)
+        found = self._by_name.get(name) or self._methods.get(name)
         if found is None:
             raise _LeftOut("It needs something that isn't added with these answers")
         if not found.is_there:
             how = "is left out" if found.take == OUT else "can't be added"
             raise _LeftOut(f"It needs {found.title}, which {how}")
-        return found
 
     def _was_deleted(self, name: str) -> bool:
         """For ``as_it_was``: whether a device of the file isn't there, though the answers don't leave it out."""
@@ -1277,16 +1423,20 @@ class _Planner:
                 return self._answered(str(value["answer"]))
             if set(value) == {"state"}:
                 return self._state(str(value["state"]))
+            if set(value) == {"sum"}:
+                return self._sum(value["sum"])
             if (named := referred(value)) is not None:
                 target, _, channel = named[1].partition(".")
                 if self._was_deleted(target):
                     return refill.Wanted("")
                 self._need(target)
                 return Stands(named[0], target, int(channel or 0))
-            return {name: self._resolved(one) for name, one in value.items()}
+            return {name: self._resolved(one) for name, one in value.items() if name != "if"}
         if isinstance(value, list | tuple):
             found, why = [], ""
             for one in value:
+                if isinstance(one, Mapping) and not self._holds(one.get("if")):
+                    continue
                 try:
                     found.append(self._resolved(one))
                 except _LeftOut as error:
@@ -1296,6 +1446,14 @@ class _Planner:
                 raise _LeftOut(why)
             return found
         return value
+
+    def _sum(self, values: Sequence[Any]) -> Any:
+        found = [self._resolved(one) for one in values]
+        plain = [one.value if isinstance(one, refill.Given) else one for one in found]
+        if any(one is None for one in plain):
+            raise _LeftOut("It needs a number that isn't given")
+        total = round(sum(plain), 9)
+        return total if self._deleted is None else refill.Given(total)
 
     def _isnt_asked(self, value: Any) -> bool:
         """Whether an option follows a question that the other answers leave out: it's as the module has it then."""
@@ -1417,7 +1575,8 @@ def tried_with(planned: Planned) -> str:
 
 def needed_by(blueprint: Blueprint, parts: Collection[str]) -> set[str]:
     """What's for all parts and is there for these: what they refer to, and what no part refers to."""
-    shared = {item.name: item for item in blueprint.items}
+    shared: dict[str, Item | MethodItem] = {item.name: item for item in blueprint.methods}
+    shared |= {item.name: item for item in blueprint.items}
     every = {part.id: _named_in(part) for part in blueprint.parts}
     waiting = {name for part, names in every.items() if part in parts for name in names}
     waiting |= {name for name in shared if not any(name in names for names in every.values())}
@@ -1437,13 +1596,17 @@ def _named_in(part: Part) -> set[str]:
     found: set[str] = set()
     for item in part.items:
         found |= _names_of(item)
+    for method in part.methods:
+        found |= _names_of(method)
     for widget in part.widgets:
         found |= _names(widget.options)
     return found
 
 
-def _names_of(item: Item) -> set[str]:
-    """The other things of the file that a device needs to be there."""
+def _names_of(item: Item | MethodItem) -> set[str]:
+    """The other things of the file that a device or a method needs to be there."""
+    if isinstance(item, MethodItem):
+        return _names(item.options) | _names(item.rows)
     return _names(item.options) | _names(item.channels) | ({item.parent} if item.parent else set())
 
 
@@ -1460,9 +1623,9 @@ def _names(value: Any) -> set[str]:
     return {name for one in value for name in _names(one)} if isinstance(value, list | tuple) else set()
 
 
-def _in_order(items: Sequence[tuple[str, Item]], plan: Plan) -> list[tuple[str, Item]]:
+def _in_order(items: Sequence[tuple[str, _ItemT]], plan: Plan) -> list[tuple[str, _ItemT]]:
     """Each after what it refers to."""
-    waiting, found, done = list(items), [], set[str]()
+    waiting, found, done = list(items), list[tuple[str, _ItemT]](), set[str]()
     names = {item.name for _, item in items}
     while waiting:
         ready = [(part, item) for part, item in waiting if not (_names_of(item) & names) - done]
@@ -1501,12 +1664,14 @@ def _answers(questions: Sequence[Mapping[str, Any]], given: Mapping[str, Any]) -
     return found, errors
 
 
-def _settled(value: Any, made: Mapping[str, DeviceInfo]) -> Any:
+def _settled(value: Any, made: Made) -> Any:
     """A plan's options with the IDs of what's there by now."""
     if isinstance(value, Stands):
         device = made.get(value.name)
         if device is None:
             raise _LeftOut("What it needs can't be added")
+        if isinstance(device, MethodInfo):
+            return {"method": device.id}
         if value.target == "device":
             return {"device": device.id}
         if value.target in ("channel", "state"):
@@ -1520,6 +1685,8 @@ def _settled(value: Any, made: Mapping[str, DeviceInfo]) -> Any:
             raise _LeftOut(f"{device.name} measures nothing on channel {value.channel}")
         return {"measurement": fitting[0].id}
     if isinstance(value, Mapping):
+        if set(value) == {"id_of"}:
+            return next(iter(_settled(value["id_of"], made).values()))
         return {name: _settled(one, made) for name, one in value.items()}
     return [_settled(one, made) for one in value] if isinstance(value, list) else value
 
@@ -1615,5 +1782,8 @@ def _info(row: Setup) -> SetupInfo:
         draft=copy.deepcopy(row.draft),
         created_at=row.created_at,
         added_at=row.added_at,
-        pieces=tuple(PieceInfo(one.part, one.name, one.device_id, one.dashboard_id, one.added) for one in row.pieces),
+        pieces=tuple(
+            PieceInfo(one.part, one.name, one.device_id, one.dashboard_id, one.added, one.method_id)
+            for one in row.pieces
+        ),
     )

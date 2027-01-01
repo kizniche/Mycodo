@@ -484,14 +484,17 @@ class Setup(Base):
 
 
 class SetupPiece(Base):
-    """A device or a dashboard that belongs to a setup, or a device that was there before and that it uses."""
+    """A device, a dashboard or a method that belongs to a setup, or a device that was there before and that it uses."""
 
     __tablename__ = "setup_piece"
     __table_args__ = (
-        CheckConstraint("(device_id IS NOT NULL) + (dashboard_id IS NOT NULL) = 1", name="one_thing"),
+        CheckConstraint(
+            "(device_id IS NOT NULL) + (dashboard_id IS NOT NULL) + (method_id IS NOT NULL) = 1", name="one_thing"
+        ),
         Index(None, "setup_id"),
         Index(None, "device_id"),
         Index(None, "dashboard_id"),
+        Index(None, "method_id"),
     )
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
@@ -502,6 +505,7 @@ class SetupPiece(Base):
     name: Mapped[str]
     device_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
     dashboard_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("dashboard.id", ondelete="CASCADE"))
+    method_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("method.id", ondelete="CASCADE"))
     # Whether the setup added it. What was there before isn't deleted with it.
     added: Mapped[bool] = mapped_column(default=True)
 

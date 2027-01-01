@@ -93,7 +93,8 @@ def test_whats_wrong_is_said(api):
     assert api.patch(at, json={"devices": {"nothing": {"take": "leave_out"}}}).status_code == 404
     assert api.post("/setups", json={"blueprint": "nothing"}).status_code == 404
     # A draft is given up, and nothing goes with it
-    assert api.delete(at).json() == {"devices": [], "dashboards": [], "staying": []}
+    nothing = dict.fromkeys(("devices", "dashboards", "staying", "methods", "methods_staying"), [])
+    assert api.delete(at).json() == nothing
     assert api.get("/setups").json() == []
 
 

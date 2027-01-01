@@ -29,6 +29,7 @@ from mycodo.services.setups import (
     Plan,
     Planned,
     PlannedDashboard,
+    PlannedMethod,
     SetupInfo,
     SetupService,
 )
@@ -37,6 +38,15 @@ from mycodo.units.automatic import automatic, number, written
 from mycodo.web import forms, operate
 from mycodo.web.devices import KINDS, Site, device_picks, look_on_bus
 from mycodo.web.devices import _kind_name as kind_name
+from mycodo.web.methods import (
+    StepInWords,
+    label_of,
+    method_picks,
+    others_picks,
+    steps_in_words,
+    summary_of,
+    value_picks,
+)
 from mycodo.web.operate import text as _text
 from mycodo.widgets import WIDGETS
 
@@ -65,6 +75,19 @@ class DeviceView:
     values: list[tuple[str, str, str]] = field(default_factory=list)
     # "now" while it's tried, "waiting" while one before it is
     trying: str = ""
+
+
+@dataclass(frozen=True)
+class MethodView:
+    """A method of a plan or of a setup."""
+
+    name: str
+    type: str
+    summary: str
+    steps: list[StepInWords]
+    # Its page, for one that's there, and its row in the plan, for one that isn't
+    href: str = ""
+    one: PlannedMethod | None = None
 
 
 @dataclass(frozen=True)
@@ -180,7 +203,22 @@ def planned_picks(units: Units, plan: Plan, picks: forms.Picks, but: str) -> for
             stored = units.values_in(each["kind"])
             measured[pick] = (stored, stored)
         devices.append(forms.Pick(f"@{one.name}.0", one.title, kind=one.kind, module=one.module_id, group=group))
-    return replace(picks, channels=channels, measurements=measurements, devices=devices, measured=measured)
+    methods, values = list(picks.methods), dict(picks.values)
+    for planned in plan.methods:
+        if planned.take == ADD and planned.method is not None:
+            pick = f"@{planned.name}.0"
+            methods.append(forms.Pick(pick, label_of(units, planned.method), kind=planned.type, group=group))
+            if others := others_picks(units, planned.method):
+                values[pick] = others
+    return replace(
+        picks,
+        channels=channels,
+        measurements=measurements,
+        devices=devices,
+        measured=measured,
+        methods=methods,
+        values=values,
+    )
 
 
 def drawn(board: PlannedDashboard) -> Drawn:
@@ -209,6 +247,25 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         form = await request.form()
         site.checked(request, login, _text(form, "csrf"))
         return login, form
+
+    def picks_for(plan: Plan, name: str) -> forms.Picks:
+        """What the settings of one device of a plan choose from."""
+        listed, draw = method_picks(site)
+        picks = replace(device_picks(units, devices.all()), methods=listed, draw=draw, values=value_picks(site))
+        return planned_picks(units, plan, picks, name)
+
+    def method_views(plan: Plan) -> list[MethodView]:
+        return [
+            MethodView(
+                one.method.name if one.method is not None else one.title,
+                one.type,
+                summary_of(one.method) if one.method is not None and one.is_there else "",
+                steps_in_words(units, one.method) if one.method is not None and one.is_there else [],
+                f"/methods/{one.method.id}" if one.take == THERE and one.method is not None else "",
+                one,
+            )
+            for one in plan.methods
+        ]
 
     def find(setup_id: str) -> SetupInfo:
         try:
@@ -432,6 +489,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             blueprint=blueprint,
             plan=plan,
             views=views,
+            methods=method_views(plan),
             boards=[drawn(one) for one in plan.dashboards],
             new=len(new),
             problems=[said for name, said in plan.problems.items() if plan.device(name) is None],
@@ -540,7 +598,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         if one is None or one.module is None or one.take in (THERE, USE):
             return to_it(request, f"{SETUPS}/{info.id}/review")
         options, may_code = one.module.options, login.user.may(Permission.EDIT_CODE)
-        picks = await run_in_threadpool(lambda: planned_picks(units, plan, device_picks(units, devices.all()), name))
+        picks = await run_in_threadpool(picks_for, plan, name)
         values = one.values
         if form is not None:
             values = forms.read(options, form, values, may_code, units=units, measured=picks.measured)
@@ -610,8 +668,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             one = plan.device(name)
             if one is None or one.module is None:
                 raise NotFound("This isn't added with these answers")
-            picks = planned_picks(units, plan, device_picks(units, devices.all()), name)
-            options = one.module.options
+            picks, options = picks_for(plan, name), one.module.options
             values = forms.read(options, form, one.values, may_code, units=units, measured=picks.measured)
             setups.set_device(info.id, name, values, _text(form, "name") or None, may_code)
             return setups.get(info.id)
@@ -689,6 +746,10 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             info=info,
             blueprint=blueprint,
             pieces=pieces,
+            methods=[
+                MethodView(one.name, one.type, summary_of(one), [], f"/methods/{one.id}")
+                for one in (await run_in_threadpool(setups.methods_of, info)).values()
+            ],
             boards=boards,
             idle=sum(one.added and not one.device.enabled for one in pieces),
             resting=[one.device.name for one in pieces if not one.added and not one.device.enabled],
