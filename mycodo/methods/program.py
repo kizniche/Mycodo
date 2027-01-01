@@ -356,13 +356,13 @@ def _at_most(step: Step) -> float:
 def _check_others(program: Program) -> None:
     """What the values can't be that a program has beside its own."""
     if len(program.others) > MOST_OTHERS:
-        raise MethodError(f"It has {len(program.others)} other values; the most is {MOST_OTHERS}")
+        raise MethodError(f"It has {len(program.others)} more values; the most is {MOST_OTHERS}")
     ids, names = set[str](), set[str]()
     for one in program.others:
         if not one.name.strip():
-            raise MethodError("Each of its other values needs a name")
+            raise MethodError("Each of its values needs a name")
         if not one.id or one.id in ids or one.name.strip().casefold() in names:
-            raise MethodError(f'Two of its other values are called "{one.name}"')
+            raise MethodError(f'Two of its values are called "{one.name}"')
         ids.add(one.id)
         names.add(one.name.strip().casefold())
         limits = [each for each in (one.lowest, one.highest) if each is not None]

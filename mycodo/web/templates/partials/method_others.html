@@ -4,8 +4,8 @@
 {% macro again(do) %} hx-post="{{ others_at }}" hx-target="#others" hx-swap="outerHTML" hx-include="closest form" hx-vals='{"do": "{{ do }}"}'{% endmacro %}
 <div class="field" id="others">
   <input type="hidden" name="others" value="1">
-  <span class="label">{{ _("Its other values") }}</span>
-  <span class="help">{{ _("What else is held or switched as its steps go by, such as a pump, or the hot water beside the mash. Each step has a field for each. What goes by the program chooses which of its values.") }}</span>
+  <span class="label">{{ _("More values") }}</span>
+  <span class="help">{{ _("What else is held or switched as its steps go by, such as a pump, a light, or a second temperature. Each step has those it needs. What goes by the program chooses which of its values.") }}</span>
   {% if other_rows %}
   <div class="items">
     {% for one, its in other_rows %}

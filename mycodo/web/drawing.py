@@ -454,7 +454,7 @@ class _Picture:
         numbers += [edge for one in band for edge in (one.lowest, one.highest) if edge is not None]
         if not numbers:
             if isinstance(method, Program) and method.others:
-                return Drawing(problem="No line: the steps that last a set time only give its other values.")
+                return Drawing(problem="No line: the steps that last a set time don't give the program's own value.")
             return Drawing(problem="It gives nothing in this stretch.")
         if self.values.on_off:
             self.scale = [0.0, 1.0]

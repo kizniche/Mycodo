@@ -54,8 +54,8 @@ MODULE: FunctionModule = {
         "A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the "
         'heating takes. You set that in the step, under "Its time counts". This Function then needs to know what '
         "measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, "
-        "such as a switch that says that a tank is full: those are measured by what you add under Measurements for its "
-        "other values.",
+        "such as a switch that says that a tank is full: those are measured by what you add under Measurements for "
+        "more values.",
         "What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a "
         'dashboard when it comes, "Done" ticks it off, and Actions under "When there\'s something to do" can send you '
         "a message. A sensor can tick it off as well, if the step says so.",
@@ -199,7 +199,7 @@ MODULE: FunctionModule = {
         {
             "id": "others",
             "type": "group_list",
-            "label": "Measurements for its other values",
+            "label": "Measurements for more values",
             "item_label": "Add a measurement",
             "live": True,
             "options": [
@@ -338,7 +338,7 @@ MODULE: FunctionModule = {
                     "id": "value",
                     "type": "text",
                     "label": "Value of the program",
-                    "help": "Its name, for one of the program's other values. Without it, the program's own.",
+                    "help": "Its name, for one under the program's More values. Without it, the program's own.",
                 },
                 {
                     "id": "how",

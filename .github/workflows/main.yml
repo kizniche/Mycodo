@@ -50,15 +50,21 @@ jobs:
           bash -n mycodo/scripts/upgrade_install.sh
           shellcheck --severity=error mycodo/scripts/upgrade_install.sh
 
-  tests:
-    name: tests (${{ matrix.python }})
+  halves:
+    name: tests (${{ matrix.python }}, ${{ matrix.part.name }})
     runs-on: ubuntu-24.04
-    # They take 11 to 15 minutes, depending on the computer GitHub gives them
+    # Each half takes 9 to 13 minutes, depending on the computer GitHub gives it
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         python: ['3.11', '3.13']
+        # The second half is all that the first isn't, so a new folder of tests can't be left out
+        part:
+          - name: daemon
+            tests: tests/daemon tests/services
+          - name: all others
+            tests: --ignore=tests/daemon --ignore=tests/services
     # An InfluxDB for the measurement store's tests, made for this run and thrown away after it
     services:
       influxdb:
@@ -93,7 +99,24 @@ jobs:
       - name: Install Mycodo and its development tools from the lock file
         run: uv sync --locked --python "$(which python)"
       - name: Test with pytest
-        run: uv run pytest
+        run: uv run pytest ${{ matrix.part.tests }}
+
+  # What master asks of a pull request, by these names. It has to run also when a half failed: a check that's
+  # skipped counts as passed.
+  tests:
+    name: tests (${{ matrix.python }})
+    needs: halves
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - name: All halves passed
+        env:
+          RESULT: ${{ needs.halves.result }}
+        run: test "$RESULT" = success
 
   # The manual: its reference pages are written from Mycodo, and a link that leads nowhere stops the build
   manual:

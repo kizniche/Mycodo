@@ -6,11 +6,15 @@ import re
 import pytest
 
 from mycodo.db import Channel, Device, Permission
+from mycodo.registry.blueprints import Blueprints
+from mycodo.services import DashboardService, MethodService
+from mycodo.services.setups import SetupService
 
 from ..services.test_setup_programs import DRYING
 from .test_api import Api
 from .test_blueprints import HTMX, begin, client, daemon, send  # noqa: F401
 from .test_devices import custom_role
+from .test_methods import fields
 
 
 @pytest.fixture
@@ -217,3 +221,35 @@ def test_two_outputs_are_exchanged_through_the_api(api, both, client):  # noqa: 
     now = {one["question"]: one["now"]["channel"] for one in done.json()["equipment"] if "channel" in one["now"]}
     assert now["heater"] == client.fan and now["fan"] == client.heater
     assert api.post(f"{at}/exchange", json={"questions": ["heater", "mine"]}).status_code == 404
+
+
+def test_a_large_program_saved_on_its_page_stays_as_it_was(client, database):  # noqa: F811
+    """The brewing Blueprint's, which has all that a step can have: what's shut or isn't in a step isn't lost."""
+    registry, devices = client.registry, client.devices
+    methods = MethodService(database, registry)
+    boards = DashboardService(database, registry)
+    setups = SetupService(database, registry, Blueprints.with_builtin(), devices, boards, methods)
+
+    def output(name):
+        return {"channel": devices.add("output", "linked_outputs", name=name).channels[0].id}
+
+    def sensor(name, module="htu21d"):
+        return {"measurement": devices.add("input", module, name=name).measurements[0].id}
+
+    answers = {"vessels": "three", "stand": True, "one_heater": True}
+    outputs = ("kettle_heater", "hot_heater", "water_pump", "wort_pump", "valve", "cooling", "buzzer")
+    answers |= {name: output(name) for name in outputs}
+    answers |= {name: sensor(name) for name in ("kettle_probe", "hot_probe", "mash_probe")}
+    answers |= {name: sensor(name, "gpio_switch") for name in ("hot_covered", "mash_full", "covered", "kettle_full")}
+    begun = setups.begin("all_grain_brewing")
+    setups.answer(begun.id, answers=answers)
+    added = setups.methods_of(setups.add(begun.id))
+    assert set(added) == {"recipe", "trial"}
+    for method in added.values():
+        page = client.get(f"/methods/{method.id}").text
+        form = fields(page, 'id="rows-form"')
+        given = sum(len(row.options["others"]) for row in method.rows)
+        assert sum(1 for name in form if re.fullmatch(r"row\.\d+\.other\d+", name)) == given
+        sent = client.post(f"/methods/{method.id}/rows", data=form)
+        assert sent.status_code == 303, plain(sent)
+        assert [row.options for row in methods.get(method.id).rows] == [row.options for row in method.rows]

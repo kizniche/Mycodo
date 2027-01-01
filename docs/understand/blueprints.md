@@ -25,9 +25,9 @@ It asks how closely the temperature should be held. A thermostat switches when i
 
 If you're cooling with a compressor, open the page of that Output afterwards and set **Shortest time off** to a few minutes, because a compressor doesn't like to be switched on again right after it stopped.
 
-## Brew Day
+## All-Grain Brewing
 
-This is the big one: a whole day of brewing beer, with up to three vessels, their heaters, and pumps, run by a program that calls you when it needs you. It has [a page of its own](brew-day.md), which is worth a look even if you don't brew, because it shows how the parts of Mycodo work together on something that takes a day and can't simply be left alone.
+This is the big one: brewing beer from the grain, with up to three vessels, their heaters, and pumps, run by a program that calls you when it needs you. It has [a page of its own](all-grain-brewing.md), which is worth a look even if you don't brew, because it shows how the parts of Mycodo work together on something that takes hours and can't simply be left alone.
 
 ## Before anything is added
 

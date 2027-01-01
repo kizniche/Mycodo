@@ -435,6 +435,17 @@ form.rows { position: relative; }
 .step-counts, .step-task, .step-others, .step-more { margin-top: 4px; }
 .step-others { gap: 4px 14px; }
 .step-others label { display: inline-flex; align-items: center; gap: 6px; }
+.one-value { gap: 2px 4px; }
+.step-gives { gap: 6px 14px; }
+.step-gives label { display: inline-flex; align-items: center; gap: 6px; }
+.one-value button { border-color: transparent; background: none; color: var(--muted); padding: 0 6px; }
+/* In the page and not over it: the table would cut it off at its last step */
+.add-value[open] { flex-basis: 100%; }
+.add-value > summary { list-style: none; cursor: pointer; }
+.add-value > summary::-webkit-details-marker { display: none; }
+.add-values { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.step-rest .change { color: var(--accent); text-decoration: underline; }
+.step-rest[open] > summary .step-words { display: none; }
 .step-more > summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 /* Each thing to do is one block, however many lines its fields take */
 .step-value.step-task { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--accent); }
@@ -455,6 +466,14 @@ table.points th { padding: 6px; }
 table.points .with-unit input { flex: none; }
 table.points td.actions button { min-width: var(--row); padding: 0 6px; }
 input.short { width: 6em; }
+/* On a phone the parts of a step are below each other */
+@media (max-width: 700px) {
+  .steps table.points, .steps table.points tbody { display: block; }
+  .steps table.points thead { display: none; }
+  .steps table.points tr { display: grid; grid-template-columns: 2.4em minmax(0, 1fr); padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .steps table.points td { grid-column: 2; border: 0; }
+  .steps table.points td:first-child { grid-column: 1; }
+}
 tr.wrong > td { background: color-mix(in srgb, var(--bad) 12%, transparent); }
 details.copy-day > summary { cursor: pointer; color: var(--muted); }
 details.copy-day[open] { flex-basis: 100%; }
@@ -465,7 +484,6 @@ details.copy-day[open] { flex-basis: 100%; }
   .method-settings .if-for, .method-settings .if-until, .method-settings .if-sine, .method-settings .if-bezier,
   .method-settings .if-schedule, .method-settings .if-end-value, tr .if-follow { display: none; }
   tr:not(:has([name$=".counts"] [value="near"]:checked)) .if-near { display: none; }
-  tr:has([name$=".side"] [value="above"]:checked) .if-close, tr:has([name$=".side"] [value="below"]:checked) .if-close { display: none; }
   .method-settings:has([name="cycle"] [value="every"]:checked) .if-every,
   .method-settings:has([name="cycle"] [value="week"]:checked) .if-week,
   .method-settings:has([name="cycle"] [value="once"]:checked) .if-once:not(.if-end-value),

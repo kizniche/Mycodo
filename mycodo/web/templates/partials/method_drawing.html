@@ -28,4 +28,4 @@
 {% if page.moved %}{% set moved, seen, of_form = page.moved, page.seen, "rows-form" %}{% include "partials/method_moved.html" %}{% endif %}
 {% if d.about %}<p class="small muted">{{ d.about }}</p>{% endif %}
 {# Only the drawing is asked for as something is typed: which days each step is on goes with it #}
-{% if with_spans %}{% for span in page.spans %}<div class="small muted" id="span-{{ loop.index0 }}" hx-swap-oob="true">{{ span }}</div>{% endfor %}{% endif %}
+{% if with_spans %}{% for span in page.spans %}<div class="small muted" id="span-{{ loop.index0 }}" hx-swap-oob="true">{{ span }}</div>{% endfor %}{% for said in page.words %}<span class="step-words" id="words-{{ loop.index0 }}" hx-swap-oob="true">{{ said }}</span>{% endfor %}{% endif %}

@@ -150,7 +150,7 @@ Every part can be turned off, and there's more to choose: how much − and + cha
 
 ## A program and its steps
 
-Three widgets show a [program](methods.md#programs) that's run by [Run a Program](../reference/functions/run_program.md). Put them next to each other for a brew day or a firing, or use only the one you need.
+Three widgets show a [program](methods.md#programs) that's run by [Run a Program](../reference/functions/run_program.md). Put them next to each other for a brew or a firing, or use only the one you need.
 
 **Program** draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's [close enough](methods.md#steps-that-wait-for-the-measurement) in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.
 

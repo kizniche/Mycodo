@@ -1,15 +1,15 @@
-"""A brew day from the water to the cooled wort, with three vessels or with one kettle. This file is read as data, and
-never run."""
+"""All-grain brewing from the water to the cooled wort, with three vessels or with one kettle. This file is read as
+data, and never run."""
 
 BLUEPRINT = {
-    "id": "brew_day",
-    "name": "Brew Day",
+    "id": "all_grain_brewing",
+    "name": "All-Grain Brewing",
     "version": "1.0",
     "author": "Mycodo",
     "requires_mycodo": "9.0",
-    "description": "A brew day with three vessels or a single kettle, from heating the water to cooling the wort. "
-    "Mycodo holds the temperatures, counts the time and switches the pumps, and tells you when it's your turn: adding "
-    "the grain, the hops, or changing a hose.",
+    "description": "All-grain brewing with three vessels or a single kettle, from heating the water to cooling the "
+    "wort. Mycodo holds the temperatures, counts the time and switches the pumps, and tells you when it's your turn: "
+    "adding the grain, the hops, or changing a hose.",
     "needs": "With three vessels: a temperature sensor in each, and an output for the heater of the hot water and of "
     "the kettle. With a single kettle: one sensor and one output. Pumps, valves and level switches are used if you "
     "have them. Without them the program asks you to do their part.",
@@ -334,10 +334,10 @@ BLUEPRINT = {
     ],
     "add": [
         {
-            "as": "brew_day",
+            "as": "recipe",
             "method": "program",
             "name": "First recipe",
-            "about": "The steps of the day. To brew something else, make a copy under Methods and change it there.",
+            "about": "The steps of the brew. To make something else, make a copy under Methods and change it there.",
             "options": {
                 "kind": "temperature",
                 "others": [
@@ -829,11 +829,11 @@ BLUEPRINT = {
         {
             "as": "run",
             "function": "run_program",
-            "name": "Brew day",
-            "about": "Goes through the steps. Activating it begins the day, and its first step waits for you.",
+            "name": "Brew",
+            "about": "Goes through the steps. Activating it begins the first step, which waits for you.",
             "optional": False,
             "options": {
-                "program": {"method": "brew_day"},
+                "program": {"method": "recipe"},
                 "measurement": {"answer": "kettle_probe"},
                 "others": [
                     {
@@ -931,7 +931,7 @@ BLUEPRINT = {
             "options": {
                 "measurement": {"answer": "hot_probe"},
                 "setpoint_source": "method",
-                "setpoint_method": {"method": "brew_day"},
+                "setpoint_method": {"method": "recipe"},
                 "setpoint_run": {"device": "run"},
                 "setpoint_value": "hot",
                 "raise_output": {"answer": "hot_heater"},
@@ -949,7 +949,7 @@ BLUEPRINT = {
             "options": {
                 "measurement": {"answer": "kettle_probe"},
                 "setpoint_source": "method",
-                "setpoint_method": {"method": "brew_day"},
+                "setpoint_method": {"method": "recipe"},
                 "setpoint_run": {"device": "run"},
                 "power_value": "power",
                 "raise_output": {"answer": "kettle_heater"},
@@ -964,7 +964,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "water_pump", "given": True},
             "options": {
-                "method": {"method": "brew_day"},
+                "method": {"method": "recipe"},
                 "run": {"device": "run"},
                 "value": "water_pump",
                 "output": {"answer": "water_pump"},
@@ -977,7 +977,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "wort_pump", "given": True},
             "options": {
-                "method": {"method": "brew_day"},
+                "method": {"method": "recipe"},
                 "run": {"device": "run"},
                 "value": "wort_pump",
                 "output": {"answer": "wort_pump"},
@@ -990,7 +990,7 @@ BLUEPRINT = {
             "about": "Leads the wort to the kettle in the steps that say so, and back to the mash in all others.",
             "if": {"answer": "valve", "given": True},
             "options": {
-                "method": {"method": "brew_day"},
+                "method": {"method": "recipe"},
                 "run": {"device": "run"},
                 "value": "valve",
                 "output": {"answer": "valve"},
@@ -1003,7 +1003,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "cooling", "given": True},
             "options": {
-                "method": {"method": "brew_day"},
+                "method": {"method": "recipe"},
                 "run": {"device": "run"},
                 "value": "cooling",
                 "output": {"answer": "cooling"},
@@ -1053,17 +1053,17 @@ BLUEPRINT = {
     "parts": [
         {
             "id": "day",
-            "name": "The dashboard for the day",
+            "name": "The dashboard for the brew",
             "description": "What it's doing, when you're needed next and what for, and every button to take over.",
             "dashboard": {
-                "name": "Brew day",
+                "name": "Brew",
                 "rows": [
                     {
                         "height": 17,
                         "widgets": [
                             {
                                 "kind": "program",
-                                "name": "Brew day",
+                                "name": "Brew",
                                 "width": 2,
                                 "options": {"device": {"device": "run"}},
                                 "phone": {"position": 2},

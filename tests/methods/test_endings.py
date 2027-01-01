@@ -466,8 +466,8 @@ def test_frozen_so_is_a_method_that_is_read_by_the_run():
 @pytest.mark.parametrize(
     ("whole", "says"),
     [
-        (program(LAST, others=(HOT, dataclasses.replace(PUMP, id="hot"))), "Two of its other values"),
-        (program(LAST, others=(HOT, dataclasses.replace(PUMP, name="hot WATER"))), "Two of its other values"),
+        (program(LAST, others=(HOT, dataclasses.replace(PUMP, id="hot"))), "Two of its values"),
+        (program(LAST, others=(HOT, dataclasses.replace(PUMP, name="hot WATER"))), "Two of its values"),
         (program(LAST, others=(Other("x"),)), "needs a name"),
         (program(LAST, others=(dataclasses.replace(PUMP, kind="temperature"),)), "on or off"),
         (program(LAST, others=(dataclasses.replace(HOT, near=0.0),)), "close enough"),

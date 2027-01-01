@@ -1,4 +1,4 @@
-"""The Brew Day Blueprint: whatever somebody has, all of it can be added, and its steps are right for that."""
+"""The All-Grain Brewing Blueprint: whatever somebody has, all of it can be added, and its steps are right for that."""
 
 import copy
 import itertools
@@ -43,7 +43,7 @@ def brewery(database):
             }
         given |= {name: output(name) for name in has if name in (*PUMPS, "buzzer")}
         given |= {name: sensor(name, "gpio_switch") for name in has if name in SWITCHES}
-        begun = setups.begin("brew_day")
+        begun = setups.begin("all_grain_brewing")
         setups.answer(begun.id, answers=given | answers)
         plan = setups.look(begun.id)
         assert plan.problems == {}, plan.problems
@@ -53,7 +53,7 @@ def brewery(database):
     return set_up
 
 
-def steps(brewery, info, name="brew_day"):
+def steps(brewery, info, name="recipe"):
     return [row.options for row in brewery.setups.methods_of(info)[name].rows]
 
 
@@ -72,7 +72,7 @@ def test_whatever_somebody_has(brewery, vessels):
     lists += list(itertools.combinations(PUMPS, 2)) if vessels == "three" else []
     for has in lists:
         info = brewery(vessels, has)
-        for name in ("brew_day", "trial"):
+        for name in ("recipe", "trial"):
             method = brewery.setups.methods_of(info).get(name)
             if method is None:
                 continue
@@ -132,7 +132,7 @@ def test_no_heat_without_somebody_or_a_switch_saying_theres_water(brewery):
 
 @pytest.mark.parametrize("vessels", ["three", "one"])
 def test_what_moves_liquid_wants_somebody_there_and_has_a_longest_time(brewery, vessels):
-    for name in ("brew_day", "trial"):
+    for name in ("recipe", "trial"):
         for row in steps(brewery, brewery(vessels, PUMPS), name):
             if row["name"] in ("Mash", "Mash out"):
                 # Round in the same vessel
@@ -388,7 +388,7 @@ class Simulated:
 
 @pytest.fixture
 def simulated(brewery):
-    def make(vessels="three", has=(), answers=None, which="brew_day", **options):
+    def make(vessels="three", has=(), answers=None, which="recipe", **options):
         info = brewery(vessels, has, **(answers or {}))
         method = brewery.setups.methods_of(info)[which]
         program, _ = brewery.methods.built(method.id)
@@ -512,7 +512,7 @@ def test_a_sensor_that_slips_out_of_the_water(simulated, vessels, out, alone):
 @pytest.mark.parametrize("vessels", ["three", "one"])
 def test_no_step_heats_without_an_end(brewery, vessels):
     for has in ((), PUMPS, EVERYTHING):
-        for name in ("brew_day", "trial"):
+        for name in ("recipe", "trial"):
             for row in steps(brewery, brewery(vessels, has, stand=True), name):
                 power = row["others"].get("power")
                 heats = power or row["others"].get("hot") is not None or (row["value"] is not None and power != 0)
