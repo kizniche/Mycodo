@@ -12,6 +12,8 @@ An API Key can be generated from the User Settings page (`[Gear Icon] -> Configu
 
 Mycodo supports several authentication methods. All API requests must be made over HTTPS. Calls made over plain HTTP will fail. API requests without authentication will fail.
 
+Send the key in a header, as in these examples. A key sent as part of the address (`?api_key=`) also works, but an address can end up in logs and in a browser's history, where others can read the key.
+
 ### Bash Examples
 
 ``curl`` can be used, but you must either use ``-k`` to allow the use of an unsigned SSL certificate, or use your own certificate and domain.
@@ -22,10 +24,6 @@ curl -k -v -X GET "https://127.0.0.1/api/settings/users" -H "authorization: Basi
 
 ```bash
 curl -k -v -X GET "https://127.0.0.1/api/settings/users" -H "X-API-KEY: 0scjVcxRGi0XczregANBRXG3VMMro+oolPYdauadLblaNThd79bzFPITJjYneU1yK/Ikc9ahHXmll9JiKZO9+hogKoIp2Q8a2cMFBGevgJSd5jYVYz5D83dFE5+OBvvKKaN1U5TvPOXXcj3lkjvPzgxOnEF0CZUsKfU3MA3cFEs=" -H "accept: application/vnd.mycodo.v1+json"
-```
-
-```bash
-curl -k -v -X GET "https://127.0.0.1/api/settings/users?api_key=0scjVcxRGi0XczregANBRXG3VMMro+oolPYdauadLblaNThd79bzFPITJjYneU1yK/Ikc9ahHXmll9JiKZO9+hogKoIp2Q8a2cMFBGevgJSd5jYVYz5D83dFE5+OBvvKKaN1U5TvPOXXcj3lkjvPzgxOnEF0CZUsKfU3MA3cFEs=" -H "accept: application/vnd.mycodo.v1+json"
 ```
 
 ### Python Example (GET)
