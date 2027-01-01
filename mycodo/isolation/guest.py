@@ -387,6 +387,11 @@ class GuestContext:
         unit: str | None = self._guest.ask("stored_in", _id(measurement, "measurement"))
         return unit
 
+    def name_of(self, chosen: Any) -> str:
+        for kind in ("measurement", "channel", "device"):
+            chosen = getattr(chosen, kind, chosen)
+        return str(self._guest.ask("name_of", str(chosen)))
+
     def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         of = _id(measurement, "measurement")
         return str(self._guest.ask("with_unit", of, float(value), bool(difference), bool(per)))
@@ -467,8 +472,8 @@ class GuestOutputs:
     def release(self, channel: Any) -> None:
         self._guest.ask("outputs.release", _id(channel, "channel"))
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
-        answer: Answer = self._guest.ask("outputs.keep_off", _id(channel, "channel"), str(why))
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
+        answer: Answer = self._guest.ask("outputs.keep_off", _id(channel, "channel"), str(why), bool(wait))
         return answer
 
     def free(self, channel: Any) -> None:
@@ -486,6 +491,9 @@ class GuestOutputs:
 class GuestDevices:
     def __init__(self, guest: Guest) -> None:
         self._guest = guest
+
+    def state(self, device: Any) -> str:
+        return str(self._guest.ask("devices.state", _chosen(device)))
 
     def activate(self, device: Any, active: bool = True) -> bool:
         return bool(self._guest.ask("devices.activate", _chosen(device), active))

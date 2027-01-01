@@ -302,13 +302,21 @@ def chooses_a(module: LoadedModule | None, type: str) -> bool:
     return module is not None and has(module.options)
 
 
+def _listed(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def without_text(names: Sequence[str]) -> str:
+    """What's said under a channel that a Function keeps off, and that others use."""
+    return f"{_listed(names)} {'uses' if len(names) == 1 else 'use'} this output too, and can't have it on meanwhile."
+
+
 def shared_text(names: Sequence[str], decides: str) -> str:
     """What's said under a channel that other Functions use too, as it was decided on 2026-12-25.
 
     :param decides: who decides alone by the order set on the output's page. Nothing without an order
     """
-    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    said = f"{listed} {'uses' if len(names) == 1 else 'use'} this output too."
+    said = f"{_listed(names)} {'uses' if len(names) == 1 else 'use'} this output too."
     if decides:
         return f"{said} {decides} decides for it while it works, by the order set on the output's page."
     together = "either of them wants" if len(names) == 1 else "any of them wants"
@@ -989,22 +997,30 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         top = [one for one in devices.all() if one.parent_id is None]
         picks = device_picks(registry.units, top)
         commands = {one.id: commands_of(one.kind, registry.find(one.kind, one.module)) for one in top}
-        function, shared = parent or device, {}
+        function, shared, without = parent or device, {}, {}
         # Only a Function's request is shared with the others': an Input's Action switches once
         if function.kind == "function":
             names = {one.id: one.name for one in top}
             orders = {
                 channel.id: (channel.settings or {}).get("order") or () for one in top for channel in one.channels
             }
-            using = devices.others_using([pick.id for pick in picks.channels], function.id)
+            every = [pick.id for pick in picks.channels]
+            using = devices.others_using(every, function.id)
             for channel_id, others in using.items():
                 # Of those that use it: one that chose another output since is still in the order, and
                 # decides nothing here
                 users = {function.id, *(other_id for other_id, _ in others)}
                 first = next((one for one in orders.get(channel_id, ()) if one in users), "")
                 decides = "This Function" if first == function.id else names.get(first, "")
-                shared[channel_id] = shared_text([name for _, name in others], decides)
-        return replace(picks, commands=commands, shared=shared, methods=listed_methods, values=values, draw=draw)
+                others_names = [name for _, name in others]
+                shared[channel_id] = shared_text(others_names, decides)
+                without[channel_id] = without_text(others_names)
+            for channel_id, others in devices.others_using(every, function.id, option_tools.KEEPS_OFF).items():
+                keeping = f"{_listed([name for _, name in others])} can keep this output off."
+                shared[channel_id] = f"{shared.get(channel_id, '')} {keeping}".strip()
+        return replace(
+            picks, commands=commands, shared=shared, without=without, methods=listed_methods, values=values, draw=draw
+        )
 
     def units_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, tuple[str, str]]:
         """The units of the measurements there are, for a form with values of one."""
@@ -1647,8 +1663,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     async def delete_page(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
         device = await run_in_threadpool(find, device_id)
-        uses = await run_in_threadpool(devices.used_by, device.id)
-        return site.page(request, "device_delete.html", login, **context(login, device=device, uses=uses))
+        uses = await run_in_threadpool(devices.used_by_lines, device.id)
+        loses = await run_in_threadpool(devices.not_kept_off_without, device.id)
+        return site.page(request, "device_delete.html", login, **context(login, device=device, uses=uses, loses=loses))
 
     @app.post(base + "/{device_id}/delete")
     async def delete(request: Request, device_id: str) -> Response:
@@ -1658,11 +1675,12 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         device = await run_in_threadpool(find, device_id)
         try:
             await run_in_threadpool(devices.delete, device.id, "clear" in form)
-        except InUse as error:
+        except InUse:
             # Something started using it since the page that asked was shown: asked again, with it
-            page = site.page(
-                request, "device_delete.html", login, status=409, **context(login, device=device, uses=error.uses)
-            )
+            loses = await run_in_threadpool(devices.not_kept_off_without, device.id)
+            uses = await run_in_threadpool(devices.used_by_lines, device.id)
+            shown = context(login, device=device, uses=uses, loses=loses)
+            page = site.page(request, "device_delete.html", login, status=409, **shown)
             return page
         await daemon.reload(device.id)
         site.told.tell()

@@ -450,7 +450,7 @@ class DeviceOutputs:
     def release(self, channel: Any) -> None:
         raise ModuleError(ONLY_A_FUNCTION)
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
         raise ModuleError(ONLY_A_FUNCTION)
 
     def free(self, channel: Any) -> None:
@@ -489,7 +489,7 @@ class NoOutputs:
     def release(self, channel: Any) -> None:
         self.set(channel)
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
         return self.set(channel)
 
     def free(self, channel: Any) -> None:
@@ -516,13 +516,18 @@ class OtherDevices:
         activate: Callable[[DeviceInfo, str, bool], Any],
         command: Callable[[DeviceInfo, str, str, Mapping[str, Any]], Any],
         loop: asyncio.AbstractEventLoop,
+        state: Callable[[str], str],
     ) -> None:
         """
+        :param state: how a device is doing, by its ID
         :param activate: the daemon's coroutine that activates a device for another one, or deactivates it
         :param command: the daemon's coroutine that runs a device's command for another one
         """
         self._context, self._module, self._loop = context, module, loop
-        self._activate, self._command = activate, command
+        self._activate, self._command, self._state = activate, command, state
+
+    def state(self, device: Any) -> str:
+        return self._state(self._chosen(device, to_read=True))
 
     def activate(self, device: Any, active: bool = True) -> bool:
         if not isinstance(active, bool):
@@ -532,7 +537,7 @@ class OtherDevices:
     def command(self, device: Any, command: str, **fields: Any) -> str:
         return str(self._wait_for(self._command(self._context.device, self._chosen(device), str(command), fields)))
 
-    def _chosen(self, device: Any) -> str:
+    def _chosen(self, device: Any, to_read: bool = False) -> str:
         if ASKER_ENDED.get()():
             raise ModuleError(ENDED_TEXT)
         if device is None:
@@ -542,7 +547,8 @@ class OtherDevices:
         used = {
             one.id
             for one in option_tools.references(options, self._context.device.options)
-            if one.target == "device" and not (option_tools.option_at(options, one.option) or {}).get("reads")
+            if one.target == "device"
+            and (to_read or not (option_tools.option_at(options, one.option) or {}).get("reads"))
         }
         if device_id not in used:
             raise ModuleError(NOT_CHOSEN)
@@ -569,6 +575,9 @@ class OtherDevices:
 
 class NoDevices:
     """For a context that nothing activates or commands other devices for: a module's check."""
+
+    def state(self, device: Any) -> str:
+        raise ModuleError("No device can be looked at here")
 
     def activate(self, device: Any, active: bool = True) -> None:
         raise ModuleError("No device can be activated here")
@@ -617,8 +626,10 @@ class DeviceContext:
         methods: Methods | None = None,
         stored_in: Callable[[str], str | None] | None = None,
         shown_in: Callable[[str], str | None] | None = None,
+        name_of: Callable[[str], str] | None = None,
     ) -> None:
         """
+        :param name_of: what a measurement, a channel or a device is called, by its ID
         :param shown_in: and the unit its user chose to have it shown in, or ""
         :param stored_in: the unit another device's measurement is stored in, by its ID
         :param methods: what the methods of all devices have in common: the daemon's
@@ -637,6 +648,7 @@ class DeviceContext:
         self.device = device
         self._module, self._stored_in = module, stored_in or (lambda measurement_id: None)
         self._shown_in = shown_in or self._stored_in
+        self._name_of = name_of or (lambda chosen: "")
         self.options = module.validate(device.options)
         self.channels: Mapping[int, Any] = {
             channel.number: SimpleNamespace(
@@ -660,6 +672,8 @@ class DeviceContext:
         self.again: float | datetime | None = None
         # Why it wants no say over its channels, and whether this run is its period's own
         self.stands_down = ""
+        # Whether its module has called waiting(): "waits" can be the daemon's own word too, as for the clock
+        self.said_it_waits = False
         self.on_time = True
         # Saves some of its own options, on the loop: its runner has them before this returns
         self.on_save_options: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None
@@ -844,6 +858,7 @@ class DeviceContext:
 
     def waiting(self, why: str) -> None:
         self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"
+        self.said_it_waits = True
 
     def stand_down(self, why: str) -> None:
         self.stands_down = str(why)[:SHOWN_MOST] or "It stands down"
@@ -872,6 +887,11 @@ class DeviceContext:
 
     def stored_in(self, measurement: Any) -> str | None:
         return self._stored_in(_measurement_id(measurement))
+
+    def name_of(self, chosen: Any) -> str:
+        for kind in ("measurement", "channel", "device"):
+            chosen = getattr(chosen, kind, chosen)
+        return self._name_of(str(chosen))
 
     def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         measurement_id = _measurement_id(measurement)

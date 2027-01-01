@@ -69,6 +69,7 @@ nav:
     - What the parts are for: understand/parts.md
     - Measurements and units: understand/measurements.md
     - Who decides about an output: understand/outputs.md
+    - Rules: understand/rules.md
     - Starting, stopping and failing: understand/running.md
     - Dashboards: understand/dashboards.md
     - Blueprints: understand/blueprints.md

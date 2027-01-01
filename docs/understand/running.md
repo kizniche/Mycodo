@@ -57,7 +57,7 @@ If a run fails, the Function tries again within a minute. A request it made earl
 
 ## When you stop or update Mycodo
 
-The Functions stop first, without switching anything. Each output is then set to the state selected under **When Mycodo stops**, which can be off, on, or left as it is. One that you hold off stays off. [What happens during an update](updating.md) describes the rest.
+The Functions stop first, without switching anything. Each output is then set to the state selected under **When Mycodo stops**, which can be off, on, or left as it is. One that you hold off stays off, and so does one that a [Rule](rules.md) keeps off. [What happens during an update](updating.md) describes the rest.
 
 ## When Mycodo crashes
 

@@ -817,7 +817,8 @@ async def test_an_action_that_deactivates_its_own_function_ends_the_list(daemon,
     assert names(act) == ["Open", "Ends"] and not devices.get(pid.id).enabled
     await at(daemon, tank, "off")
     await eventually(lambda: not [one for one in daemon._runners.values() if one.device.kind == "action"])
-    assert "PID: Deactivated by the action Ends of PID" in told() and "PID: Ends: True" in told()
+    assert "PID: Deactivated by the action Ends of PID" in told()
+    # Not what its own run came to, "Ends: True": that run can be ended before it has said so
 
 
 async def test_actions_are_taken_up_as_theyre_added_changed_moved_and_deleted(daemon, devices, valves, acts, act, told):

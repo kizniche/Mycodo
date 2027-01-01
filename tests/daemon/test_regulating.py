@@ -16,6 +16,7 @@ from mycodo.services.devices import RECORDED_KEY
 
 from ..helpers import eventually
 from .test_builtin_actions import builtin  # noqa: F401
+from .test_functions import system  # noqa: F401
 from .test_methods import probe, service, temperature  # noqa: F401
 from .test_outputs import add, daemon, recorded, sets, valves  # noqa: F401
 from .test_run_program import clock, grow, notes, program, run  # noqa: F401
@@ -428,3 +429,26 @@ async def test_a_setpoints_unit_is_known_as_its_measurements_is_changed(daemon, 
     devices.update_measurement(probe.measurements[0].id, display_unit="fahrenheit")
     await daemon.units_changed(probe.id)
     assert daemon._shown_in[recorded_as] == "fahrenheit"
+
+
+async def test_a_paused_one_that_gets_a_schedule_while_the_clock_is_wrong_stays_paused(
+    daemon, devices, valves, builtin, probe, air, service, system
+):
+    """It waits for the clock from then on, which the daemon says and not its module: it still has no say."""
+    heater = add(devices, "Heater")
+    dimmer = heater.channels[2]
+    pid = made(devices, "pid", probe, setpoint=24, raise_output=on(dimmer), ki=0)
+    day = service.add("schedule", "Day", {"kind": "temperature"})
+    service.set_rows(day.id, [{"time": "06:00:00", "value": 24}, {"time": "22:00:00", "value": 18}])
+    daemon.clock = system.clock()
+    await daemon.start()
+    await goes_to(daemon, dimmer, 40.0)
+    await daemon.command(pid.id, "pause", {})
+    await goes_to(daemon, dimmer, "off")
+    await daemon.switch(dimmer.id, amount=70, by="the user kyle")
+    await daemon.command(pid.id, "choose_method", {"method": {"method": day.id}})
+    await eventually(lambda: daemon.status_of(pid.id).waits_for_clock)
+    await asyncio.sleep(0.2)
+    # A user can still switch it
+    await daemon.switch(dimmer.id, amount=30, by="the user kyle")
+    await goes_to(daemon, dimmer, 30.0)

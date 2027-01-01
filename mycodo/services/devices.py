@@ -337,6 +337,8 @@ class DeviceInfo:
     action_list: str = ""
     no_wait: bool = False
     actions_again: str = "skip"
+    # The channels a Function keeps off until it knows that it needn't, also when its options don't fit its module
+    keeps_off: tuple[str, ...] = ()
 
 
 class _Unset(Enum):
@@ -777,7 +779,10 @@ class DeviceService:
         parent_module = self._registry.find(parent.kind, parent.module)
         if parent_module is None:
             return
-        controlled = set(option_tools.controlled(parent_module.options, parent.options))
+        controlled = {
+            *option_tools.controlled(parent_module.options, parent.options),
+            *option_tools.held(parent_module.options, parent.options),
+        }
         for used in option_tools.references(module.options, device.options):
             if used.target == "channel" and used.id in controlled:
                 raise InvalidOptions(
@@ -1520,7 +1525,9 @@ class DeviceService:
             of = channel.device if channel is not None else None
             if channel is not None and of is not None:
                 target = (channel.name or f"Channel {channel.number}") if len(of.channels) > 1 else ""
-                shared = tuple(self._others_using(session, [channel.id], device.id).get(channel.id, ()))
+                if option_tools.part_of(module.options, owner.options, used.option) != option_tools.READS:
+                    both = (option_tools.ASKS, option_tools.KEEPS_OFF)
+                    shared = tuple(self._others_using(session, [channel.id], device.id, both).get(channel.id, ()))
         elif used.target == "measurement":
             measurement = session.get(Measurement, used.id)
             of = measurement.device if measurement is not None else None
@@ -1538,17 +1545,21 @@ class DeviceService:
             of.id, of.kind, of.name, target, what_for, None if mine else owner.id, "" if mine else owner.name, shared
         )
 
-    def others_using(self, channel_ids: Iterable[str], but: str | None = None) -> dict[str, list[tuple[str, str]]]:
+    def others_using(
+        self, channel_ids: Iterable[str], but: str | None = None, part: str = option_tools.ASKS
+    ) -> dict[str, list[tuple[str, str]]]:
         """For each of some channels: the Functions that have it chosen, themselves or in one of their
-        Actions, as ID and name. They share it, as its Output's page says.
+        Actions, as ID and name. They share it, as its Output's page says. Not one that only looks at it.
 
         :param but: a device that isn't listed, nor are its Actions: the one that asks
+        :param part: those that ask for it, or with KEEPS_OFF those that can keep it off
         """
         with self._database.read() as session:
-            return self._others_using(session, list(channel_ids), but)
+            return self._others_using(session, list(channel_ids), but, (part,))
 
-    @staticmethod
-    def _others_using(session: Session, channel_ids: list[str], but: str | None) -> dict[str, list[tuple[str, str]]]:
+    def _others_using(
+        self, session: Session, channel_ids: list[str], but: str | None, parts: Sequence[str]
+    ) -> dict[str, list[tuple[str, str]]]:
         found: dict[str, list[tuple[str, str]]] = {}
         if not channel_ids:
             return found
@@ -1560,12 +1571,19 @@ class DeviceService:
         for row in rows:
             owner = row.from_device
             function = owner.parent if owner is not None and owner.parent is not None else owner
-            if function is None or function.kind != DeviceKind.FUNCTION or function.id == but:
+            if owner is None or function is None or function.kind != DeviceKind.FUNCTION or function.id == but:
+                continue
+            if self._part_of(owner, row.option) not in parts:
                 continue
             names = found.setdefault(str(row.to_channel_id), [])
             if (function.id, function.name) not in names:
                 names.append((function.id, function.name))
         return found
+
+    def _part_of(self, owner: Device, option: str) -> str:
+        """What a device does with a channel or a device it has chosen. One whose module isn't there may ask for it."""
+        module = self._registry.find(owner.kind, owner.module)
+        return option_tools.part_of(module.options, owner.options, option) if module is not None else option_tools.ASKS
 
     def used_by(self, device_id: str) -> list[Use]:
         """Every option of another device, a widget or a method that uses this device, its channels or
@@ -1573,6 +1591,21 @@ class DeviceService:
         with self._database.read() as session:
             device = self._device(session, device_id)
             return self._uses(session, device) + self._interlocked(session, device)
+
+    def not_kept_off_without(self, device_id: str) -> list[tuple[str, list[str]]]:
+        """The active Functions that lose a device when it's deleted, each with the channels of other Outputs it
+        then can't keep off any more: their names, for a person to read."""
+        with self._database.read() as session:
+            device = self._device(session, device_id)
+            owners = {one.owner_id for one in self._uses(session, device) if one.owner_kind == "device"}
+            found = []
+            for owner in (self._device(session, one) for one in owners):
+                kept = self._keeps_off(self._registry.find(owner.kind, owner.module), owner) if owner.enabled else ()
+                channels = [session.get(Channel, one) for one in kept]
+                names = [_channel_label(one) for one in channels if one is not None and one.device_id != device.id]
+                if names:
+                    found.append((owner.name, names))
+            return sorted(found)
 
     def used_by_lines(self, device_id: str) -> list[UsedBy]:
         """What uses a device, a line for each user, option and channel or measurement, deactivated ones too.
@@ -1598,7 +1631,8 @@ class DeviceService:
                     page_kind, page_id = shown_on.kind, shown_on.id
                     if owner.parent is not None:
                         name, enabled = f"{owner.name} ({owner.parent.name})", owner.enabled and owner.parent.enabled
-                    function = shown_on if shown_on.kind == DeviceKind.FUNCTION else None
+                    asks = self._part_of(owner, use.option) == option_tools.ASKS
+                    function = shown_on if shown_on.kind == DeviceKind.FUNCTION and asks else None
                 else:
                     function = None
                 target = ""
@@ -2463,7 +2497,14 @@ class DeviceService:
             action_list=device.action_list,
             no_wait=device.action_no_wait,
             actions_again=device.actions_again,
+            keeps_off=self._keeps_off(module, device),
         )
+
+    @staticmethod
+    def _keeps_off(module: LoadedModule | None, device: Device) -> tuple[str, ...]:
+        if module is None or device.kind != DeviceKind.FUNCTION:
+            return ()
+        return tuple(option_tools.kept_off(module.options, device.options))
 
     @staticmethod
     def _shown_settings(module: LoadedModule | None, channel: Channel) -> dict[str, Any]:

@@ -440,6 +440,15 @@ class Lists:
                 assert one.task is not None
                 await asyncio.wait({one.task})
                 continue
+            undone = self._of.get(self._undoes.get(which, ""))
+            if undone is not None and undone.running:
+                # Run once more meanwhile, beside the line: what it does isn't to come after what undoes it
+                assert undone.task is not None
+                if self.again == START_OVER:
+                    await self._end_run_of(self._undoes[which], undone.task)
+                else:
+                    await asyncio.wait({undone.task})
+                continue
             self._line.popleft()
             if self._steps.get(which) or not self._ready.is_set():
                 self.run(which, values)

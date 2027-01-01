@@ -218,7 +218,7 @@ def test_a_channels_own_settings(client, daemon):
     assert f'name="interlock_wait_{channel.id}" value="5"' in fans_page
     # Deleting the other asks first
     asked = client.get(f"/outputs/{fan.id}/delete").text
-    assert f'{relay.name} <span class="muted">(never on together with)</span>' in asked
+    assert f'{relay.name} <span class="muted">(Never on together with it)</span>' in asked
     wrong = client.post(
         f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form | {f"interlock_wait_{fans.id}": "a while"}
     )

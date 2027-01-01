@@ -56,6 +56,7 @@ MODULE = {
         {"id": "fan", "type": "channel", "label": "Fan", "controls": True},
         {"id": "valve", "type": "channel", "label": "Valve"},
         {"id": "level", "type": "measurement", "label": "Level"},
+        {"id": "watched", "type": "device", "label": "Watched", "kinds": ["output"], "reads": True},
         {"id": "setpoint", "type": "number", "label": "Setpoint", "default": 20, "live": True},
     ],
     "commands": [{"id": "do", "label": "Do", "fields": [{"id": "code", "type": "text", "label": "Code"}]}],
@@ -191,11 +192,14 @@ DONE = str(Answer("done"))
 
 async def test_all_a_function_can_ask_for(daemon, add, fan, steps):
     inlet, drain = fan.channels[:2]
-    device = await add(period=60, fan=inlet, valve=drain)
+    device = await add(period=60, fan=inlet, valve=drain, watched={"device": fan.id})
     for asks, says in (
+        ("self.name_of(fan), self.name_of(self.options.watched)", f"('{fan.name}: Inlet', '{fan.name}')"),
+        ("self.devices.state(self.options.watched)", "running"),
         ("outputs.set(fan, 'on')", DONE),
         ("outputs.state(fan)", "on"),
         ("outputs.set(fan, 'on', duration=30)", DONE),
+        ("outputs.keep_off(fan, 'The tank is empty', wait=False).state", "waiting"),
         ("outputs.keep_off(fan, 'The tank is empty')", DONE),
         ("outputs.set(fan, 'on').state", "waiting"),
         ("outputs.free(fan)", ""),
@@ -453,7 +457,7 @@ async def test_what_still_runs_of_a_deactivated_one_switches_nothing(daemon, add
 async def test_one_that_says_it_asks_from_a_loop_holds_up_nobody(daemon, add, fan, what):
     """It has no async def methods. The daemon would wait for itself, and stop for good."""
     device = await add(period=60, fan=fan.channels[0])
-    given = {"outputs.set": ["on", None, None, False, None], "outputs.keep_off": ["why"]}.get(what, [])
+    given = {"outputs.set": ["on", None, None, False, None], "outputs.keep_off": ["why", True]}.get(what, [])
     asked = {"ask": 9999, "what": what, "given": [fan.channels[0].id, *given], "on_a_loop": True}
     lies = (
         "import mycodo.isolation.wire as wire\nguest, answered, answer = self._context._guest, threading.Event(), []\n"

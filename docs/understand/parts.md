@@ -28,14 +28,16 @@ A sensor has no knowledge of the heater, and the heater has none of the sensor. 
 | Set the speed of a fan according to the temperature | [Follow](../reference/functions/follow.md), with a measurement |
 | Do something at 8:00, or half an hour before sunset | [At Set Times](../reference/functions/at_time.md), with Actions |
 | Do something at an interval | [Timer](../reference/functions/timer.md), with Actions |
+| Keep a pump off while the tank is empty, or run a fan for as long as the light is on | [Rule](../reference/functions/rule.md), explained under [Rules](rules.md) |
+| Get a message when something has been too warm for a while | [Rule](../reference/functions/rule.md), with an Action |
 | Do several things in sequence at the press of a button | [Run Actions](../reference/functions/run_actions.md) |
 | Progress through phases that last days or weeks | [Run a Program](../reference/functions/run_program.md) |
 
-There's a difference among these that's easy to overlook. Bang-Bang Control, PID, and Follow continuously maintain a state: they check it over and over, and correct whatever has changed. At Set Times, Timer, Run Actions, and Run a Program do something at a particular moment and are then finished until the next one. If your light could be controlled either way, choose the kind that maintains it. After a power outage at noon, a Follow Function turns the light back on because it's daytime, whereas an Action that ran at 6:00 won't run again until tomorrow.
+There's a difference among these that's easy to overlook. Bang-Bang Control, PID, and Follow continuously maintain a state: they check it over and over, and correct whatever has changed. So does a Rule with the outputs in its list. At Set Times, Timer, Run Actions, and Run a Program do something at a particular moment and are then finished until the next one. If your light could be controlled either way, choose the kind that maintains it. After a power outage at noon, a Follow Function turns the light back on because it's daytime, whereas an Action that ran at 6:00 won't run again until tomorrow.
 
 ## Actions
 
-At Set Times, Timer, Run Actions, and Run a Program determine *when* something happens, and the Actions you add to them determine *what*. They run in order, each one waiting for the one before it to finish. To run two pumps with a pause in between, you'd add three Actions: turn on the first pump for 60 seconds, wait 300 seconds, and turn on the second pump for 60 seconds.
+At Set Times, Timer, Run Actions, Run a Program, and Rule determine *when* something happens, and the Actions you add to them determine *what*. They run in order, each one waiting for the one before it to finish. To run two pumps with a pause in between, you'd add three Actions: turn on the first pump for 60 seconds, wait 300 seconds, and turn on the second pump for 60 seconds.
 
 An Action is inactive when it's added, just like a device, so that it can't run before it's been configured. Activate each of the Actions, and then the Function they belong to.
 

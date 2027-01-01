@@ -293,6 +293,11 @@ class Sharing:
         decision = share.demand.decide(_now()) if share is not None else None
         return decision is not None and decision.source == OVERRIDE and not decision.want.on
 
+    def is_kept_off(self, channel_id: str) -> bool:
+        """Whether a Function keeps a channel off, also one that a user has on all the same for now."""
+        share = self._shares.get(channel_id)
+        return share is not None and bool(share.demand.kept_off_by())
+
     def kept_off(self, channel_id: str, by: str) -> None:
         """An Output starts a channel as off for what isn't one of those that ask: it stays so as after a switch
         by hand, unless something does ask."""
@@ -595,6 +600,18 @@ class Sharing:
         share = self._share(channel_id)
         share.demand.keep_off(function, name, why)
         self._look_at(share)
+
+    def keep_off_first(
+        self, channel_ids: Iterable[str], function: str, name: str, why: str, anew: bool = False
+    ) -> None:
+        """Keep channels off before the Function that can do so has run. Not a channel that isn't there any more.
+
+        :param anew: this is why, whatever it gave as its reason before. Otherwise that stays: it's started again
+        """
+        for channel_id in channel_ids:
+            share = self._shares.get(channel_id)
+            if share is not None and (anew or function not in share.demand.kept_off_by()):
+                self.keep_off(channel_id, function, name, why)
 
     def free(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
