@@ -39,9 +39,9 @@ Mycodo 9 is a rewrite of Mycodo. It isn't finished, but it can already be instal
 
 -  Anything can change without warning. There's no guarantee that your setup keeps working after an update, and you may have to set it up again.
 -  Only a few sensors are supported so far. Check the `list of Inputs <https://kizniche.github.io/Mycodo/9/inputs/>`__ before you install it.
--  Nothing is carried over from Mycodo 8, neither your settings nor your measurements.
+-  Nothing is carried over from Mycodo 8, neither your settings nor your measurements. `Coming from Mycodo 8 <https://kizniche.github.io/Mycodo/9/start/from-mycodo-8/>`__ explains why, what's new, and what isn't there yet.
 
-It requires a 64-bit Debian 12 or 13, or a version of Raspberry Pi OS based on one of them. It can be installed beside Mycodo 8 and doesn't change it, but a GPIO pin can only be used by one of the two at a time.
+It requires a 64-bit Debian 12 or 13, or a version of Raspberry Pi OS based on one of them. If the computer already runs Mycodo 8, read `Beside Mycodo 8 <https://kizniche.github.io/Mycodo/9/start/install/#beside-mycodo-8>`__ before you install anything. If your Mycodo 8 uses InfluxDB 1, installing InfluxDB 2 for Mycodo 9 removes it, and Mycodo 8 can no longer store or read its measurements.
 
 To install it, follow `Install Mycodo <https://kizniche.github.io/Mycodo/9/start/install/>`__ in its manual. If something doesn't work or isn't clear, please `create an issue <https://github.com/kizniche/Mycodo/issues>`__ and mention that it's about Mycodo 9. To read what's planned, ask a question or suggest something, see the `discussion about Mycodo 9 <https://github.com/kizniche/Mycodo/discussions/1550>`__.
 

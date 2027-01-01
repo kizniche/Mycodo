@@ -1,7 +1,7 @@
 # Install Mycodo
 
 !!! warning "Not for a system you depend on yet"
-    Mycodo 9 is still in development. There hasn't been a release, and a configuration you create now may not carry over to the first one. These instructions are for trying it out and for helping to test it. If you need a system to rely on today, use [Mycodo 8](https://kizniche.github.io/Mycodo/8/).
+    Mycodo 9 is still in development. There hasn't been a release, and a configuration you create now may not carry over to the first one. These instructions are for trying it out and for helping to test it. If you need a system to rely on today, use [Mycodo 8](https://kizniche.github.io/Mycodo/8/). If you already do, [Coming from Mycodo 8](from-mycodo-8.md) says what's different and what isn't there yet.
 
 ## Requirements
 
@@ -9,7 +9,7 @@
 - An internet connection and about 1 GB of free space.
 - A terminal, and a user who may use `sudo`.
 
-Mycodo 9 can be installed on a computer that already runs Mycodo 8, and doesn't change it. Keep in mind that a pin can only be used by one of the two at a time.
+If the computer already runs Mycodo 8, read [the section about that](#beside-mycodo-8) before you install anything. Depending on its database, Mycodo 8 could lose access to its measurements.
 
 ## 1. Install the prerequisites
 
@@ -58,6 +58,19 @@ The top of every page of the web interface should also say **Daemon is running**
 Next: [the pages](pages.md) of the web interface.
 
 ## Other situations
+
+### Beside Mycodo 8
+
+Mycodo 9 can be installed on a computer that runs Mycodo 8, as long as Mycodo 8 uses InfluxDB 2. To find out which version is installed, run:
+
+```bash
+dpkg -l influxdb influxdb2
+```
+
+- If the line of `influxdb2` begins with `ii`, you have InfluxDB 2. Skip its installation in step 1, and give the installer one of the options [described below](#an-influxdb-you-already-use). Mycodo 9 uses a bucket of its own there, and leaves the one of Mycodo 8 alone.
+- If the line of `influxdb` begins with `ii`, you have InfluxDB 1. Don't install InfluxDB 2 on this computer, because that removes InfluxDB 1, and Mycodo 8 can no longer store or read its measurements. Use another computer for Mycodo 9, or another memory card.
+
+Don't let both versions use the same pin, sensor, or output at the same time.
 
 ### An InfluxDB you already use
 

@@ -67,6 +67,7 @@ markdown_extensions:
 nav:
   - What Mycodo is: index.md
   - Getting started:
+    - Coming from Mycodo 8: start/from-mycodo-8.md
     - Install Mycodo: start/install.md
     - The pages of Mycodo: start/pages.md
     - Your first sensor: start/first-sensor.md

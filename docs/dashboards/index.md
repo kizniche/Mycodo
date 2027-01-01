@@ -49,7 +49,7 @@ Press **Full screen** at the top of a dashboard to see only its widgets, without
 
 The address of the page then ends with `?full=1`. If you set that address as the start page of the browser on your display, the dashboard opens this way by itself.
 
-Log in there as a user with the role Kiosk. That user can look at the dashboards, but can't change them, or anything else: the widgets have no buttons then, and say "by a user" in place of the name of whoever switched something. If you do want to switch your lights at that display, it takes the role Editor, which can change the settings as well.
+The role Kiosk is meant for such a display. Mycodo doesn't have a page for adding users yet, though, so for now you have to log in there as yourself. A user with the role Kiosk can look at the dashboards, but can't change them, or anything else: the widgets have no buttons then, and say "by a user" in place of the name of whoever switched something. If you do want to switch your lights at that display, it takes the role Editor, which can change the settings as well.
 
 ## When a device is deleted or changed
 
