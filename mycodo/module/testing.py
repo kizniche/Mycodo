@@ -166,6 +166,35 @@ class FakeI2C:
         return bytes(reply[:count])
 
 
+class FakeUart:
+    """A serial port that a test plays. ``written`` is everything the module sent, and ``replies`` what each of its
+    reads gets, in order: bytes, or an exception to raise. Without one, nothing came in time."""
+
+    def __init__(self, device: str = "/dev/serial0", baud: int = 9600) -> None:
+        self.device, self.baud = device, baud
+        self.replies: list[bytes | Exception] = []
+        self.written: list[bytes] = []
+        self.cleared = 0
+
+    def write(self, data: Bytes) -> None:
+        self.written.append(bytes(data))
+
+    def read(self, count: int, timeout: float = 1.0) -> bytes:
+        return self._reply()[:count]
+
+    def read_until(self, end: Bytes = b"\n", timeout: float = 1.0) -> bytes:
+        return self._reply()
+
+    def clear(self) -> None:
+        self.cleared += 1
+
+    def _reply(self) -> bytes:
+        reply = self.replies.pop(0) if self.replies else b""
+        if isinstance(reply, Exception):
+            raise reply
+        return bytes(reply)
+
+
 class FakeOutputPin:
     """A pin a module switches, played by a test: ``on`` is what it is now, ``switched`` everything it was set to."""
 
@@ -257,7 +286,8 @@ class FakePwm:
 class FakeBus:
     """The buses and pins of a module under test.
 
-    ``context.bus.device(0x40)`` is what ``self.bus.i2c()`` gives the module. ``context.bus.outputs``,
+    ``context.bus.device(0x40)`` is what ``self.bus.i2c()`` gives the module, and ``context.bus.port()`` what
+    ``self.bus.uart()`` does. ``context.bus.outputs``,
     ``.inputs`` and ``.pwms`` hold the pins the module asked for, by name; ``context.bus.input("GPIO4")``
     gives one before the module runs, to set its level or play edges. A name in ``pwm_missing`` is a
     pin the system has no PWM for.
@@ -266,6 +296,7 @@ class FakeBus:
     def __init__(self, context: "FakeContext") -> None:
         self._context = context
         self.devices: dict[tuple[int, int], FakeI2C] = {}
+        self.ports: dict[str, FakeUart] = {}
         self.outputs: dict[str, FakeOutputPin] = {}
         self.inputs: dict[str, FakeInputPin] = {}
         self.pwms: dict[str, FakePwm] = {}
@@ -321,6 +352,20 @@ class FakeBus:
     def device(self, address: int, bus: int = 1) -> FakeI2C:
         """The device at an address, to give it its registers and replies before the module runs."""
         return self.devices.setdefault((bus, address), FakeI2C(bus, address))
+
+    def port(self, device: str = "/dev/serial0") -> FakeUart:
+        """The serial port of a name, to give it its replies before the module runs."""
+        return self.ports.setdefault(device, FakeUart(device))
+
+    def uart(self, option: Any = None) -> FakeUart:
+        value = option if option is not None else getattr(self._context.options, "uart", None)
+        if value is None:
+            raise ModuleError(
+                "self.bus.uart() needs an option of type uart: one with the id uart, or the one that's given to it"
+            )
+        port = self.port(str(value.device))
+        port.baud = int(value.baud)
+        return port
 
     def i2c(self, option: Any = None) -> FakeI2C:
         value = option if option is not None else getattr(self._context.options, "i2c", None)

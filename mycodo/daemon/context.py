@@ -30,6 +30,7 @@ from mycodo.db import Device as DeviceRow
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
+from mycodo.hardware.uart import Port
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
 from mycodo.methods import Program, other_of
 from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, Run, tracking
@@ -52,6 +53,10 @@ HISTORY_TIMEOUT = 30.0
 # How the keys begin that Mycodo itself keeps in a device's saved state: what a Function's run is in the
 # middle of, a channel that's held, a manual override, when it goes off, and that a method's values were recorded
 OWN_KEYS = (RUN_KEY, "hold:", "override:", "ends:", "recorded:")
+UART_ON_THE_LOOP = (
+    "self.bus.uart() is for a plain def method: a serial port is waited for, "
+    "which holds up every other device from an async def one"
+)
 I2C_ON_THE_LOOP = (
     "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
     "which holds up every other device from an async def one"
@@ -283,6 +288,7 @@ class DeviceBus:
         self._system, self._log = system, log
         self._on_the_loop = on_the_loop
         self._devices: dict[tuple[int, int, str | None], Device] = {}
+        self._ports: dict[str, Port] = {}
         self._pins, self._owner, self._stopping = pins, owner, stopping
         self._held: list[InputPin | OutputPin | PwmPin] = []
         # For an Output whose module can end: its pins stay as they are until the next one takes them
@@ -304,6 +310,23 @@ class DeviceBus:
         device.find()
         self._devices[key] = device
         return device
+
+    def uart(self, option: Any = None) -> Port:
+        if self._on_the_loop():
+            raise ModuleError(UART_ON_THE_LOOP)
+        value = option if option is not None else getattr(self._options, "uart", None)
+        name, baud = getattr(value, "device", None), getattr(value, "baud", None)
+        if name is None or baud is None:
+            raise ModuleError(
+                "self.bus.uart() needs an option of type uart: one with the id uart, or the one that's given to it"
+            )
+        port = self._ports.get(name)
+        if port is None or port.closed:
+            port = Port(str(name), int(baud))
+            # Said at once, in setup(), when it isn't there
+            port.open()
+            self._ports[name] = port
+        return port
 
     def addresses(self) -> list[tuple[int, int]]:
         """The I2C buses and addresses the module has asked for. From any thread."""
@@ -357,6 +380,13 @@ class DeviceBus:
             )
         return value
 
+    def let_go_of_ports(self) -> None:
+        """Another device can have the serial ports. A read that's waiting for one ends."""
+        # A thread of the module can ask for one just now
+        for port in list(self._ports.values()):
+            port.close()
+        self._ports = {}
+
     def let_go(self) -> None:
         """The module has ended, or couldn't be set up. It asks again for what it uses."""
         if not self.keeps_pins or self._pins is None:
@@ -365,6 +395,7 @@ class DeviceBus:
         for device in self._devices.values():
             device.close()
         self._devices = {}
+        self.let_go_of_ports()
         self._pins.leave(self._owner[0])
 
     def close(self) -> None:
@@ -372,6 +403,7 @@ class DeviceBus:
         for device in self._devices.values():
             device.close()
         self._devices = {}
+        self.let_go_of_ports()
         for pin in self._held:
             try:
                 pin.close()

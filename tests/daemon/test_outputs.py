@@ -405,6 +405,53 @@ async def test_what_the_hardware_reports_is_kept_apart_from_what_was_asked(
         await daemon.stop()
 
 
+DOSER = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "doser", "name": "Doser",
+    "channels": [{"channel": 0, "type": "amount", "name": "Acid"}],
+}
+
+
+class Doser(Output):
+    left = 0
+
+    def set(self, channel, state=None, amount=None, duration=None):
+        # A small amount is over at once
+        Doser.left = amount if state == "on" and (amount or 0) > 1 else 0
+
+    def get(self, channel):
+        return Doser.left or False
+"""
+
+
+async def test_an_amount_ends_by_itself(database, registry, store, devices, write_module, tmp_path):
+    loaded = registry.add_file(write_module(DOSER, "doser.py"), "builtin")
+    doser = devices.update(devices.add("output", "doser").id, enabled=True)
+    daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
+    await daemon.start()
+    try:
+        await running(daemon, doser)
+        runner, acid = daemon._runners[doser.id], doser.channels[0]
+        given = await daemon.switch(acid.id, amount=10)
+        assert (given.state, given.amount, given.problem) == ("on", 10, "")
+        loaded.cls.left = 0
+        async with runner._turns.turn(0):
+            await runner._look(runner.channels[0])
+        over = state_of(daemon, doser)
+        assert (over.state, over.by, over.problem) == ("off", "the end of its amount", "")
+        # Over before it was first asked: that's no fault either
+        given = await daemon.switch(acid.id, amount=0.5)
+        assert (given.state, given.by, given.problem) == ("off", "the end of its amount", "")
+        assert daemon.status_of(doser.id).state == "running"
+        # Without an amount, there's none that could be over: it didn't do it
+        asked = await daemon.switch(acid.id, "on", duration=5)
+        assert (asked.state, asked.problem) == ("on", "Asked on, and it reports off")
+    finally:
+        await daemon.stop()
+
+
 async def test_a_switch_that_fails_is_the_callers_error_and_the_devices(daemon, devices, valves):
     tank = add(devices)
     await daemon.start()

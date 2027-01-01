@@ -80,6 +80,17 @@ nav:
     - Kinds of measurement and units: reference/units.md
     - All Inputs:
       - reference/inputs/ads1115.md
+      - reference/inputs/atlas_co2.md
+      - reference/inputs/atlas_rgb.md
+      - reference/inputs/atlas_do.md
+      - reference/inputs/atlas_ec.md
+      - reference/inputs/atlas_flow.md
+      - reference/inputs/atlas_humidity.md
+      - reference/inputs/atlas_o2.md
+      - reference/inputs/atlas_orp.md
+      - reference/inputs/atlas_ph.md
+      - reference/inputs/atlas_pressure.md
+      - reference/inputs/atlas_pt1000.md
       - reference/inputs/system_cpu_load.md
       - reference/inputs/system_temperature.md
       - reference/inputs/system_disk.md
@@ -110,6 +121,7 @@ nav:
       - reference/outputs/mqtt_value.md
       - reference/outputs/mqtt_duty_cycle.md
       - reference/outputs/mqtt_on_off.md
+      - reference/outputs/pump_atlas_ezo_pmp.md
   - Functions:
     - About Functions: functions/index.md
     - Holding a setpoint: functions/holding.md

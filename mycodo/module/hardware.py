@@ -32,6 +32,10 @@ class NoAnswer(I2CError):
     """
 
 
+class UartError(ModuleError):
+    """A serial port couldn't be used, with what to check."""
+
+
 class PinError(ModuleError):
     """A pin couldn't be used, with what to check."""
 
@@ -99,6 +103,29 @@ class I2C(Protocol):
         """
 
 
+class Uart(Protocol):
+    """A serial port, which is this device's alone while it's active."""
+
+    @property
+    def device(self) -> str:
+        """Its name, such as ``/dev/serial0``."""
+
+    @property
+    def baud(self) -> int: ...
+
+    def write(self, data: Bytes) -> None: ...
+
+    def read(self, count: int, timeout: float = 1.0) -> bytes:
+        """The next ``count`` bytes. Fewer, or none, when no more came within ``timeout`` seconds."""
+
+    def read_until(self, end: Bytes = b"\n", timeout: float = 1.0) -> bytes:
+        """What came up to ``end``, and that with it: a line. Nothing when ``end`` didn't come within ``timeout``
+        seconds. What did come is there for the next call."""
+
+    def clear(self) -> None:
+        """Forget what came and wasn't read, such as the rest of an earlier answer."""
+
+
 class OutputPin(Protocol):
     """A pin a module switches."""
 
@@ -146,6 +173,10 @@ class Bus(Protocol):
         For a plain ``def`` method: talking to a bus waits for the device, which would hold up
         every other device from an ``async def`` one.
         """
+
+    def uart(self, option: Any = None) -> Uart:
+        """The serial port an option of type ``uart`` names: the one with the id ``uart`` when none is given. For a
+        plain ``def`` method, as ``i2c()`` is."""
 
     def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
         """The pin an option of type ``gpio_pin`` names, to switch: the option with the id ``pin`` when

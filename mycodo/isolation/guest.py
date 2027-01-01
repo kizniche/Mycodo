@@ -523,6 +523,11 @@ class GuestBus:
         number, bus, address = self._guest.ask("bus.i2c", option)
         return GuestI2C(self._guest, self._turns.setdefault(bus, threading.RLock()), number, bus, address)
 
+    def uart(self, option: Any = None) -> "GuestUart":
+        if option is not None:
+            option = {name: getattr(option, name, None) for name in ("device", "baud")}
+        return GuestUart(self._guest, *self._guest.ask("bus.uart", option))
+
     def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> "GuestOutputPin":
         return GuestOutputPin(self._guest, *self._guest.ask("bus.output_pin", option, active_low, on))
 
@@ -574,6 +579,23 @@ class GuestI2C:
         with self._turn:
             answer, self.bus = self._guest.ask("i2c.transfer", self._number, write, read)
         return bytes(answer)
+
+
+class GuestUart:
+    def __init__(self, guest: Guest, number: int, device: str, baud: int) -> None:
+        self._guest, self._number, self.device, self.baud = guest, number, device, baud
+
+    def write(self, data: Bytes) -> None:
+        self._guest.ask("uart", self._number, "write", bytes(data))
+
+    def read(self, count: int, timeout: float = 1.0) -> bytes:
+        return bytes(self._guest.ask("uart", self._number, "read", count, timeout))
+
+    def read_until(self, end: Bytes = b"\n", timeout: float = 1.0) -> bytes:
+        return bytes(self._guest.ask("uart", self._number, "read_until", bytes(end), timeout))
+
+    def clear(self) -> None:
+        self._guest.ask("uart", self._number, "clear")
 
 
 class _GuestPin:

@@ -17,6 +17,7 @@ from markupsafe import Markup
 from starlette.datastructures import FormData
 
 from mycodo.hardware.i2c import SYS, buses, identity, what
+from mycodo.hardware.uart import ports
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
 from mycodo.units.shown import InUnit, in_unit
@@ -132,6 +133,8 @@ class Field:
     controls: bool = False
     # For an I2C option: the system's buses, each with what it is
     buses: list[Choice] = field(default_factory=list)
+    # For a serial port: the names of those this computer has
+    ports: list[str] = field(default_factory=list)
     # A password or key was typed and the page is shown again without it: it has to be typed again
     retype: bool = False
     # For a pin: something to say under the list (the board, or that who has each pin isn't known)
@@ -356,6 +359,8 @@ def fields(
             one.choices = [
                 Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
             ]
+        elif kind == "uart":
+            one.ports = ports()
         elif kind == "gpio_pin" and pins:
             try:
                 one.choices = _pins(option, value, pins, device_id)

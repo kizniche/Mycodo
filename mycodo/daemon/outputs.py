@@ -59,6 +59,7 @@ UNKNOWN = -1.0
 ON, OFF = "on", "off"
 # What switches a channel when nobody asks
 STARTUP, SHUTDOWN, TIMER, LONGEST, OUTSIDE = "startup", "shutdown", "its timer", "its longest time on", "outside Mycodo"
+DOSE_OVER = "the end of its amount"
 # A channel's setting that nothing is switched, and what's said of one that was left so when it started
 KEEP, LEFT = "keep", f"{STARTUP} (left as it was)"
 # What switched one that switches others, when one of those was switched by itself
@@ -1149,7 +1150,7 @@ class OutputRunner(Runner):
             if not on and taken is not None:
                 taken(channel)
             raise
-        if on and not channel.on:
+        if on and not channel.on and channel.by != DOSE_OVER:
             raise self._was_too_long(channel)
         if taken is not None:
             taken(channel)
@@ -1735,6 +1736,11 @@ class OutputRunner(Runner):
                 self._all_right()
             if tried or over or not was_known:
                 self._tell(channel)
+            return
+        if channel.dose and channel.on and channel.amount is not None and not reported:
+            # All of it was given, a small amount before this first look. Nobody switched it off
+            self._is_at(channel, reported, DOSE_OVER)
+            self._all_right()
             return
         if just_set:
             # Right after it was set: the hardware didn't do it

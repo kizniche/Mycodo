@@ -379,6 +379,28 @@ def test_the_bus_is_the_daemons(process):
     ]
 
 
+def test_a_serial_port_is_the_daemons(process):
+    process.answers = {"bus.uart": [3, "/dev/serial0", 9600], "uart": b"12\r"}
+    process.loaded(
+        """
+        class Tried(Input):
+            def measure(self):
+                port = self.bus.uart()
+                port.clear()
+                port.write(b"R")
+                return {0: float(port.read_until(b"\\r", 2)), 1: port.baud + len(port.read(5))}
+        """
+    )
+    assert process.call("measure") == {0: 12, 1: 9603}
+    assert process.asked == [
+        ("bus.uart", None),
+        ("uart", 3, "clear"),
+        ("uart", 3, "write", b"R"),
+        ("uart", 3, "read_until", b"\r", 2),
+        ("uart", 3, "read", 5, 1.0),
+    ]
+
+
 def test_what_ends_its_own_thread_is_in_the_log(process):
     process.loaded(
         """

@@ -26,13 +26,15 @@ from mycodo.daemon.context import (
     MYCODOS_KEY,
     OWN_KEYS,
     SHOWN_MOST,
+    UART_ON_THE_LOOP,
     DeviceContext,
 )
 from mycodo.hardware.gpio import EDGES_ON_THE_LOOP, InputPin, OutputPin, PwmPin
 from mycodo.hardware.i2c import Device
+from mycodo.hardware.uart import Port
 from mycodo.isolation import wire
 from mycodo.module import ModuleError
-from mycodo.module.hardware import I2CError, PinError
+from mycodo.module.hardware import I2CError, PinError, UartError
 from mycodo.registry import options as option_tools
 from mycodo.services.devices import RUN_KEY
 
@@ -78,6 +80,7 @@ class Questions:
         self._over, self._waiting_for_edges = False, 0
         self._pins: dict[int, InputPin | OutputPin | PwmPin] = {}
         self._devices: dict[int, Device] = {}
+        self._ports: dict[int, Port] = {}
         self._number = 0
         # In the bus's thread only: what's held, and how often its time was over before it was let go of
         self._held: list[_Held] = []
@@ -146,6 +149,8 @@ class Questions:
             "i2c.transfer": self._transfer,
             "i2c.hold": self._hold,
             "i2c.let_go": self._let_go,
+            "bus.uart": self._uart,
+            "uart": self._ask_a_port,
         }
 
     def _has_ended(self) -> bool:
@@ -176,7 +181,7 @@ class Questions:
             return await self._in(self._threads, self._with_pins[what], given, hardware=True)
         if what in self._on_the_bus:
             if on_a_loop:
-                raise ModuleError(I2C_ON_THE_LOOP)
+                raise ModuleError(UART_ON_THE_LOOP if "uart" in what else I2C_ON_THE_LOOP)
             return await self._in(self._bus, self._on_the_bus[what], given, hardware=True)
         name, _, do = what.partition(".")
         if name in ("state", "run_state") and do in ("save", "delete"):
@@ -213,6 +218,8 @@ class Questions:
         """The process has ended: begin nothing more, and free the pins and buses it had. Returns what's
         still being done with the hardware, when that doesn't end."""
         self._over = True
+        # First, since a read could wait for a long time
+        self._context.bus.let_go_of_ports()
         self._threads.shutdown(wait=False)
         self._hardware.add(let_go := self._loop.run_in_executor(self._bus, self._let_go_of_all))
         self._bus.shutdown(wait=False)
@@ -288,8 +295,9 @@ class Questions:
         # What was let go of when setup() failed isn't had any more
         self._pins = {number: pin for number, pin in self._pins.items() if not pin.closed}
         self._devices = {number: device for number, device in self._devices.items() if not device.closed}
-        if len(self._pins) + len(self._devices) >= HANDLES_MOST:
-            raise ModuleError(f"A module can have {HANDLES_MOST} pins and I2C devices at a time")
+        self._ports = {number: port for number, port in self._ports.items() if not port.closed}
+        if len(self._pins) + len(self._devices) + len(self._ports) >= HANDLES_MOST:
+            raise ModuleError(f"A module can have {HANDLES_MOST} pins, I2C devices and serial ports at a time")
         self._number += 1
         return self._number
 
@@ -323,6 +331,38 @@ class Questions:
         if isinstance(pin, PwmPin) and what == "off":
             return pin.off()
         raise PinError(f"{pin.name} can't do that")
+
+    def _uart(self, option: dict[str, Any] | None) -> tuple[int, str, int]:
+        if option is not None:
+            name, baud = option.get("device"), option.get("baud")
+            if not isinstance(name, str) or not name.startswith("/dev/") or ".." in name:
+                raise TypeError("A serial port is asked for with an option of type uart")
+            if isinstance(baud, bool) or not isinstance(baud, int) or baud <= 0:
+                raise TypeError("A serial port has a baud rate")
+        port = self._context.bus.uart(SimpleNamespace(**option) if option is not None else None)
+        number = next((number for number, one in self._ports.items() if one is port), None)
+        if number is None:
+            number = self._new()
+            self._ports[number] = port
+        return number, port.device, port.baud
+
+    def _ask_a_port(self, number: int, what: str, *given: Any) -> Any:
+        port = self._ports.get(number)
+        if port is None:
+            raise UartError("There's no such serial port")
+        if what == "clear":
+            return port.clear()
+        data = given[0]
+        if what == "write" and isinstance(data, bytes) and len(data) <= TRANSFER_MOST:
+            return port.write(data)
+        timeout = given[1] if len(given) > 1 else None
+        if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not math.isfinite(timeout):
+            raise TypeError("A serial port is read for a number of seconds")
+        if what == "read" and isinstance(data, int) and not isinstance(data, bool) and 0 <= data <= TRANSFER_MOST:
+            return port.read(data, timeout)
+        if what == "read_until" and isinstance(data, bytes) and data:
+            return port.read_until(data, timeout)
+        raise UartError(f"A serial port can't do that: {what}. It sends and gives {TRANSFER_MOST} bytes at a time")
 
     def _i2c(self, option: dict[str, Any] | None) -> tuple[int, int, int]:
         if option is not None:

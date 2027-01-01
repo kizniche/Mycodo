@@ -242,6 +242,12 @@ def test_the_fields_of_a_form(tmp_path):
     assert {one.id: one for one in forms.fields(OPTIONS, values, may_edit_code=True, sys=tmp_path)}["formula"].editable
 
 
+def test_a_serial_port_is_chosen_from_those_there_are(monkeypatch):
+    monkeypatch.setattr(forms, "ports", lambda: ["/dev/serial0", "/dev/ttyUSB0"])
+    (found,) = forms.fields([{"id": "uart", "type": "uart"}], {"uart": {"device": "/dev/ttyUSB0", "baud": 9600}})
+    assert found.ports == ["/dev/serial0", "/dev/ttyUSB0"] and found.value["device"] == "/dev/ttyUSB0"
+
+
 @linux
 def test_an_i2c_option_lists_the_systems_buses_with_what_each_is(tmp_path):
     from ..hardware.test_i2c import make_system

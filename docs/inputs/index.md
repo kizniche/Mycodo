@@ -16,6 +16,7 @@ An Input acquires measurements and stores them. It usually reads a sensor, but i
 | What you have | Input |
 | --- | --- |
 | A sensor that's wired to the computer, for example over I2C | The one with the sensor's name, such as [HTU21D](../reference/inputs/htu21d.md) |
+| A probe on a board of Atlas Scientific, for pH, conductivity, dissolved oxygen, ORP or temperature, or one of their sensors | The one that begins with Atlas and what it measures, such as [Atlas pH](../reference/inputs/atlas_ph.md) |
 | A DS18B20 or a relative of it, on a 1-Wire bus | [DS18B20](../reference/inputs/ds18b20.md) |
 | A sensor that gives a voltage, such as many for soil moisture or pressure | [ADS1115](../reference/inputs/ads1115.md), a converter that the sensor is connected to. What the voltage stands for is set with [rescaling](measurements.md#rescaling) |
 | A switch, a door contact, or a float switch on a pin | [GPIO pin: switch](../reference/inputs/gpio_switch.md) |
@@ -24,8 +25,18 @@ An Input acquires measurements and stores them. It usually reads a sensor, but i
 | A LoRaWAN node on The Things Network | [The Things Network: values of a device](../reference/inputs/ttn_storage.md) |
 | Nothing yet, or you want to keep an eye on the computer | The [System Measurements](../blueprints/system-measurements.md) Blueprint, which adds the Inputs for it together with a dashboard |
 
-The Inputs for the DS18B20, the SHT3x, the SCD4x and the ADS1115 are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, [tell us](https://github.com/kizniche/Mycodo/issues) whether it works, and above all if it doesn't.
+The Inputs for the DS18B20, the SHT3x, the SCD4x, the ADS1115 and the boards of Atlas Scientific are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, [tell us](https://github.com/kizniche/Mycodo/issues) whether it works, and above all if it doesn't.
 
 If your sensor isn't among them, it takes a [module](../develop/modules.md), which is a file that describes how the sensor is read.
+
+## A sensor on a serial port or USB
+
+Some sensors send text or bytes over two wires, TX and RX, instead of using a bus. That's a serial port, also called a UART. A Raspberry Pi has one on its pins, and an adapter with an FTDI chip or a similar one adds more over USB.
+
+1. To use the port on the Raspberry Pi's pins, run `sudo raspi-config`, and go to "Interface Options", "Serial Port". Answer no to the login shell, yes to the serial port hardware, and restart the Raspberry Pi. If the login shell is left on, the system uses the port itself. A USB adapter needs none of this.
+2. Connect the sensor's TX to RX, and its RX to TX.
+3. In the Input's settings, click the field of the port to see the ports there are. `/dev/serial0` is the one on the pins. For USB, use a name that begins with `/dev/serial/by-id/`: it belongs to that adapter, while `/dev/ttyUSB0` can become another one when several are plugged in.
+
+Only one device can use a port at a time. If an adapter is unplugged, the Input shows an error, and goes on when it's back.
 
 --8<-- "inputs.md"
