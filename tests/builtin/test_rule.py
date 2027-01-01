@@ -409,6 +409,8 @@ def test_an_output(played):
     context.outputs.states[LIGHT] = "on"
     function.run()
     assert context.outputs.calls == [("set", FAN, "on", None, None)]
+    # What it wants, not that it is so: another can keep it off
+    assert context.shown.endswith(". It wants Fan on")
     context.outputs.states[LIGHT] = "off"
     function.run()
     assert context.outputs.calls[1:] == [("release", FAN)]
