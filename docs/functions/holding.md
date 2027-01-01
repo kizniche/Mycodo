@@ -76,7 +76,7 @@ If you need longer, **More time** adds to it, even once it's over. A new setpoin
 
 After a power cut of less than an hour it goes on by itself where it was. If it was longer than that, a mash has cooled down and the oven is cold, so Mycodo leaves the outputs off and waits for you to press **Resume**. How long is too long can be changed as well. If its time was already over and it goes on holding the setpoint, it does so after any power cut, like a controller without a set time.
 
-This is for a single temperature. If you need several one after the other, use a [program](methods.md#programs), whose steps can wait in the same way.
+This is for a single temperature. If you need several one after the other, use a [program](../methods/programs.md), whose steps can wait in the same way.
 
 ## Setting the output by hand
 
@@ -89,7 +89,7 @@ A controller only knows the temperature. You know that the water should boil vig
 
 If Mycodo is restarted, your setting stays, unless it was off for more than 10 minutes. After that nobody knows whether it's still what you want, and the controller regulates again.
 
-This differs from **Hold**, which keeps the output at whatever the controller last gave, and from **Pause**, which lets go of the output altogether. None of the three stops a program that the controller follows: [that's done in Run a Program](methods.md#stopping-the-program-or-one-heater).
+This differs from **Hold**, which keeps the output at whatever the controller last gave, and from **Pause**, which lets go of the output altogether. None of the three stops a program that the controller follows: [that's done in Run a Program](../methods/running.md#stopping-the-program-or-one-heater).
 
 ## Dosing pumps
 

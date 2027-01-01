@@ -27,7 +27,7 @@ There are two more ways to switch it:
 
 Every channel has a set of settings below its buttons. The first two are about the times when nobody is deciding:
 
-- **Default state** is the state the output is in when Mycodo starts, and whenever nothing controls it. **Off** is right for nearly everything. A fan that must never stop is a reason to choose **On**, and a light that shouldn't turn off each time Mycodo is updated is a reason to choose [Left as it is](../understand/outputs.md#left-as-it-is).
+- **Default state** is the state the output is in when Mycodo starts, and whenever nothing controls it. **Off** is right for nearly everything. A fan that must never stop is a reason to choose **On**, and a light that shouldn't turn off each time Mycodo is updated is a reason to choose [Left as it is](../outputs/control.md#left-as-it-is).
 - **When Mycodo stops** is the state it's left in when Mycodo is stopped or updated.
 
 **Limits** protect the device that's connected, and apply no matter who or what switches it:
@@ -36,6 +36,6 @@ Every channel has a set of settings below its buttons. The first two are about t
 - **Longest time on** is for anything that causes harm if it's left on, such as a pump that would empty a reservoir onto the floor.
 - **Never on together with** prevents two outputs from being on at the same time, such as a heater and an air conditioner.
 
-[Who decides about an output](../understand/outputs.md) explains what happens when several Functions use the same one.
+[Who decides about an output](../outputs/control.md) explains what happens when several Functions use the same one.
 
 Next: [your first automation](first-automation.md).

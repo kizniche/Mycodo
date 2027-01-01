@@ -4,30 +4,13 @@ Most of what you'd want Mycodo to do takes more than one device. Holding a tempe
 
 What it adds is nothing special. They're the same Inputs, Outputs, Functions, and widgets you'd add by hand, and you can change or delete any of them afterwards. This makes a Blueprint a good way to learn, too: set one up and look at how it's done.
 
-## System Measurements
+## Which ones there are
 
-This is the best one to begin with, because it needs no sensor at all. It keeps an eye on the computer Mycodo runs on: the temperature and load of its processor, its memory, its disk, its fan, and on a Raspberry Pi whether the power supply can keep up.
+--8<-- "blueprints.md"
 
-1. Open **Blueprints** in the menu, and press **Set up** at System Measurements.
-2. Answer its questions. There's only one here, which is how often to measure, and you can leave it empty. Press **Next**.
-3. You now see every device and dashboard it would add. Nothing has been added yet. Press **Try the Inputs** to find out which of them work on your computer.
-4. If your computer has no fan that reports its speed, for example, that Input says so. **Leave out what doesn't work** takes care of it, and the dashboard closes the gap.
-5. Press **Add all of it**, and then **Activate all of it**.
-6. **Open its dashboard**. The gauges show a value within a minute, and the graphs fill as time goes by.
+To set one up, open **Blueprints** in the menu and press **Set up**. [System Measurements](system-measurements.md) is the best one to begin with, because it needs no sensor at all.
 
-On a Raspberry Pi, the widget "Power supply" is worth a look after a few days. A supply that's too weak usually lets the voltage drop for only a second or two, whenever the processor is busy, and you'd have to be lucky to see it happen. It tells you how often it did in the last 30 days, and when.
-
-## Keep a Temperature
-
-This is a small one for something you'd actually build: a terrarium, a fermenter, a germination mat, a fridge. You tell it what measures the temperature, what heats or cools, and which temperature you want, and it adds the Function that connects them and a dashboard.
-
-It asks how closely the temperature should be held. A thermostat switches when it's too far off, needs no tuning, and is the right choice for most things. A PID gets closer, but you'll have to tune it. [Holding a setpoint](holding.md) explains the difference.
-
-If you're cooling with a compressor, open the page of that Output afterwards and set **Shortest time off** to a few minutes, because a compressor doesn't like to be switched on again right after it stopped.
-
-## All-Grain Brewing
-
-This is the big one: brewing beer from the grain, with up to three vessels, their heaters, and pumps, run by a program that calls you when it needs you. It has [a page of its own](all-grain-brewing.md), which is worth a look even if you don't brew, because it shows how the parts of Mycodo work together on something that takes hours and can't simply be left alone.
+You can also [write one](writing.md), save [what you've set up yourself](#saving-your-own-setup) as one, or [import a file](#files-from-others) from somebody else.
 
 ## Before anything is added
 
@@ -42,7 +25,7 @@ If a device needs a setting that only you know, the page names it. You can also 
 
 Then it's all or nothing: either everything on the page is added, or nothing is and you're told what's in the way. You can leave at any point and come back. A setup you haven't finished is listed at the top of **Blueprints**, where **Go on** takes you back to it and **Discard** forgets it.
 
-If a Blueprint adds a [program](methods.md), its steps are on this page as well, under **Its steps**. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it. It also tells you if you chose the same output for more than one thing.
+If a Blueprint adds a [program](../methods/programs.md), its steps are on this page as well, under **Its steps**. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it. It also tells you if you chose the same output for more than one thing.
 
 ## Trying the outputs
 
@@ -87,7 +70,7 @@ A Blueprint is a single file, so it's easy to pass on. **Import a file**, at the
 
 You don't have to trust it the way you'd have to trust a module, because the file is only read and never run. It can't contain code either. If a Blueprint uses a Function that runs Python code, for example, the code is left for you to write. What it does decide is which devices are added and how they're set, so look at the page that lists them before you add anything, as you would with your own.
 
-A Blueprint can use a module that you don't have. It names the module, and you can set up the Blueprint once you've [added it](modules.md).
+A Blueprint can use a module that you don't have. It names the module, and you can set up the Blueprint once you've [added it](../develop/modules.md).
 
 Select a Blueprint in the list to see what it asks and what it adds, and to **Download** its file. One of your own can also be changed there with **Edit the file**, or deleted. Neither has an effect on what you've already set up with it. If you give a file another `id` while you edit it, it's saved as a second Blueprint, and the first remains. The files are in `/var/lib/mycodo/blueprints`, if you'd like to back them up or edit them there.
 
@@ -99,7 +82,7 @@ For every sensor and output, you choose whether the file should ask for it or ad
 
 The programs and schedules that your Functions go by are put in the file as well, with every step.
 
-The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](blueprint-file.md) explains the format.
+The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](writing.md) explains the format.
 
 ## Changing and removing it
 

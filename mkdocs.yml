@@ -25,7 +25,7 @@ theme:
   logo: images/favicon.png
   favicon: images/favicon.png
   features:
-    - navigation.indexes
+    # Not navigation.indexes: it takes the first page of a section out of the menu
     - navigation.footer
     - navigation.top
     - toc.follow
@@ -56,46 +56,109 @@ markdown_extensions:
       toc_depth: 3
   - pymdownx.highlight
   - pymdownx.superfences
+  # A line such as --8<-- "inputs.md" is a list that tools/manual_reference.py writes
+  - pymdownx.snippets:
+      base_path: docs/reference/_lists
+      check_paths: true
 
+# The sections have the names of Mycodo's own menu. Each begins with what it's about, how one is added and which to
+# choose. The devices are in the order of their names (tests/tools/test_manual.py says so if one is missing); what each
+# is called is the title of its page.
 nav:
   - What Mycodo is: index.md
-  - Start here:
+  - Getting started:
     - Install Mycodo: start/install.md
-    - The pages: start/pages.md
+    - The pages of Mycodo: start/pages.md
     - Your first sensor: start/first-sensor.md
     - Your first output: start/first-output.md
     - Your first automation: start/first-automation.md
-  - How it fits together:
-    - What the parts are for: understand/parts.md
-    - Measurements and units: understand/measurements.md
-    - Who decides about an output: understand/outputs.md
-    - Rules: understand/rules.md
-    - Starting, stopping and failing: understand/running.md
-    - Dashboards: understand/dashboards.md
-    - Blueprints: understand/blueprints.md
-    - Writing a Blueprint: understand/blueprint-file.md
-    - All-grain brewing: understand/all-grain-brewing.md
-    - Notifications: understand/notifications.md
-    - Updating Mycodo, and going back: understand/updating.md
-    - Anonymous statistics: understand/statistics.md
-    - Holding a setpoint: understand/holding.md
-    - "Methods: schedules and programs": understand/methods.md
-    - Modules, and where their code runs: understand/modules.md
-  - Look it up:
-    - Inputs: reference/inputs/index.md
-    - Outputs: reference/outputs/index.md
-    - Functions: reference/functions/index.md
-    - Actions: reference/actions/index.md
-    - Units and measurements: reference/units.md
-    - Boards and their pins: reference/boards.md
+    - How the parts work together: start/parts.md
+  - Inputs:
+    - About Inputs: inputs/index.md
+    - Measurements and units: inputs/measurements.md
+    - Kinds of measurement and units: reference/units.md
+    - All Inputs:
+      - reference/inputs/system_cpu_load.md
+      - reference/inputs/system_temperature.md
+      - reference/inputs/system_disk.md
+      - reference/inputs/fan_speed.md
+      - reference/inputs/pulse_counter.md
+      - reference/inputs/gpio_switch.md
+      - reference/inputs/htu21d.md
+      - reference/inputs/system_memory.md
+      - reference/inputs/mqtt_subscribe.md
+      - reference/inputs/raspberry_pi_power.md
+      - reference/inputs/ttn_storage.md
+      - reference/inputs/tmp006.md
+      - reference/inputs/system_uptime.md
+  - Outputs:
+    - About Outputs: outputs/index.md
+    - Who decides about an output: outputs/control.md
+    - All Outputs:
+      - reference/outputs/gpio_on_off.md
+      - reference/outputs/gpio_pwm.md
+      - reference/outputs/kasa_plug.md
+      - reference/outputs/kasa_strip_2.md
+      - reference/outputs/kasa_strip_3.md
+      - reference/outputs/kasa_strip_6.md
+      - reference/outputs/linked_outputs.md
+      - reference/outputs/mqtt_value.md
+      - reference/outputs/mqtt_duty_cycle.md
+      - reference/outputs/mqtt_on_off.md
+  - Functions:
+    - About Functions: functions/index.md
+    - Holding a setpoint: functions/holding.md
+    - Rules: functions/rules.md
+    - All Functions:
+      - reference/functions/at_time.md
+      - reference/functions/bang_bang.md
+      - reference/functions/follow.md
+      - reference/functions/pid.md
+      - reference/functions/rule.md
+      - reference/functions/run_program.md
+      - reference/functions/run_actions.md
+      - reference/functions/timer.md
+    - Actions:
+      - About Actions: functions/actions.md
+      - reference/actions/activate.md
+      - reference/actions/log.md
+      - reference/actions/output.md
+      - reference/actions/ramp.md
+      - reference/actions/command.md
+      - reference/actions/message.md
+      - reference/actions/wait.md
+  - Methods:
+    - About methods: methods/index.md
+    - Schedules: methods/schedules.md
+    - Programs: methods/programs.md
+    - Steps that wait for the measurement: methods/waiting.md
+    - Steps with something for you to do: methods/to-do.md
+    - While a program runs: methods/running.md
+  - Blueprints:
+    - About Blueprints: blueprints/index.md
+    - All-Grain Brewing: blueprints/all-grain-brewing.md
+    - Keep a Temperature: blueprints/keep-temperature.md
+    - System Measurements: blueprints/system-measurements.md
+    - Writing a Blueprint: blueprints/writing.md
+  - Dashboards:
+    - About dashboards: dashboards/index.md
+    - Widgets: dashboards/widgets.md
+  - Notifications: notifications.md
+  - System:
+    - Starting, stopping and failing: system/running.md
+    - Updating Mycodo, and going back: system/updating.md
+    - Anonymous statistics: system/statistics.md
     - The mycodo-admin command: reference/mycodo-admin.md
     - The settings file: reference/settings-file.md
+    - Boards and their pins: reference/boards.md
+  - Modules and the API:
+    - Modules, and where their code runs: develop/modules.md
     - The API: reference/api.md
-    - Glossary: words.md
+  - Glossary: glossary.md
 
-# The page of a device is found from the list of its kind
-not_in_nav: |
-  /reference/*/*.md
+# Lists that are part of other pages
+exclude_docs: |
+  /reference/_lists/
 
 extra:
   # Each major version is published in its own folder (/8/, /9/) by tools/deploy_docs.py, with a menu to

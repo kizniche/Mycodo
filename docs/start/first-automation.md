@@ -40,7 +40,7 @@ Now see what happens when the sensor fails. Wait until the relay is on, then dis
 ## 5. Where to go from here
 
 - **Set the setpoint**, under **Commands**, changes the temperature without opening the settings.
-- A [method](../understand/methods.md) changes the setpoint over time, for a night that's cooler than the day.
-- A [PID controller](../understand/holding.md) regulates more closely than any thermostat can, if half a degree in either direction is too much for what you're doing.
+- A [method](../methods/index.md) changes the setpoint over time, for a night that's cooler than the day.
+- A [PID controller](../functions/holding.md) regulates more closely than any thermostat can, if half a degree in either direction is too much for what you're doing.
 
-You've now used the three kinds of parts that every Mycodo system is made of. [What the parts are for](../understand/parts.md) covers how they can be combined.
+You've now used the three kinds of parts that every Mycodo system is made of. [How the parts work together](parts.md) explains why they're separate, and what you gain from it.

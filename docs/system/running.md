@@ -4,11 +4,11 @@ A system that regulates something around the clock has to be judged by what it d
 
 ## When Mycodo starts
 
-1. Each output goes to its **Default state**, whatever state it was in before. Mycodo can't tell at this point how long the computer was off, and a pump that was running before a power outage shouldn't simply resume hours later. If an output shouldn't be switched at all, there's [Left as it is](outputs.md#left-as-it-is).
+1. Each output goes to its **Default state**, whatever state it was in before. Mycodo can't tell at this point how long the computer was off, and a pump that was running before a power outage shouldn't simply resume hours later. If an output shouldn't be switched at all, there's [Left as it is](../outputs/control.md#left-as-it-is).
 2. The Inputs begin to measure.
 3. The Functions start, and take control of their outputs.
 
-Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, unless it has [steps that wait for the measurement](methods.md#steps-that-wait-for-the-measurement), which continue with the time they had left. A Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.
+Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, unless it has [steps that wait for the measurement](../methods/waiting.md), which continue with the time they had left. A Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.
 
 ## The time of day
 
@@ -47,9 +47,9 @@ The times are accurate to about a minute, assuming a flat horizon. If there's a 
 
 ## When a sensor fails
 
-The Input shows an error and tries again at every period. Functions that use it continue with the last measurement for as long as it's considered valid, which is two minutes by default. After that they do what you've selected under **Without a measurement**, which is to set their outputs either to their default state or to a percentage of your choice. When the sensor works again, the Functions resume without intervention. [The age of a measurement](measurements.md#the-age-of-a-measurement) explains this in more detail.
+The Input shows an error and tries again at every period. Functions that use it continue with the last measurement for as long as it's considered valid, which is two minutes by default. After that they do what you've selected under **Without a measurement**, which is to set their outputs either to their default state or to a percentage of your choice. When the sensor works again, the Functions resume without intervention. [The age of a measurement](../inputs/measurements.md#the-age-of-a-measurement) explains this in more detail.
 
-You don't have to look at a page to find out: Mycodo can [send you a message](notifications.md) when a device stops working, and when it works again.
+You don't have to look at a page to find out: Mycodo can [send you a message](../notifications.md) when a device stops working, and when it works again.
 
 ## When a Function fails
 
@@ -57,7 +57,7 @@ If a run fails, the Function tries again within a minute. A request it made earl
 
 ## When you stop or update Mycodo
 
-The Functions stop first, without switching anything. Each output is then set to the state selected under **When Mycodo stops**, which can be off, on, or left as it is. One that you hold off stays off, and so does one that a [Rule](rules.md) keeps off. [What happens during an update](updating.md) describes the rest.
+The Functions stop first, without switching anything. Each output is then set to the state selected under **When Mycodo stops**, which can be off, on, or left as it is. One that you hold off stays off, and so does one that a [Rule](../functions/rules.md) keeps off. [What happens during an update](updating.md) describes the rest.
 
 ## When Mycodo crashes
 

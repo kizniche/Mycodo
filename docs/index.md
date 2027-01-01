@@ -16,17 +16,17 @@ An **Input** acquires measurements. They typically come from a sensor, but can a
 
 An **Output** acts on the environment. It may switch a relay on a GPIO pin, generate a PWM signal that sets the speed of a fan or the brightness of a light, turn on a smart plug, or publish a value to MQTT.
 
-A **Function** couples the two. A [PID controller](understand/holding.md), for example, is a feedback loop used throughout industry: it reads the temperature from an Input, compares it with the setpoint, and calculates how long the heater has to be on during the next period to close the gap. Other Functions switch at a threshold, run at intervals, or act at sunrise and sunset for any latitude and longitude.
+A **Function** couples the two. A [PID controller](functions/holding.md), for example, is a feedback loop used throughout industry: it reads the temperature from an Input, compares it with the setpoint, and calculates how long the heater has to be on during the next period to close the gap. Other Functions switch at a threshold, run at intervals, or act at sunrise and sunset for any latitude and longitude.
 
 Because the parts are independent of each other, they can be combined in whatever way your project needs. One humidity sensor can serve the PID that runs a humidifier and also the Function that starts an exhaust fan, and if that sensor is later replaced with a better one, you select the new measurement in those Functions and the rest of the setup stays as it is.
 
-The setpoint doesn't have to be constant, either. A [method](understand/methods.md) changes it over time, which is called setpoint tracking. That's how a terrarium gets a cooler night, a fermentation gets a warmer finish, and a grow moves from one phase to the next without anyone being there to change the settings.
+The setpoint doesn't have to be constant, either. A [method](methods/index.md) changes it over time, which is called setpoint tracking. That's how a terrarium gets a cooler night, a fermentation gets a warmer finish, and a grow moves from one phase to the next without anyone being there to change the settings.
 
 ## Running unattended
 
 Mycodo consists of a backend (the daemon), which does the measuring and the regulating, and a frontend (the web server), which hosts the web interface. The daemon doesn't need the frontend, so closing the browser, or even restarting the web server, has no effect on what's being regulated.
 
-A system that's left alone for weeks will eventually meet a sensor that stops responding, a power outage, or a plug that has lost its Wi-Fi connection, and what happens then matters as much as how well it regulates on a good day. A Function doesn't regulate by a measurement that has become too old, outputs go to a state of your choosing when Mycodo starts, and an output can be given a longest time it may be on, no matter what asked for it. [Starting, stopping and failing](understand/running.md) describes each of these cases, and it's worth reading before you leave a system on its own for the first time.
+A system that's left alone for weeks will eventually meet a sensor that stops responding, a power outage, or a plug that has lost its Wi-Fi connection, and what happens then matters as much as how well it regulates on a good day. A Function doesn't regulate by a measurement that has become too old, outputs go to a state of your choosing when Mycodo starts, and an output can be given a longest time it may be on, no matter what asked for it. [Starting, stopping and failing](system/running.md) describes each of these cases, and it's worth reading before you leave a system on its own for the first time.
 
 ## Where to begin
 
@@ -36,4 +36,4 @@ A system that's left alone for weeks will eventually meet a sensor that stops re
 2. [Your first output](start/first-output.md) switches a relay.
 3. [Your first automation](start/first-automation.md) couples a temperature sensor with that relay to make a thermostat.
 
-If you'd rather know how the parts work together before you connect anything, begin with [what the parts are for](understand/parts.md). Mycodo can also be controlled by your own programs, through its [REST API](reference/api.md).
+If you'd rather know how the parts work together before you connect anything, begin with [how the parts work together](start/parts.md). The sections after that have the names of Mycodo's own menu, so what you see on the page **Inputs** is explained under [Inputs](inputs/index.md). Mycodo can also be controlled by your own programs, through its [REST API](reference/api.md).

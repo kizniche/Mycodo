@@ -1,6 +1,7 @@
 """
 Write the manual's reference pages from Mycodo itself: every device with its options, the units, the
-boards, the mycodo-admin command, the settings file and the API.
+boards, the mycodo-admin command, the settings file and the API. And the lists that written pages take in,
+with a line such as --8<-- "inputs.md": of the devices, and of what each Blueprint asks and adds.
 
     python tools/manual_reference.py
 
@@ -21,6 +22,7 @@ from mycodo.admin.cli import build_parser
 from mycodo.boards import boards
 from mycodo.config import DEFAULT_FILE, SETTINGS, Config
 from mycodo.registry import Registry, pre_output
+from mycodo.registry.blueprints import Blueprint, Blueprints
 from mycodo.registry.commands import commands
 from mycodo.registry.loader import LoadedModule
 from mycodo.registry.options import TYPED_IN
@@ -28,12 +30,21 @@ from mycodo.units import Units
 from mycodo.web.api import create_api, describe
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "reference"
+# What written pages take in, which are no pages of their own (see mkdocs.yml)
+LISTS = "_lists"
 
+# The name of each kind, and the written page about it that has the list
 KINDS = {
-    "input": ("Inputs", "An Input reads something and records it: a sensor, a pin, a value from another program."),
-    "output": ("Outputs", "An Output switches something: a relay, a fan, a pump, a smart plug."),
-    "function": ("Functions", "A Function makes things happen by itself."),
-    "action": ("Actions", "An Action is one thing a Function does when its time comes, or an Input at each reading."),
+    "input": ("Inputs", "inputs/index.md"),
+    "output": ("Outputs", "outputs/index.md"),
+    "function": ("Functions", "functions/index.md"),
+    "action": ("Actions", "functions/actions.md"),
+}
+# The written page of each Blueprint
+BLUEPRINT_PAGES = {
+    "all_grain_brewing": "all-grain-brewing.md",
+    "keep_temperature": "keep-temperature.md",
+    "system_measurements": "system-measurements.md",
 }
 # What a field takes, where the option's type doesn't say it to someone who doesn't write modules
 TAKES = {
@@ -184,19 +195,19 @@ def id_rows(options: Sequence[Mapping[str, Any]], inside: str = "") -> list[list
     return rows
 
 
-def options_table(options: Sequence[Mapping[str, Any]]) -> str:
+def options_table(options: Sequence[Mapping[str, Any]], head: str = "Setting") -> str:
     """The options in the order and under the headings they have on the page."""
     parts: list[str] = []
     section, rows = "", []
     for option in options:
         if option.get("section", section) != section and option.get("section"):
             if rows:
-                parts.append(table(["Setting", "Takes", "What it's for"], rows))
+                parts.append(table([head, "Takes", "What it's for"], rows))
             section, rows = option["section"], []
             parts.append(f"### {text(section)}")
         rows += option_rows(option, options)
     if rows:
-        parts.append(table(["Setting", "Takes", "What it's for"], rows))
+        parts.append(table([head, "Takes", "What it's for"], rows))
     return "\n\n".join(parts)
 
 
@@ -225,7 +236,9 @@ def period(seconds: float) -> str:
 
 def device_page(module: LoadedModule, units: Units) -> str:
     said = module.declaration
-    parts = [f"# {text(module.name)}"]
+    title, page = KINDS[module.kind]
+    # On a phone the menu is closed: the way back to the others
+    parts = [f"# {text(module.name)}", f"[← All {title}](../../{page}#all-{title.lower()})"]
     if said.get("description"):
         parts.append(text(said["description"]))
     parts += [text(paragraph) for paragraph in said.get("guide", ())]
@@ -253,7 +266,7 @@ def device_page(module: LoadedModule, units: Units) -> str:
             "## Its channels",
             table(["Channel", "Name", "Takes"], rows),
             "Each channel also has the settings every Output has, such as its default state and its shortest times: "
-            "see [Who decides about an output](../../understand/outputs.md).",
+            "see [Who decides about an output](../../outputs/control.md).",
         ]
     # Those that every Input has are on the page before
     own = [option for option in module.options if option not in pre_output.OPTIONS]
@@ -266,7 +279,7 @@ def device_page(module: LoadedModule, units: Units) -> str:
         rows = [[f"**{text(one['label'])}**", text(one.get("help", ""))] for one in lists]
         parts += ["## Its Actions", table(["List", "When they run"], rows)]
     elif lists:
-        parts += ["## Its Actions", "It runs the [Actions](../actions/index.md) you add to it, in their order."]
+        parts += ["## Its Actions", "It runs the [Actions](../../functions/actions.md) you add to it, in their order."]
     offered = commands(module)
     if offered:
         parts.append("## Commands")
@@ -283,7 +296,7 @@ def device_page(module: LoadedModule, units: Units) -> str:
     parts += [
         "## In the API and in files",
         f"Where it's named by its ID, such as in the API, a module or a "
-        f"[Blueprint](../../understand/blueprint-file.md), that's `{module.id}`.",
+        f"[Blueprint](../../blueprints/writing.md), that's `{module.id}`.",
     ]
     rows = [*id_rows(module.options), *id_rows(said.get("channel_options", ()), "Each channel › ")]
     if rows:
@@ -291,23 +304,97 @@ def device_page(module: LoadedModule, units: Units) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def device_index(kind: str, modules: Sequence[LoadedModule], units: Units) -> str:
-    title, about = KINDS[kind]
-    rows = []
-    for module in modules:
-        row = [f"[{text(module.name)}]({module.id}.md)", text(module.declaration.get("description", ""))]
-        if kind == "input":
-            found = {units.kind(one["kind"]).name for one in module.declaration.get("measurements", ())}
-            row.append(text(", ".join(sorted(found)) or "What you choose"))
-        rows.append(row)
-    head = [title[:-1], "What it does", *(["Measures"] if kind == "input" else [])]
-    parts = [f"# {title}", f"{about} These come with Mycodo.", table(head, rows)]
+def _measured(measurement: Mapping[str, Any], units: Units) -> str:
+    """What it measures, to look for it by. Something that's so or not is only said by its own name."""
+    name = units.kind(measurement["kind"]).name
+    return str(measurement.get("name") or name) if measurement["kind"] == "boolean" else name
+
+
+def device_list(kind: str, modules: Sequence[LoadedModule], units: Units) -> str:
+    """Every device of a kind, for the written page about it. Inputs also by what they measure."""
+    title, page = KINDS[kind]
+    up = "../" * page.count("/") + f"reference/{title.lower()}"
+    rows = [
+        [f"[{text(module.name)}]({up}/{module.id}.md)", text(module.declaration.get("description", ""))]
+        for module in modules
+    ]
+    parts = [f"## All {title}", table([title[:-1], "What it does"], rows)]
     if kind == "input":
+        measured: dict[str, list[str]] = {}
+        for module, row in zip(modules, rows, strict=True):
+            for name in {_measured(one, units) for one in module.declaration.get("measurements", ())}:
+                measured.setdefault(name, []).append(row[0])
+            if module.declaration.get("measurements_from"):
+                measured.setdefault("", []).append(row[0])
+        anything = measured.pop("", [])
+        by_kind = [[text(name), ", ".join(measured[name])] for name in sorted(measured, key=str.casefold)]
         parts += [
-            "## Settings that every Input has",
-            "An Input that measures by itself, every so often, has these beside its own. One that listens hasn't.",
-            options_table(pre_output.OPTIONS),
+            "## By what they measure",
+            table(["Measurement", "Inputs"], [*by_kind, ["Anything a message has a value for", ", ".join(anything)]]),
+            "## Settings that most Inputs have",
+            "An Input that measures by itself, every so often, has these beside its own, and one that listens hasn't. "
+            "They switch an output before it measures, such as a pump that brings the sample.",
+            options_table(
+                [{key: value for key, value in one.items() if key != "section"} for one in pre_output.OPTIONS]
+            ),
         ]
+    return "\n\n".join(parts) + "\n"
+
+
+def blueprint_list(blueprints: Sequence[Blueprint]) -> str:
+    rows = [[f"[{text(one.name)}]({BLUEPRINT_PAGES[one.id]})", text(one.description)] for one in blueprints]
+    return table(["Blueprint", "What it sets up"], rows) + "\n"
+
+
+def questions_table(questions: Sequence[Mapping[str, Any]]) -> str:
+    """As the settings of a device. A sensor is one there is, or one that's added with the Blueprint."""
+    said = options_table(questions, "Question")
+    return said.replace(f"| {TAKES['measurement']} |", "| A measurement you have, or a new Input |").replace(
+        f"| {TAKES['channel']} |", "| A channel you have, or a new Output |"
+    )
+
+
+def when_added(part: str, optional: bool, only_if: Any = None) -> str:
+    """When a Blueprint adds something.
+
+    :param part: the part it's of, which the user chooses: "" for what's there for all
+    """
+    if only_if:
+        return "Depends on your answers"
+    return "Unless you leave it out" if part or optional else "Always"
+
+
+def blueprint_parts(blueprint: Blueprint, registry: Registry) -> str:
+    """What a Blueprint asks and adds, for the written page about it, which says what it's for and what it needs."""
+    every = [part.id for part in blueprint.parts]
+    parts = ["## What it asks"]
+    if blueprint.questions:
+        parts.append(questions_table(blueprint.questions))
+    for part in blueprint.parts:
+        if part.questions:
+            if blueprint.has_parts:
+                parts.append(f'For the part "{text(part.name)}":')
+            parts.append(questions_table(part.questions))
+    parts.append("## What it adds")
+    parts.append("You see all of it before anything is added, as it is with your answers.")
+    rows = []
+    for part_id, one in blueprint.items_of(every):
+        module = registry.get(one.kind, one.module)
+        title, folder = module.name, KINDS[one.kind][0]
+        link = f"[{text(title)}](../reference/{folder.lower()}/{one.module}.md)"
+        when = when_added(part_id, one.optional, one.only_if)
+        rows.append([text(one.title or title), f"{folder[:-1]}: {link}", text(one.about), when])
+    for part_id, method in blueprint.methods_of(every):
+        kind = f"[{method.type.capitalize()}](../methods/{method.type}s.md)"
+        rows.append(
+            [text(method.title), kind, text(method.about), when_added(part_id, method.optional, method.only_if)]
+        )
+    for part in blueprint.parts:
+        if part.widgets:
+            about = f"A dashboard with {len(part.widgets)} widgets" if not part.description else text(part.description)
+            when = when_added(part.id, False)
+            rows.append([text(part.dashboard or part.name), "[Dashboard](../dashboards/index.md)", about, when])
+    parts.append(table(["Name", "What it is", "What it's for", "Added"], rows))
     return "\n\n".join(parts) + "\n"
 
 
@@ -334,7 +421,7 @@ def units_page(units: Units) -> str:
     ]
     return "\n\n".join(
         [
-            "# Units and measurements",
+            "# Kinds of measurement and units",
             "Every measurement is of a kind, and is stored in one unit whatever it's shown in, so changing the unit "
             "you see changes nothing that's stored. The keys are for modules and the API.",
             "## Kinds of measurement",
@@ -510,9 +597,13 @@ def write(out: Path = OUT) -> list[Path]:
     }
     for kind, (title, _) in KINDS.items():
         modules = sorted(registry.all(kind), key=lambda one: one.name.casefold())
-        pages[f"{title.lower()}/index.md"] = device_index(kind, modules, units)
+        pages[f"{LISTS}/{title.lower()}.md"] = device_list(kind, modules, units)
         for module in modules:
             pages[f"{title.lower()}/{module.id}.md"] = device_page(module, units)
+    blueprints = Blueprints.with_builtin().all()
+    pages[f"{LISTS}/blueprints.md"] = blueprint_list(blueprints)
+    for blueprint in blueprints:
+        pages[f"{LISTS}/blueprint_{blueprint.id}.md"] = blueprint_parts(blueprint, registry)
     if out.exists():
         shutil.rmtree(out)
     written = []

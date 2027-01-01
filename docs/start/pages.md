@@ -1,15 +1,15 @@
-# The pages
+# The pages of Mycodo
 
 The web interface has a menu at the side, which on a phone is opened with the button at the top left.
 
 | Page | What's on it |
 | --- | --- |
-| **Dashboards** | Graphs, values, and the buttons to switch your outputs, selected and arranged by you. [More](../understand/dashboards.md) |
+| **Dashboards** | Graphs, values, and the buttons to switch your outputs, selected and arranged by you. [More](../dashboards/index.md) |
 | **Overview** | All your devices in their groups, with the state of each and its latest measurements. |
-| **Inputs**, **Outputs**, **Functions** | The same, for one kind of device at a time. |
-| **Methods** | Schedules and programs, which change a value over time for a Function to follow. |
-| **Blueprints** | Sets up several devices and a dashboard that belong together, from a few questions. [More](../understand/blueprints.md) |
-| **Notifications** | Messages to your phone or by email when a device has a problem. [More](../understand/notifications.md) |
+| **Inputs**, **Outputs**, **Functions** | The same, for one kind of device at a time. More about [Inputs](../inputs/index.md), [Outputs](../outputs/index.md), and [Functions](../functions/index.md) |
+| **Methods** | Schedules and programs, which change a value over time for a Function to follow. [More](../methods/index.md) |
+| **Blueprints** | Sets up several devices and a dashboard that belong together, from a few questions. [More](../blueprints/index.md) |
+| **Notifications** | Messages to your phone or by email when a device has a problem. [More](../notifications.md) |
 | **System** | The state of Mycodo and of the computer it runs on. |
 
 If you have more than one Mycodo, their tabs in the browser look the same. Under **Title of the browser tab** on the **System** page you can have each title begin with the name of the computer or one you choose, such as "Greenhouse · Overview".
