@@ -8,6 +8,7 @@ import pytest
 from mycodo.db import Channel, Device, Permission
 from mycodo.registry.blueprints import Blueprints
 from mycodo.services import DashboardService, MethodService
+from mycodo.services.notifications import NotificationService
 from mycodo.services.setups import SetupService
 
 from ..services.test_setup_programs import DRYING
@@ -129,6 +130,18 @@ def both(client, heater):  # noqa: F811
     assert send(client, f"{at}/add").status_code == 303
     client.fan, client.heater = fan, heater
     return at
+
+
+def test_a_setup_that_sends_messages_says_when_nothing_can_be_sent(client, database, both, monkeypatch):  # noqa: F811
+    said = "there's no way set up to send you a message yet"
+    assert said not in plain(client.get(both))
+    timer = client.devices.add("function", "timer", name="Tells me")
+    client.devices.add("action", "message", parent_id=timer.id)
+    monkeypatch.setattr(SetupService, "added", lambda self, info: client.devices.all("action"))
+    page = client.get(both)
+    assert said in plain(page) and 'href="/notifications">Set up' in page.text
+    NotificationService(database).save({"ntfy": True, "ntfy_topic": "only-for-this-test"})
+    assert said not in plain(client.get(both))
 
 
 def activate(client, database, channel_id):  # noqa: F811

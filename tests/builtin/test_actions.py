@@ -370,11 +370,15 @@ def test_messages_in_quick_succession_are_left_out_and_counted(monkeypatch):
 
 def test_a_message_that_cant_be_sent_doesnt_count_as_one():
     context = FakeContext()
-    context.cant_send = "Not sent: neither ntfy nor email is set up on the Notifications page"
+    context.cant_send = "Not sent: email isn't set up on the Notifications page"
     action = create(message.SendMessage, {}, context)
-    with pytest.raises(ModuleError, match="neither ntfy nor email"):
+    with pytest.raises(ModuleError, match="email isn't set up"):
         action.run(VALUES)
     context.cant_send = ""
+    # Nothing is set up at all: that's only said
+    send, context.send_message = context.send_message, lambda *given, **more: "Not sent: nothing is set up"
+    assert action.run(VALUES) == "Not sent: nothing is set up"
+    context.send_message = send
     assert action.run(VALUES) == "To be sent"
 
 

@@ -17,6 +17,7 @@
 {% if resting %}<p class="notice">{{ _("Not active, and it was there before: %(names)s. You can activate it on its own page.", names=resting|join(", ")) }}</p>{% endif %}
 {# First while nothing uses them yet #}
 {% set tries %}
+{% if unsent and info.draft is none %}<p class="notice">{{ _("It tells you when you're needed, but there's no way set up to send you a message yet.") }} <a href="/notifications">{{ _("Set up Notifications") }}</a></p>{% endif %}
 {% if outputs and info.draft is none %}
 <section class="card">
   <h2>{{ _("Try the outputs") }}</h2>

@@ -33,10 +33,19 @@ def addresses(text: str | None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# What the line for a message begins with that wasn't sent, as nothing is set up for it
+NOT_SENT = "Not sent:"
+
+
 def named(texts: Sequence[str]) -> str:
     """Texts as they're said in a sentence: "Add the grain", "Stir" and "Rest"."""
     each = [f'"{text}"' for text in texts]
     return " and ".join([", ".join(each[:-1]), each[-1]] if len(each) > 1 else each)
+
+
+def are_done(texts: Sequence[str]) -> str:
+    """What's waited for, after "until": "Stir" is done, or "Stir" and "Rest" are done."""
+    return f"{named(texts)} {'are' if len(texts) > 1 else 'is'} done"
 
 
 def is_sound(text: str) -> bool:

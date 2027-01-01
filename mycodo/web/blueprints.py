@@ -739,6 +739,11 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
 
     # What was set up
 
+    def unsent(info: SetupInfo) -> bool:
+        """Whether it sends messages, and nothing is set up to send them with."""
+        sends = any(one.kind == "action" and one.module == "message" for one in setups.added(info))
+        return sends and not site.notifications.ways()
+
     async def pieces_of(info: SetupInfo) -> list[PieceView]:
         every = {one.id: one for one in await run_in_threadpool(devices.all)}
         states = await daemon.devices()
@@ -825,6 +830,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             called=await run_in_threadpool(lambda: called(devices.all())),
             only=only,
             outputs=await run_in_threadpool(outputs_of, info),
+            unsent=await run_in_threadpool(unsent, info),
             try_for=TRY_FOR,
             problem=problem,
             note=note,

@@ -207,6 +207,20 @@ A program is a plan, and plans meet reality: a hose comes off, the malt needs lo
 
 These only reach what goes by the run and what its Actions switched. If you turned on an output yourself, or another Function did, it stays on.
 
+### Stopping the program, or one heater
+
+There are two places where you can step in, and they do different things:
+
+| | Where | What happens |
+| --- | --- | --- |
+| **Freeze** | Run a Program | The time stands still. Temperatures are still held. |
+| **Stop** | Run a Program | Everything that goes by the program is off, until you press **Resume**. |
+| **Hold** | The PID or Bang-Bang Control | Its output stays as it is, whatever is measured. The program goes on. |
+| **Set by hand** | The PID or Bang-Bang Control | You say how much the output gives. The program goes on. |
+| **Pause** | The PID or Bang-Bang Control | It lets go of its output, which goes to its default state. The program goes on. |
+
+If something is wrong with the whole thing, press **Stop** in Run a Program. If only one heater or pump is the problem, take it over on its own and leave the rest running.
+
 ### Running another program
 
 A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under **Starts on** is.

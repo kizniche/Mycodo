@@ -36,7 +36,7 @@ from mycodo.methods.program import nominal, round_length, time_at
 from mycodo.services import DeviceInfo
 from mycodo.services.methods import MethodInfo
 from mycodo.services.places import RunNow
-from mycodo.text import lasts, named
+from mycodo.text import are_done, lasts, named
 from mycodo.units import UnitError, Units
 from mycodo.web import graphs
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -177,6 +177,10 @@ class ShownProgram:
     day: int = 0
     days: int = 0
     why: str = ""
+    # What has to be done for the step to go on, in words, where that's what it waits for
+    waits_on: str = ""
+    # What it gives now, by the ID of each of its values ("" for its own): the number and the kind it's stored as
+    gives: dict[str, tuple[float, str]] = field(default_factory=dict)
     late: bool = False
     # How long until the step has lasted the longest it can
     at_most: str = ""
@@ -248,7 +252,7 @@ def _lasts(step: Step, others: Sequence[OtherValue]) -> str:
     if calc.counts_near(step):
         return "until it's reached"
     waits = [task for task in step.tasks if task.waits]
-    return f"until {named([task.text for task in waits])} is done" if waits else ""
+    return f"until {are_done([task.text for task in waits])}" if waits else ""
 
 
 def _others(
@@ -625,6 +629,11 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         found.goes_on = _goes_on(units, info, run)
         found.comes_on = found.cut or bool(answer.off)
     found.why = words.waits(stands, goal)
+    found.waits_on = named(stands.waits_for) if stands.waits_for and not (stands.cut or stands.frozen) else ""
+    kinds = {"": str(info.settings.get("kind") or "")} | {one.id: one.shown.kind for one in others}
+    for which, value in {"": answer.value, **answer.others}.items():
+        if value is not None and not isinstance(value, bool) and kinds.get(which):
+            found.gives[which] = float(value), kinds[which]
     had = place.step_time
     if stands.left is not None:
         found.left = words.time_left(stands.left) if stands.left else ""
@@ -681,6 +690,9 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         found.later.append(ahead_of if soon or at is None else dataclasses.replace(ahead_of, left=_in(at, run.now)))
     if not (found.cut or found.frozen):
         found.needed = _needed(run, found, to_come)
+        if found.needed is None or found.needed.task not in stands.waits_for:
+            # Something else is to do as well: both are said then
+            found.waits_on = ""
         # In the rounds to come it's as in this one
         found.not_needed = found.needed is None and (
             program.repeat is Repeat.ONCE or not any(_needs_somebody(step) for step in program.steps)

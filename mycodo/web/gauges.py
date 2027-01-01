@@ -55,6 +55,8 @@ class Drawing:
     # Degrees of the needle. None: there's no value
     angle: float | None = None
     ticks: list[Tick] = field(default_factory=list)
+    # The line that marks the setpoint, from and to. None: there's none
+    mark: tuple[float, float, float, float] | None = None
     # The range the value is in
     within: Range | None = None
     # How large the value and its unit are written
@@ -137,6 +139,7 @@ def draw(
     unit_size: float = 1.0,
     said: Callable[[float], str] = "{:,.6g}".format,
     sizes: Sequence[float] = (),
+    setpoint: float | None = None,
 ) -> Drawing:
     """A gauge from ``low`` to ``high`` at a value.
 
@@ -144,6 +147,7 @@ def draw(
     :param numbers: whether the scale has its numbers
     :param said: how a number of the scale is written
     :param sizes: the steps for the scale's numbers, where they aren't tens
+    :param setpoint: what the value should be. One that isn't on the scale is marked at its end
     """
 
     def angle(at: float) -> float:
@@ -161,6 +165,8 @@ def draw(
         found.angle = round(at - BEYOND if value < low else at + BEYOND if value > high else at, 2)
         if at - LOWEST > 0.01:
             found.filled = Arc(arc(76, LOWEST, at), found.within.color if found.within else "")
+    if setpoint is not None:
+        found.mark = (*point(74 if needle else 64, angle(setpoint)), *point(97, angle(setpoint)))
     if numbers and needle:
         for step in steps(low, high, sizes):
             turned = angle(step)

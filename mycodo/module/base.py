@@ -334,9 +334,10 @@ class Module:
         some of them: ``["ntfy"]``, ``["email"]``. Without a title it has the device's name.
 
         It's queued, so this returns at once with a line for the log, and a server that can't be reached is
-        tried again later. Raises ModuleError when nothing is set up, or when more messages were sent in the
-        last hour than the user has set. That's for all devices together: send one when something changes, not
-        at every run. A device with a problem doesn't need this, since Mycodo tells of that itself.
+        tried again later. When nothing is set up the line begins with "Not sent:". Raises ModuleError for a way
+        in ``by`` that isn't set up, or when more messages were sent in the last hour than the user has set.
+        That's for all devices together: send one when something changes, not at every run. A device with a
+        problem doesn't need this, since Mycodo tells of that itself.
 
         ``to`` is for Mycodo's own modules: other addresses than those that are set up.
 

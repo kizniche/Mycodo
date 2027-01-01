@@ -174,6 +174,16 @@ def test_what_is_to_do_is_due_then_done_or_missed(run):
     assert not found.due and [one.text for one in found.done] == ["Stir"]
 
 
+def test_what_it_waits_for_isnt_said_in_place_of_something_else_to_do(run):
+    tasks = [{"text": "Hops", "after": 0}, {"text": "Lid off", "after": 0, "of": "end", "waits": True}]
+    brew = run([{"name": "Boil", "length": 600, "value": 98, "tasks": tasks}, {"name": "Cool", "value": 20}])
+    found = brew.shown(700)
+    assert found.why == 'waits until "Lid off" is done' and found.needed.task == "Hops" and not found.waits_on
+    brew.does(calc.done, next(one.id for one in found.due if one.text == "Hops"))
+    found = brew.shown(701)
+    assert found.needed.task == "Lid off" and found.waits_on == '"Lid off"'
+
+
 def needed(found):
     one = found.needed
     if one is None:

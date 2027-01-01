@@ -23,7 +23,8 @@ ON_OFF, PWM, AMOUNT = "on_off", "pwm", "amount"
 HOLD: Any = {
     "id": "hold",
     "label": "Hold",
-    "help": "Goes on giving what it gives now, whatever is measured, until it's resumed. A restart of Mycodo ends it.",
+    "help": "Goes on giving what it gives now, whatever is measured, until it's resumed. A restart of Mycodo ends it. "
+    "A program that it follows goes on meanwhile: to stop that, use Freeze of Run a Program.",
 }
 PAUSE: Any = {
     "id": "pause",

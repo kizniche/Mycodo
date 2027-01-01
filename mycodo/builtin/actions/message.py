@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mycodo.module import Action, ActionModule, ModuleError
-from mycodo.text import addresses
+from mycodo.text import NOT_SENT, addresses
 
 MODULE: ActionModule = {
     "kind": "action",
@@ -95,8 +95,8 @@ class SendMessage(Action):
         by = [] if self.options.send_by == "all" else [self.options.send_by]
         to = addresses(self.options.email_to) if self.options.send_by != "ntfy" else []
         said = self.send_message(text, title, by=by, to=to, needed=needed)
-        if needed:
-            # It isn't one of those that have a time between them
+        if needed or said.startswith(NOT_SENT):
+            # It isn't one of those that have a time between them, or nothing went out
             return said
         self.state[SENT_AT] = now
         if left_out:

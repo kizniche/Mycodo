@@ -643,8 +643,11 @@ def test_what_a_function_is_and_does_is_said_before_its_settings(client, daemon)
     run = add_function(client, "run_program")
     here = f"/functions/{run.id}"
     page = client.get(here).text
-    about = page.split('<details class="card fold" id="about" open>')[1].split("</details>")[0]
+    about = page.split('<section class="card" id="about">')[1].split("</details>")[0]
     assert "A program is a list of steps that you make under Methods" in about and "To set it up:" in about
+    # What it does is there to read. The rest doesn't push its settings down
+    first, rest = about.split('<details class="guide">')
+    assert "Starts a program and takes it through its steps" in first and "To set it up:" in rest
     assert page.index('id="about"') < page.index('id="state"') < page.index('id="settings"')
     # What there's nothing to say of yet isn't there: its values, before it ever ran
     assert "no value yet" not in page and "It does nothing until it's activated." in page

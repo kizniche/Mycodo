@@ -60,7 +60,7 @@ from mycodo.methods.types import (
     Value,
     check_year,
 )
-from mycodo.text import lasts, named
+from mycodo.text import are_done, lasts
 
 UTC = datetime.UTC
 DAY = 86400.0
@@ -1599,7 +1599,7 @@ def shifted(
     if step.counted is Counted.DAYS and seconds:
         raise MethodError("This step is counted in days. Move it by whole days: 1 day, 2 days")
     if found.waits_for and amount > 0:
-        raise MethodError(f"It waits at the end of its step until {named(found.waits_for)} is done")
+        raise MethodError(f"It waits at the end of its step until {are_done(found.waits_for)}")
     if found.waiting and amount > 0:
         raise MethodError('It waits at the end of its step. "Next step" is what it goes on with')
 
@@ -1634,7 +1634,7 @@ def shifted(
             tasks = _open(step, found.record) if here else tuple(one for one in step.tasks if one.waits)
             if step.ends is Ends.USER or tasks:
                 left, position, waits = position - length, length, True
-                until = f"until {named([one.text for one in tasks])} is done" if tasks else 'for "next step"'
+                until = f"until {are_done([one.text for one in tasks])}" if tasks else 'for "next step"'
                 stopped = f"It's at the end of step {index + 1}, which waits {until}"
                 break
             position -= length
