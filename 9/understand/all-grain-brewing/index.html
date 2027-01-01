@@ -12,7 +12,7 @@
         <meta name="author" content="Kyle T. Gabriel">
       
       
-        <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/understand/brew-day/">
+        <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/understand/all-grain-brewing/">
       
       
         <link rel="prev" href="../blueprint-file/">
@@ -29,7 +29,7 @@
     
     
       
-        <title>A brew day - Mycodo</title>
+        <title>All-grain brewing - Mycodo</title>
       
     
     
@@ -74,7 +74,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#a-brew-day" class="md-skip">
+        <a href="#all-grain-brewing" class="md-skip">
           Skip to content
         </a>
       
@@ -124,7 +124,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              A brew day
+              All-grain brewing
             
           </span>
         </div>
@@ -823,7 +823,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    A brew day
+    All-grain brewing
   
 
     
@@ -841,7 +841,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    A brew day
+    All-grain brewing
   
 
     
@@ -1589,8 +1589,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
 
-<h1 id="a-brew-day">A brew day<a class="headerlink" href="#a-brew-day" title="Permanent link">&para;</a></h1>
-<p>Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the <a href="../blueprints/">Blueprint</a> <strong>Brew Day</strong> sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.</p>
+<h1 id="all-grain-brewing">All-grain brewing<a class="headerlink" href="#all-grain-brewing" title="Permanent link">&para;</a></h1>
+<p>Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the <a href="../blueprints/">Blueprint</a> <strong>All-Grain Brewing</strong> sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.</p>
 <p>If you don't brew, this page may still be of use. Nothing in this Blueprint was made only for brewing. It's a program, two PIDs, a few Functions that follow the program, and Rules that prevent the worst, and the same parts will run a kiln, a dye bath, or a batch of cheese.</p>
 <h2 id="what-you-need">What you need<a class="headerlink" href="#what-you-need" title="Permanent link">&para;</a></h2>
 <p>It works with two kinds of breweries:</p>
@@ -1604,11 +1604,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="setting-it-up">Setting it up<a class="headerlink" href="#setting-it-up" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Add your sensors and outputs first, and give them names you'll recognize, such as "Kettle element". You can also add them while answering the questions, but with this many it's easier to have them ready.</li>
-<li>Open <strong>Blueprints</strong>, press <strong>Set up</strong> at Brew Day, and answer its questions. The last group is your first recipe. It's filled in with common values, and you can change all of it later.</li>
+<li>Open <strong>Blueprints</strong>, press <strong>Set up</strong> at All-Grain Brewing, and answer its questions. The last group is your first recipe. It's filled in with common values, and you can change all of it later.</li>
 <li>Look over what would be added. The steps of the program are listed under <strong>Its steps</strong>, and they already fit what you have.</li>
 <li>Press <strong>Add all of it</strong>.</li>
 <li><a href="../blueprints/#trying-the-outputs">Try the outputs</a> before you activate the rest. A pump and a heating element that got mixed up are much easier to find now than with 30 liters of wort in between. Put water on the heaters first.</li>
-<li>Press <strong>Activate all of it</strong>. The brew day begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.</li>
+<li>Press <strong>Activate all of it</strong>. The program begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.</li>
 </ol>
 <p>If you want messages on your phone, set them up under <a href="../notifications/">Notifications</a>. Until that's done, the Actions that send them report that they can't.</p>
 <h2 id="try-it-with-water-first">Try it with water first<a class="headerlink" href="#try-it-with-water-first" title="Permanent link">&para;</a></h2>
@@ -1714,8 +1714,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li><strong>Nobody comes, or a sensor slips out of the water.</strong> A sensor in the air reads cold, so the heater stays on, however hot the water is. That's why every step that heats and waits for something has a longest time. After that, the heater is turned off and the program waits for you. It's 4 hours for heating the water and 2 hours more than the mash takes. These times were chosen for about 30 liters and a heater of 3,500 watts. If yours is much stronger for the amount you brew, make them shorter in the steps of the program. And fasten your sensors well.</li>
 </ul>
 <h2 id="your-own-recipes">Your own recipes<a class="headerlink" href="#your-own-recipes" title="Permanent link">&para;</a></h2>
-<p>The recipe you entered is an ordinary <a href="../methods/#programs">program</a> under <strong>Methods</strong>. To brew something else, copy it, change the steps, and select it on the dashboard under <strong>Another program</strong>. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep the other values of the program when you copy it, since that's how they're connected.</p>
-<p>What happened in each brew is kept under <strong>Runs</strong> on the page of the Function "Brew day": when each step began and ended, and what you changed.</p>
+<p>The recipe you entered is an ordinary <a href="../methods/#programs">program</a> under <strong>Methods</strong>. To brew something else, copy it, change the steps, and select it on the dashboard under <strong>Another program</strong>. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep what's listed under <strong>More values</strong> when you copy it, since that's how they're connected.</p>
+<p>What happened in each brew is kept under <strong>Runs</strong> on the page of the Function "Brew": when each step began and ended, and what you changed.</p>
 <h2 id="tuning">Tuning<a class="headerlink" href="#tuning" title="Permanent link">&para;</a></h2>
 <p>Both heaters are controlled by a PID with starting values that suit most kettles. If yours overshoots or takes too long for the last degrees, open the second dashboard, "Vessels", where you can see both and the graph of all temperatures. <a href="../holding/">Holding a setpoint</a> explains which number does what. It's best done with water, and with as much of it as you'll brew with.</p>
 <p>With a relay, the heater is turned on for a part of every 10 seconds. That's fine for a solid state relay. A mechanical relay or a contactor wears out quickly this way, so set the period on the pages of "Kettle" and "Hot water" to a minute or more if you have one of these.</p>

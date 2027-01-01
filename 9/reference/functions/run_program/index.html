@@ -801,14 +801,14 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
-      <a href="../../../understand/brew-day/" class="md-nav__link">
+      <a href="../../../understand/all-grain-brewing/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    A brew day
+    All-grain brewing
   
 
     
@@ -1591,7 +1591,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at 26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's at, and goes on to the next step when it's time.</p>
 <p>By itself this switches nothing. What the program does is up to you: add Actions that run when a step begins or ends, to switch the lights or write in the log.</p>
 <p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
-<p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, such as a switch that says that a tank is full: those are measured by what you add under Measurements for its other values.</p>
+<p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, such as a switch that says that a tank is full: those are measured by what you add under Measurements for more values.</p>
 <p>What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a dashboard when it comes, "Done" ticks it off, and Actions under "When there's something to do" can send you a message. A sensor can tick it off as well, if the step says so.</p>
 <p>"Stop" is for when something is wrong: all that goes by this is off at once, and so is what its Actions switched. It keeps its place, and "Resume" goes on from there. "Freeze" only stops the time: a temperature is held meanwhile.</p>
 <p>To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date you set, and an Action for the first step's beginning that's added later has missed it.</p>
@@ -1661,17 +1661,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>What the steps of the program wait for, such as the temperature of the kettle. Only needed for a program with a step whose time counts while the measurement is there. Choose the one that the PID holds too, if one goes by this.</td>
 </tr>
 <tr>
-<td><strong>Measurements for its other values</strong></td>
+<td><strong>Measurements for more values</strong></td>
 <td>A list</td>
 <td>For a program with a step that waits for another value than its own, such as the hot water beside the mash, or a switch. One that only another program has can stay, for when you pick that again.</td>
 </tr>
 <tr>
-<td>Measurements for its other values › <strong>Value of the program</strong> (needed)</td>
+<td>Measurements for more values › <strong>Value of the program</strong> (needed)</td>
 <td>One of the program's values</td>
 <td></td>
 </tr>
 <tr>
-<td>Measurements for its other values › <strong>Measurement</strong> (needed)</td>
+<td>Measurements for more values › <strong>Measurement</strong> (needed)</td>
 <td>A measurement of another device</td>
 <td></td>
 </tr>
@@ -1803,7 +1803,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Value of the program</strong></td>
 <td>Text</td>
-<td>Its name, for one of the program's other values. Without it, the program's own.</td>
+<td>Its name, for one under the program's More values. Without it, the program's own.</td>
 </tr>
 <tr>
 <td><strong>What it's to be</strong> (needed)</td>
@@ -2001,17 +2001,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
-<td>Measurements for its other values</td>
+<td>Measurements for more values</td>
 <td><code>others</code></td>
 <td></td>
 </tr>
 <tr>
-<td>Measurements for its other values › Value of the program</td>
+<td>Measurements for more values › Value of the program</td>
 <td><code>value</code></td>
 <td></td>
 </tr>
 <tr>
-<td>Measurements for its other values › Measurement</td>
+<td>Measurements for more values › Measurement</td>
 <td><code>measurement</code></td>
 <td></td>
 </tr>
