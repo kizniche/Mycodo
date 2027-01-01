@@ -343,6 +343,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../start/from-mycodo-8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coming from Mycodo 8
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../start/install/" class="md-nav__link">
         
   
@@ -2302,6 +2330,24 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schedules
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -2318,6 +2364,36 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#a-curve-instead-of-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A curve instead of points
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -3153,6 +3229,25 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#a-curve-instead-of-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A curve instead of points
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -3197,6 +3292,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>This is 24 °C during the day and 18 °C at night, and midnight needs no point of its own, because the last point of one day continues into the next. With <strong>Goes in a line from</strong> instead of <strong>Stays at</strong>, the value changes gradually until it reaches the next point.</p>
 <p>A schedule can repeat every day, week, month, or year, or after any other length of time, such as the 29.53 days of a lunar cycle. In a weekly schedule every day can have its own points, and the points of one day can be copied to others.</p>
 <p>The values can be any kind of measurement, plain numbers such as a duty cycle, or simply on and off.</p>
+<h2 id="a-curve-instead-of-points">A curve instead of points<a class="headerlink" href="#a-curve-instead-of-points" title="Permanent link">&para;</a></h2>
+<p>A value that rises and falls smoothly, like the light over a day, would take a lot of points. For this, a schedule has the setting <strong>Its value goes by</strong>, where you can select a wave, which moves evenly between a lowest and a highest value, or a Bezier curve, whose shape you determine yourself.</p>
 
 
 

@@ -16,7 +16,7 @@
       
       
       
-        <link rel="next" href="start/install/">
+        <link rel="next" href="start/from-mycodo-8/">
       
       
         
@@ -349,6 +349,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#new-since-mycodo-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New since Mycodo 8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#where-to-begin" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -413,6 +424,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="start/from-mycodo-8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coming from Mycodo 8
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -3248,6 +3287,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#new-since-mycodo-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        New since Mycodo 8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#where-to-begin" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3293,6 +3343,18 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="running-unattended">Running unattended<a class="headerlink" href="#running-unattended" title="Permanent link">&para;</a></h2>
 <p>Mycodo consists of a backend (the daemon), which does the measuring and the regulating, and a frontend (the web server), which hosts the web interface. The daemon doesn't need the frontend, so closing the browser, or even restarting the web server, has no effect on what's being regulated.</p>
 <p>A system that's left alone for weeks will eventually meet a sensor that stops responding, a power outage, or a plug that has lost its Wi-Fi connection, and what happens then matters as much as how well it regulates on a good day. A Function doesn't regulate by a measurement that has become too old, outputs go to a state of your choosing when Mycodo starts, and an output can be given a longest time it may be on, no matter what asked for it. <a href="system/running/">Starting, stopping and failing</a> describes each of these cases, and it's worth reading before you leave a system on its own for the first time.</p>
+<h2 id="new-since-mycodo-8">New since Mycodo 8<a class="headerlink" href="#new-since-mycodo-8" title="Permanent link">&para;</a></h2>
+<p>Mycodo 9 is a new version from the foundation up. Mycodo had grown for more than ten years, and its biggest problems, such as upgrades that failed partway, poor support for the Raspberry Pi 5, and modules that got in each other's way, couldn't be fixed without breaking what was built on them. That's also why the two aren't compatible: Mycodo 9 stores its settings differently and its modules are written differently, so it's installed and set up from the beginning.</p>
+<p>What you gain:</p>
+<ul>
+<li><a href="blueprints/">Blueprints</a> set up a whole system from a few questions, with its devices and a dashboard.</li>
+<li><a href="methods/programs/">Programs</a> have steps that can wait for a temperature or for you, and can be stopped or changed while they run.</li>
+<li><a href="functions/rules/">Rules</a> keep an output off or on while something is the case, without any code.</li>
+<li><a href="develop/modules/">Modules you've written</a> run apart from Mycodo, so a mistake in one can't stop the rest.</li>
+<li><a href="system/updating/">Updates</a> show beforehand what happens to your outputs, and you can go back to the previous version.</li>
+<li><a href="notifications/">Notifications</a> can go to your phone.</li>
+</ul>
+<p>It isn't finished, and much of what Mycodo 8 can do isn't there yet, most of its sensors included. <a href="start/from-mycodo-8/">Coming from Mycodo 8</a> has the details: why it's a new version, where to find what you know, and what's still missing.</p>
 <h2 id="where-to-begin">Where to begin<a class="headerlink" href="#where-to-begin" title="Permanent link">&para;</a></h2>
 <p><a href="start/install/">Install Mycodo</a>, then take a look around <a href="start/pages/">the pages</a> of the web interface. The three guides after that build on each other:</p>
 <ol>
@@ -3337,13 +3399,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="start/install/" class="md-footer__link md-footer__link--next" aria-label="Next: Install Mycodo">
+          <a href="start/from-mycodo-8/" class="md-footer__link md-footer__link--next" aria-label="Next: Coming from Mycodo 8">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Install Mycodo
+                Coming from Mycodo 8
               </div>
             </div>
             <div class="md-footer__button md-icon">
