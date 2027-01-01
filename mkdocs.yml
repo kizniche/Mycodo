@@ -79,6 +79,7 @@ nav:
     - Measurements and units: inputs/measurements.md
     - Kinds of measurement and units: reference/units.md
     - All Inputs:
+      - reference/inputs/ads1115.md
       - reference/inputs/system_cpu_load.md
       - reference/inputs/system_temperature.md
       - reference/inputs/system_disk.md
