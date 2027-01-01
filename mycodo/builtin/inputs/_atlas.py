@@ -266,13 +266,17 @@ class AtlasInput(Input):
         if len(says) < 2 or says[1].strip().upper() != self.kind.upper():
             raise SetupError(f"The board there isn't for {self.kind}: it answered {','.join(says)!r}")
         if self.gives:
-            # The board only gives the values that are turned on in it. On first: it always has one that way
-            on = [name.upper() for name in self.board.setting("O")]
-            wrong = [name for name in self.gives if self._records(name) != (name.upper() in on)]
-            for name in sorted(wrong, key=self._records, reverse=True):
-                self.board.ask(f"O,{name},{int(self._records(name))}")
+            self.turn_on({name: self._records(name) for name in self.gives})
         if hasattr(self.options, "led"):
             self.board.ask("L,1" if self.options.led == "on" else "L,0")
+
+    def turn_on(self, values: dict[str, bool]) -> None:
+        """Have the board give these values, and not those: it only gives the ones that are turned on in it."""
+        on = [name.upper() for name in self.board.setting("O")]
+        wrong = [name for name in values if values[name] != (name.upper() in on)]
+        # On first: it always has one that way
+        for name in sorted(wrong, key=lambda name: values[name], reverse=True):
+            self.board.ask(f"O,{name},{int(values[name])}")
 
     def _records(self, name: str) -> bool:
         return self.gives[name] in self.measurements

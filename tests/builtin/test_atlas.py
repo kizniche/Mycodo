@@ -9,12 +9,14 @@ from mycodo.builtin.inputs import (
     atlas_co2,
     atlas_do,
     atlas_ec,
+    atlas_flow,
     atlas_humidity,
     atlas_o2,
     atlas_orp,
     atlas_ph,
     atlas_pressure,
     atlas_pt1000,
+    atlas_rgb,
 )
 from mycodo.daemon.trying import same_hardware
 from mycodo.module import ModuleError, NoAnswer, SetupError
@@ -319,3 +321,41 @@ def test_orp_and_pressure():
     assert board.written == [b"i", b"L,0", b"U,psi"]
     board.replies = [says("12.345")]
     assert module.measure() == {0: 12.345}
+
+
+def test_the_flow_of_atlas_own_meter():
+    answers = ["?i,FLO,2.00", "?O,TV", "", "", "", ""]
+    board, module = set_up(atlas_flow.AtlasFlow, 0x68, answers, (0, 1), flow_rate_unit="h")
+    assert board.written == [b"i", b"O,?", b"O,FR,1", b"Set,3/8", b"Frp,h", b"CF,1"]
+    board.replies = [says("101.34,90"), says()]
+    # Recorded in liters per minute
+    assert module.measure() == {0: 101.34, 1: 1.5}
+    assert "is 0" in module.clear_total_volume() and board.written[-1] == b"Clear"
+
+
+def test_the_flow_of_another_meter():
+    options = {"flow_meter_type": "non-atlas", "custom_k_values": "0.1,13; 0.25,41;", "internal_resistor": "-10"}
+    answers = ["?i,FLO,2.00", "?O,TV,FR", "", *[""] * 7]
+    board, module = set_up(atlas_flow.AtlasFlow, 0x68, answers, (1,), **options)
+    sent = [b"K,clear", b"K,0.1,13", b"K,0.25,41", b"Vp,m", b"Frp,m", b"CF,1", b"P,-10"]
+    assert board.written[2:] == [b"O,TV,0", *sent]
+    for wrong in ("", "5", "a,1", "1,0", ";".join(["1,1"] * 17)):
+        with pytest.raises(SetupError):
+            atlas_flow._pairs(wrong)
+
+
+def test_the_color():
+    answers = ["?i,RGB,2.1", "?,O,RGB", "", "", "", ""]
+    board, module = set_up(atlas_rgb.AtlasColor, 0x70, answers, range(7))
+    assert board.written[2:] == [b"O,LUX,1", b"O,CIE,1", b"L,30,T", b"G,1.00"]
+    board.replies = [says("0,104,255,Lux,800,xyY,0.373,0.463,414"), says()]
+    assert module.measure() == {0: 0, 1: 104, 2: 255, 6: 800, 3: 0.373, 4: 0.463, 5: 414}
+    assert module.calibrate() == "Calibrated"
+    # Only the light, and then only one of the colors
+    answers = ["?i,RGB,2.1", "?,O,RGB,LUX", "", "", ""]
+    board, module = set_up(atlas_rgb.AtlasColor, 0x70, answers, (6,), led_only_while_reading=False)
+    assert board.written[2:4] == [b"O,RGB,0", b"L,30"]
+    board.replies = [says("Lux,200"), says("1,2")]
+    assert module.measure() == {6: 200}
+    with pytest.raises(ModuleError, match="isn't a color"):
+        module.measure()
