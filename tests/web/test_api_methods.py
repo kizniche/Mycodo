@@ -252,6 +252,8 @@ def test_whats_to_do_in_a_step(api):  # noqa: F811
         "by": None,
         "to": None,
         "side": "above",
+        "heads_up": 0.0,
+        "again": 0.0,
     }
     assert task["id"]
     # Sent back it stays the same one
