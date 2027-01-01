@@ -82,6 +82,7 @@ nav:
       - reference/inputs/system_cpu_load.md
       - reference/inputs/system_temperature.md
       - reference/inputs/system_disk.md
+      - reference/inputs/ds18b20.md
       - reference/inputs/fan_speed.md
       - reference/inputs/pulse_counter.md
       - reference/inputs/gpio_switch.md
