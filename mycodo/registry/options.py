@@ -93,6 +93,9 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
     "method": ("method", MethodRef),
 }
 
+#: What a duration can be typed in on the pages instead of seconds, and how many of those it has
+TYPED_IN = {"min": 60, "h": 3600}
+
 _COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "private", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
@@ -115,7 +118,7 @@ TYPES: dict[str, set[str]] = {
     "boolean": set(),
     "select": {"choices"},
     "multi_select": {"choices"},
-    "duration": {"min", "max"},
+    "duration": {"min", "max", "typed_in"},
     "time_of_day": set(),
     "date": set(),
     "measurement": {"kinds", "device_kinds", "converts_to"},
@@ -495,6 +498,8 @@ def _check_type(
         wrong = _bad_pattern(option["pattern"])
         if wrong:
             problems.append(Problem(where, f"pattern isn't a regular expression that can be used: {wrong}"))
+    if "typed_in" in option and option["typed_in"] not in list(TYPED_IN):
+        problems.append(Problem(where, 'typed_in is "min" or "h": what the time is typed in on the pages'))
     if option.get("language", "python") not in ("python", "shell"):
         problems.append(Problem(where, 'language is "python" or "shell"'))
     for name in ("kinds", "device_kinds", "modules", "types", "addresses"):

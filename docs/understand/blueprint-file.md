@@ -111,7 +111,7 @@ The types that ask for equipment are what makes a Blueprint work with whatever s
 - `channel` asks for a channel of an Output. `types` says what it has to be able to do: `on_off`, `pwm`, or `amount`. With `before_trying` you can name something to see to before someone [tries that output](blueprints.md#trying-the-outputs), such as `"Fill the tank first, or the pump runs dry."`
 - `measurement_value` asks for a value of the measurement chosen in the question named by `of`. It's typed in the unit the person uses, while the `default` in the file is in the unit the measurement is stored in. Add `"difference": True` if it's a distance between two values, such as "how far off it may be", since 1 °C apart is 1.8 °F and not 33.8 °F.
 
-The others are `text`, `multiline_text`, `integer`, `number`, `boolean`, `select`, `multi_select`, `duration`, `time_of_day`, `date`, and `color`.
+The others are `text`, `multiline_text`, `integer`, `number`, `boolean`, `select`, `multi_select`, `duration`, `time_of_day`, `date`, and `color`. A `duration` is in seconds. With `"typed_in": "min"` or `"h"` it's typed in minutes or hours on the page, while the file still gives its `default`, `min`, and `max` in seconds.
 
 There's no type for a pin, an address, or a password. Those differ on every computer, so they're set on the device itself before it's added, and an address in a file is refused.
 

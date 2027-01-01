@@ -23,6 +23,7 @@ from mycodo.config import DEFAULT_FILE, SETTINGS, Config
 from mycodo.registry import Registry, pre_output
 from mycodo.registry.commands import commands
 from mycodo.registry.loader import LoadedModule
+from mycodo.registry.options import TYPED_IN
 from mycodo.units import Units
 from mycodo.web.api import create_api, describe
 
@@ -112,11 +113,15 @@ def takes(option: Mapping[str, Any]) -> str:
     elif option["type"] == "measurement_value" and option.get("difference"):
         said.append("A difference, in the measurement's unit")
     else:
-        said.append(TAKES[option["type"]])
+        said.append({"min": "Minutes", "h": "Hours"}.get(option.get("typed_in", ""), TAKES[option["type"]]))
+    # A time is declared in seconds, whatever it's typed in
+    parts = TYPED_IN.get(option.get("typed_in", ""), 1)
     unit = str(option.get("unit") or "")
     if unit:
         said[0] += f" ({unit.replace('{unit}', 'unit')})"
     least, most = option.get("min"), option.get("max")
+    if parts != 1:
+        least, most, default = (None if one is None else one / parts for one in (least, most, default))
     if least is not None and most is not None:
         said.append(f"from {number(least)} to {number(most)}")
     elif least is not None:

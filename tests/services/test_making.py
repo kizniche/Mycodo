@@ -3,7 +3,7 @@
 import pytest
 
 from mycodo.registry import Registry
-from mycodo.registry.blueprints import ADDRESS, Blueprints, read
+from mycodo.registry.blueprints import ADDRESS, EQUIPMENT, Blueprints, read
 from mycodo.services import DashboardService, DeviceService, MethodService, NotFound, ServiceError
 from mycodo.services.making import BlueprintMaker
 from mycodo.services.setups import SetupService
@@ -279,9 +279,11 @@ def test_what_a_blueprint_of_mycodo_adds_can_be_saved_as_one(database, tmp_path,
     boards = DashboardService(database, registry)  # noqa: F811
     setups = SetupService(database, registry, Blueprints.with_builtin(), devices, boards)
     started = setups.begin(blueprint)
-    if blueprint == "keep_temperature":
-        new = {"probe": {"new": "htu21d", "channel": 0}, "heater": {"new": "gpio_on_off", "channel": 0}}
-        setups.answer(started.id, answers=new)
+    for question in setups.look(started.id).questions:
+        if question["type"] in EQUIPMENT and question.get("required"):
+            kind = "htu21d" if question["type"] == "measurement" else "gpio_on_off"
+            new = next(one for one in setups.offered(question) if one.module == kind)
+            setups.answer(started.id, answers={question["id"]: {"new": kind, "channel": new.channel}})
     done = setups.add(started.id)
     maker = BlueprintMaker(registry, devices, boards, MethodService(database, registry))
     made = maker.make(

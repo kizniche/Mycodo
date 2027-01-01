@@ -73,6 +73,9 @@ class Option(TypedDict, total=False):
     min_length: int
     max_length: int
     pattern: str
+    # For a duration: it's typed in minutes ("min") or hours ("h") on the pages. The module gets seconds either way, and
+    # default, min and max are in seconds, too
+    typed_in: str
     # For text: the module's find() says what's there to choose from, such as the fans of the computer
     finds: bool
     choices: list[Any]

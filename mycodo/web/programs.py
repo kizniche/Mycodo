@@ -902,6 +902,8 @@ async def drawn(
         lines.append(_line("plan", value.id, options, "plan", "orange", "steps" if values.on_off else "line"))
     if measured is not None:
         lines.append(_line("measured", measured.measurement.id, options, "measured", "blue", "auto"))
+        if options.get("others", True):
+            lines += _beside(known, device, measured)
     if STEP in own:
         lines.append(_line("step", own[STEP].id, options, "plan", "gray", "steps") | {"own_axis": True})
     wanted = {"lines": lines, "gaps": options.get("gaps", True), "band": options.get("band", True)}
@@ -967,6 +969,21 @@ def _line(id: str, measurement: str, options: Mapping[str, Any], of: str, color:
     chosen, own = options.get(f"{of}_color") or "auto", options.get(f"{of}_own_color")
     named = {"color": color} if chosen == "auto" else {"color": chosen, "own_color": own}
     return {"id": id, "measurement": {"measurement": measurement}, "drawn": drawn, **named}
+
+
+def _beside(
+    known: Mapping[str, graphs.Measured], device: DeviceInfo, measured: graphs.Measured
+) -> list[dict[str, Any]]:
+    """What the program goes by for its other values, where it's the same kind as what's drawn: all on one axis."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in device.options.get("others") or []:
+        chosen = str((row.get("measurement") or {}).get("measurement") or "")
+        one = known.get(chosen)
+        if one is None or chosen == measured.measurement.id or one.measurement.kind != measured.measurement.kind:
+            continue
+        if not graphs.is_on_off(one.measurement):
+            found[chosen] = _line(f"other-{len(found)}", chosen, {}, "", "auto", "auto")
+    return list(found.values())
 
 
 def _without_axis(found: dict[str, Any], line: Mapping[str, Any] | None) -> None:

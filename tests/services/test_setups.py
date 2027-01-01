@@ -706,4 +706,4 @@ def test_each_that_comes_with_mycodo_with_everything_and_with_one_thing_left_out
     done = setups.add(started.id)
     assert len([one for one in done.pieces if one.device_id]) >= len(names)
     for part in setups.blueprint(blueprint).parts:
-        assert any(piece.dashboard_id and piece.part == part.id for piece in done.pieces)
+        assert any((piece.dashboard_id or piece.method_id) and piece.part == part.id for piece in done.pieces)

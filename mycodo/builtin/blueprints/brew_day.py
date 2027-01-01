@@ -197,6 +197,7 @@ BLUEPRINT = {
         {
             "id": "mash_time",
             "type": "duration",
+            "typed_in": "min",
             "label": "For how long",
             "default": 3600,
             "min": 60,
@@ -230,6 +231,7 @@ BLUEPRINT = {
         {
             "id": "mash_out_time",
             "type": "duration",
+            "typed_in": "min",
             "label": "For how long",
             "default": 600,
             "min": 0,
@@ -250,6 +252,7 @@ BLUEPRINT = {
         {
             "id": "boil_time",
             "type": "duration",
+            "typed_in": "min",
             "label": "The boil takes",
             "default": 3600,
             "min": 60,
@@ -271,6 +274,7 @@ BLUEPRINT = {
         {
             "id": "second_hops",
             "type": "duration",
+            "typed_in": "min",
             "label": "The second hops, before the end of the boil",
             "default": 900,
             "min": 60,
@@ -280,6 +284,7 @@ BLUEPRINT = {
         {
             "id": "third_hops",
             "type": "duration",
+            "typed_in": "min",
             "label": "The third hops, before the end of the boil",
             "default": 300,
             "min": 60,
@@ -306,6 +311,7 @@ BLUEPRINT = {
         {
             "id": "stand_time",
             "type": "duration",
+            "typed_in": "min",
             "label": "For how long",
             "default": 1200,
             "min": 60,
@@ -431,7 +437,7 @@ BLUEPRINT = {
                     "longest": 900,
                     "tasks": [
                         {
-                            "text": "Enough water is in the mash",
+                            "text": "Watch until enough water is in the mash",
                             "waits": True,
                             "by": "mash_full",
                             "to": True,
@@ -607,7 +613,7 @@ BLUEPRINT = {
                     "longest": 2700,
                     "tasks": [
                         {
-                            "text": "The heater of the kettle is covered",
+                            "text": "Watch until the heater of the kettle is covered",
                             "waits": True,
                             "by": "covered",
                             "to": True,
@@ -641,7 +647,7 @@ BLUEPRINT = {
                         },
                         {
                             # Whatever is still in the tank: it would run over
-                            "text": "The kettle is full",
+                            "text": "Watch until the kettle is full",
                             "ends": True,
                             "by": "kettle_full",
                             "to": True,
@@ -658,7 +664,7 @@ BLUEPRINT = {
                     "longest": 2700,
                     "tasks": [
                         {
-                            "text": "The kettle is full",
+                            "text": "Watch until the kettle is full",
                             "waits": True,
                             "by": "kettle_full",
                             "to": True,
@@ -800,6 +806,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "to_do",
             "name": "It's your turn",
+            "about": "Sends what there is to do as soon as it's due.",
             "if": {"answer": "message", "equals": True},
         },
         {
@@ -808,6 +815,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "soon",
             "name": "Soon it's your turn",
+            "about": "Sends what there will be to do, a few minutes ahead.",
             "if": {"answer": "message", "equals": True},
         },
         {
@@ -816,6 +824,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "stands",
             "name": "It waits for you",
+            "about": "Tells you that the program stands still and what it waits for.",
             "if": {"answer": "message", "equals": True},
         },
         {
@@ -824,6 +833,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "late",
             "name": "It takes longer than it should",
+            "about": "Tells you that a temperature isn't reached. The program goes on waiting for it.",
             "if": {"answer": "message", "equals": True},
         },
         {
@@ -832,6 +842,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "to_do",
             "name": "Buzz",
+            "about": "Makes itself heard or seen for 3 seconds as soon as there's something to do.",
             "if": {"answer": "buzzer", "given": True},
             "options": {"channel": {"answer": "buzzer"}, "do": "on", "lasts": "time", "duration": 3},
         },
@@ -841,6 +852,7 @@ BLUEPRINT = {
             "in": "run",
             "list": "stands",
             "name": "Buzz when it waits",
+            "about": "The same, for when the program stands still.",
             "if": {"answer": "buzzer", "given": True},
             "options": {"channel": {"answer": "buzzer"}, "do": "on", "lasts": "time", "duration": 3},
         },
@@ -884,6 +896,7 @@ BLUEPRINT = {
             "as": "pump_water",
             "function": "follow",
             "name": "Water pump",
+            "about": "Runs in the steps that say so.",
             "if": {"answer": "water_pump", "given": True},
             "options": {
                 "method": {"method": "brew_day"},
@@ -896,6 +909,7 @@ BLUEPRINT = {
             "as": "pump_wort",
             "function": "follow",
             "name": "Wort pump",
+            "about": "Runs in the steps that say so.",
             "if": {"answer": "wort_pump", "given": True},
             "options": {
                 "method": {"method": "brew_day"},
@@ -908,6 +922,7 @@ BLUEPRINT = {
             "as": "to_kettle",
             "function": "follow",
             "name": "Valve to the kettle",
+            "about": "Leads the wort to the kettle in the steps that say so, and back to the mash in all others.",
             "if": {"answer": "valve", "given": True},
             "options": {
                 "method": {"method": "brew_day"},
@@ -920,6 +935,7 @@ BLUEPRINT = {
             "as": "cools",
             "function": "follow",
             "name": "Cooling water",
+            "about": "Runs in the steps that say so.",
             "if": {"answer": "cooling", "given": True},
             "options": {
                 "method": {"method": "brew_day"},

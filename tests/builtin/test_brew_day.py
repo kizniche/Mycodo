@@ -103,7 +103,7 @@ def test_three_vessels_with_everything(brewery):
     assert by_name["Mash out"]["others"]["hot"] == 77
     # A switch ticks off what somebody without one has to say
     assert [(one["text"], one["by"]) for one in by_name["Water to the mash"]["tasks"]] == [
-        ("Enough water is in the mash", "mash_full")
+        ("Watch until enough water is in the mash", "mash_full")
     ]
 
 

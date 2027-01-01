@@ -43,6 +43,8 @@ _NOT_KEPT = ("secret", "code", "group_list")
 CHOOSE_FIRST = "Choose the measurement first."
 _LABELS = {"i2c": "I2C bus and address", "spi": "SPI bus", "uart": "Serial port", "bluetooth": "Bluetooth address"}
 _HEX = re.compile(r"(?:0x)?([0-9a-f]{1,2})")
+# The limit in what pydantic says about a number: "Input should be greater than or equal to 60"
+_LIMIT = re.compile(r"equal to (\d+(?:\.\d+)?)")
 # What the bus picker sends for "the bus this was set up on", when that bus isn't on the system
 KEPT = "kept"
 
@@ -240,6 +242,8 @@ def fields(
             one.editable = one.in_unit is not None
             one.note = "" if one.editable else CHOOSE_FIRST
             one.was = one.in_unit.shown(saved.get(option["id"])) if one.in_unit is not None else None
+        if kind == "duration" and option.get("typed_in"):
+            one.value, one.error = _in_its_unit(option, value), _said_in_its_unit(option, one.error)
         if kind in ("select", "multi_select"):
             chosen = value if isinstance(value, list) else [value]
             one.choices = [
@@ -535,6 +539,8 @@ def read(
             value = _number(text, int)
         elif kind in ("number", "duration"):
             value = _number(text, float)
+            if "typed_in" in option and isinstance(value, float):
+                value = round(value * option_tools.TYPED_IN[option["typed_in"]], 2)
         elif kind == "boolean":
             value = name in form
         elif kind == "select":
@@ -716,6 +722,18 @@ def _number(text: str, kind: type) -> Any:
         return kind(text)
     except ValueError:
         return text
+
+
+def _in_its_unit(option: Mapping[str, Any], seconds: Any) -> Any:
+    """A duration in what it's typed in. What isn't a number is shown as it was typed."""
+    if isinstance(seconds, bool) or not isinstance(seconds, int | float):
+        return seconds
+    return round(seconds / option_tools.TYPED_IN[option["typed_in"]], 6)
+
+
+def _said_in_its_unit(option: Mapping[str, Any], error: str | None) -> str | None:
+    """What's wrong with a duration, with its limit in what it's typed in."""
+    return error and _LIMIT.sub(lambda found: f"equal to {_in_its_unit(option, float(found[1])):g}", error)
 
 
 def _part(form: FormData, name: str, part: str) -> str:

@@ -829,6 +829,12 @@ _PROGRAM: list[dict[str, Any]] = [
         "advanced": True,
         "show_if": {"option": "controls", "equals": True},
     },
+    _shown(
+        "others",
+        "Draw the other measurements, too",
+        "Those of the program's other values, if they're of the same kind, such as the temperatures of other "
+        "vessels.",
+    ),
     *_color(of="plan_", label="Color of the program", advanced=True),
     *_color(of="measured_", label="Color of what's measured", advanced=True),
     {

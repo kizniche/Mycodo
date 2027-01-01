@@ -398,6 +398,29 @@ def test_what_is_measured_is_drawn_and_the_program_is_in_its_unit(run, devices):
     assert plan["symbol"] == "°F" and plan["color"] == "#102030" and len(found["axes"]) == 1
 
 
+def test_other_measurements_of_the_same_kind_are_drawn_too(run, devices):
+    mash = devices.add("input", "gauge", name="Mash").measurements[0]
+    switch = devices.add("input", "gpio_switch", name="Level").measurements[0]
+    brew = run(PLAIN, others=[HOT | {"name": "Mash"}, HOT | {"name": "Tank"}, FULL])
+    by = [("mash", mash.id), ("tank", brew.kettle.id), ("kettle_full", switch.id)]
+    rows = [{"value": value, "measurement": {"measurement": which}} for value, which in by]
+    brew.device = devices.update(brew.device.id, options=brew.device.options | {"others": rows})
+    points = [
+        Point(mash.id, BEGAN + timedelta(seconds=60), 66),
+        Point(brew.kettle.id, BEGAN + timedelta(seconds=60), 50),
+    ]
+    asyncio.run(brew.store.write(points))
+    over = {"measurement": {"measurement": brew.kettle.id}}
+    found = brew.drawn(over, seconds=900)
+    # The one that's drawn anyway isn't drawn twice, and a switch has no place on the axis
+    assert [(one["id"], one["name"]) for one in found["lines"][1:]] == [
+        ("measured", "Kettle: Temperature"), ("other-0", "Mash: Temperature"),
+    ]  # fmt: skip
+    assert found["lines"][2]["points"] == [[ms(60), 66]] and len(found["axes"]) == 1
+    assert len({one["color"] for one in found["lines"]}) == 3
+    assert [one["id"] for one in brew.drawn(over | {"others": False}, seconds=900)["lines"]] == ["plan", "measured"]
+
+
 def test_a_long_program_with_everything_holding_it_up_is_looked_at_in_time(run):
     """Many short steps, many rounds: only what's near is walked through."""
     rows = [{"name": f"Step {n}", "length": 1, "value": n, "counts": "near"} for n in range(60)]
