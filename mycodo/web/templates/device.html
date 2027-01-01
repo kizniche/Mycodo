@@ -63,6 +63,8 @@
   <h2>{{ _("Settings") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset{% if not may_save %} disabled{% endif %}>
+    {# Enter in a field sends a form with its first button: that has to be Save #}
+    {% if may_save %}<button type="submit" class="unseen" tabindex="-1" aria-hidden="true">{{ _("Save") }}</button>{% endif %}
     <div class="field{% if errors.get('name') %} invalid{% endif %}">
       <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', device.name) }}" required maxlength="100" autocomplete="off"></label>
       {% if errors.get("name") %}<span class="error" role="alert">{{ errors.get("name") }}</span>{% endif %}

@@ -233,8 +233,8 @@ MODULE: FunctionModule = {
                 },
             ],
             "help": "More programs that are always at the same step and day as this one, such as the humidity "
-            "of a grow beside its temperature. What goes by this then asks which of them. They have the same steps, "
-            "each with values of its own, and are frozen and moved along with it.",
+            "of a grow beside its temperature. What goes by this then asks which of them. They should have the same "
+            "steps, each with values of its own, and are frozen and moved along with it.",
         },
         {
             "id": "max_age",

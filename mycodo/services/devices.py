@@ -1933,9 +1933,7 @@ class DeviceService:
         if run.module != RUN_MODULE:
             return
         had, has = waiting.its_program(module, was), waiting.its_program(module, run.options or {})
-        if not has:
-            return
-        before, after = (_method_of(session, had) if had else None), _method_of(session, has)
+        before, after = (_method_of(session, one) if one else None for one in (had, has))
         there = programs_of(run.options or {})
         pointing = select(Reference.from_device_id).where(Reference.to_device_id == run.id)
         for reader in session.scalars(select(Device).where(Device.id.in_(pointing)).order_by(Device.name)).all():
@@ -1944,16 +1942,21 @@ class DeviceService:
                 continue
             options = copy.deepcopy(reader.options or {})
             for path, its in option_tools.goes_by(reads.options, options, run.id).items():
-                if its in there:
-                    # Its own or one in step, also when those two were exchanged
+                if its in there or (had and not its):
+                    # Its own or one in step, also when those two were exchanged. Or none though the run had one: its
+                    # program was deleted, and another isn't taken without a word
                     continue
-                if its and its != had:
+                if its != had:
                     said = f"{reader.name} goes by one of the programs that were in step with this, and isn't any more"
                     raise InvalidOptions({IN_STEP: said})
-                if isinstance(before, methods.Program) and isinstance(after, methods.Program) and its:
+                if isinstance(before, methods.Program) and isinstance(after, methods.Program):
                     for beside, value in waiting.same_values(reads, options, path, before, after).items():
                         option_tools.set_path(options, option_tools.by_its_place(options, beside), value)
-                option_tools.set_path(options, option_tools.by_its_place(options, path), {"method": has})
+                if not has and reader.enabled:
+                    said = f"{reader.name} is active and goes by this run, so this needs a program"
+                    raise InvalidOptions({PROGRAM: said})
+                gets = {"method": has} if has else None
+                option_tools.set_path(options, option_tools.by_its_place(options, path), gets)
             if options == (reader.options or {}):
                 continue
             try:

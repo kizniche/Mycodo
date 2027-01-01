@@ -859,11 +859,6 @@ class Regulating(Driving):
             return "The setpoint follows it"
         self.run_again(0)
         answer = self.tracked("setpoint")
-        if answer.what is Is.VALUE and answer.value is not None:
-            return f"The setpoint follows it: {self.with_unit(self.options.measurement, float(answer.value))} now"
-        return "The setpoint follows it"
-        self.run_again(0)
-        answer = self.tracked("setpoint")
         if answer.stands is not None:
             # One it has followed before would go on where it was
             self.program(self.options.setpoint_method).start_over()

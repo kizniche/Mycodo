@@ -216,6 +216,8 @@ def fields(
                 which = (other["id"] for other in options if other.get("value_of") == option["id"])
                 if wrong := errors.get(path + option["id"]):
                     at = next((id for id in which if id in shown), option["by"])
+                    if at == option["by"] and values.get(at) and not _of_its_run(option, values, picks):
+                        wrong = "This has no program yet: choose one on its page"
                     errors = {path + at: wrong, **errors}
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes

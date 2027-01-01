@@ -341,10 +341,14 @@ def test_a_button_adds_the_run_of_a_program(client, devices, mash, kettle, daemo
     assert now["setpoint_program"] == {"method": mash.id} and now["setpoint_run"] == {"device": run.id}
     shown = client.get(done.headers["location"])
     assert f'<a href="/functions/{run.id}">Mash day</a>, which runs the program. Activate that' in shown.text
+    # Enter in a field presses the first button, which saves
+    page = client.get(f"/functions/{heater.id}").text
+    first = re.search(r"<button[^>]*>", page[page.index(f'action="/functions/{heater.id}" id="settings"') :])[0]
+    assert 'class="unseen"' in first and "run_it" not in first
     # Without a measurement it couldn't know when it's there
     bare = devices.add("function", "bang_bang", name="Bare")
     refused = adds_a_run(client, bare, mash)
-    assert refused.status_code == 400 and "Not added, since this program needs more" in said(refused)
+    assert refused.status_code == 400 and "Not added. The program has steps that wait" in said(refused)
     assert the_runs(devices) == [devices.get(run.id)]
 
 
@@ -412,6 +416,23 @@ def test_a_value_of_the_program_is_chosen_after_the_run_is_added(client, devices
     assert done.status_code == 303, said(done)
     has = devices.get(pump.id).options
     assert (has["run"], has["program"], has["value"]) == ({"device": run.id}, {"method": made.id}, "pump")
+
+
+def test_a_run_of_several_values_isnt_told_what_measures_which(client, devices, methods, kettle):
+    made = methods.add("program", "Brew", {"kind": "temperature", "others": [HOT]})
+    step = {"name": "Mash", "length": 3600, "value": 66, "others": {"hot_water": 78}}
+    methods.set_rows(made.id, [step])
+    tank = devices.add("function", "bang_bang", name="Tank heater", options={"measurement": kettle[1]})
+    assert adds_a_run(client, tank, made).status_code == 303
+    [run] = the_runs(devices)
+    assert run.options["measurement"] is None
+    methods.copy(made.id, "Waits")
+    waits = next(one for one in methods.all() if one.name == "Waits")
+    methods.set_rows(waits.id, [step | {"counts": "near"}])
+    other = devices.add("function", "bang_bang", name="Other", options={"measurement": kettle[1]})
+    refused = adds_a_run(client, other, waits)
+    assert refused.status_code == 400 and 'Add "Run a Program" on the page Functions for this one' in said(refused)
+    assert the_runs(devices) == [devices.get(run.id)]
 
 
 def test_a_runs_page_says_when_another_value_is_held_by_another_measurement(

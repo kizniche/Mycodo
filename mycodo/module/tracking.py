@@ -73,6 +73,7 @@ def of_a_run(run: str, program: str, show_if: dict[str, Any], gives: dict[str, A
             "type": "method",
             "kinds": ["program"],
             "by": run,
+            "required": True,
             "label": "Which of its programs",
             "show_if": show_if,
             **gives,

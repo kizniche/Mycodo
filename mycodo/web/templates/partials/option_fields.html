@@ -194,7 +194,7 @@
       <select name="new_run.{{ f.id }}"><option value="">{{ _("Choose a program") }}</option>{% for one in f.runs %}<option value="{{ one.value }}">{{ one.label }}</option>{% endfor %}</select>
     </label>
     <div><button type="submit" class="primary" name="run_it" value="{{ f.id }}">{{ _("Add Run a Program, and save") }}</button></div>
-    <span class="help">{{ _("It's added with this program and with the measurement that's chosen here, and isn't active yet.") }}</span>
+    <span class="help">{{ _("It isn't active yet when it's added. If the program has only one value, it gets the measurement that's chosen here.") }}</span>
     {% else %}
     <span class="help">{{ _("There's no program yet.") }} <a href="/methods/add?type=program">{{ _("Make one first") }}</a></span>
     {% endif %}

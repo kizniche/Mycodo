@@ -30,6 +30,7 @@ from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
+from mycodo.methods import Program
 from mycodo.module.program import PROGRAM, RUN_MODULE, programs_of
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
@@ -1346,25 +1347,26 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
     def add_run(module: LoadedModule, path: str, options: dict[str, Any], program: str) -> DeviceInfo:
         """Add a Function that runs a program, and choose it in the option for the run to go by. It's told of the
-        measurement that the value is for, where that can be one of the program's. Raises InvalidOptions."""
+        measurement that the value is for, unless the program has several: which of them it is, is chosen after this.
+        Raises InvalidOptions."""
         its_program = next((one for one in module.options if one.get("by") == path), None)
         try:
-            name = site.methods.get(program).name
+            name, built = site.methods.get(program).name, site.methods.built(program)[0]
         except NotFound:
-            name = ""
+            name, built = "", None
         if its_program is None or not name:
             raise InvalidOptions({path: "Choose a program for it first"})
         its: dict[str, Any] = {PROGRAM: {"method": program}}
-        measured = options.get(str(its_program.get("values_of", "")))
+        several = isinstance(built, Program) and bool(built.others)
+        if not several:
+            its["measurement"] = options.get(str(its_program.get("values_of", "")))
         try:
-            run = devices.add("function", RUN_MODULE, name=name, options=its | {"measurement": measured})
+            run = devices.add("function", RUN_MODULE, name=name, options=its)
         except InvalidOptions as error:
-            try:
-                run = devices.add("function", RUN_MODULE, name=name, options=its)
-            except InvalidOptions:
-                why = next(iter(error.errors.values()), str(error))
-                said = f'Not added, since this program needs more: "{why}". Add "Run a Program" on the page Functions'
-                raise InvalidOptions({path: f"{said} instead, and choose it here"}) from None
+            said = f"Not added. {next(iter(error.errors.values()), str(error))}"
+            if several:
+                said += '. Add "Run a Program" on the page Functions for this one, and choose it here'
+            raise InvalidOptions({path: said}) from None
         options[path] = {"device": run.id}
         return run
 

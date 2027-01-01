@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mycodo import methods as calc
+from mycodo.db import Device
 from mycodo.module import uptime
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.options import Chosen
-from mycodo.services import DeviceService, InUse, MethodService, ServiceError, waiting
+from mycodo.services import DeviceService, Incomplete, InUse, MethodService, ServiceError, waiting
 from mycodo.services.methods import InvalidMethod
 from mycodo.services.places import Ran, after_off
 
@@ -594,6 +595,64 @@ def test_what_goes_by_a_run_keeps_its_program_while_the_run_has_it(devices, meth
     # Deleted only when nothing has it any more
     with pytest.raises(InUse):
         methods.delete(first.id)
+
+
+def test_a_run_has_each_program_once(devices, methods):
+    first, second = plain(methods, "First"), plain(methods, "Second")
+
+    def given(own, *beside):
+        return {"program": {"method": own.id}, "in_step": [{"program": {"method": one.id}} for one in beside]}
+
+    run = devices.add("function", "run_program", options=given(first, second))
+    said = wrong(devices, "run_program", given(first, second, first))
+    assert list(said) == ["program"] and said["program"].startswith('"First" is in step with this already')
+    assert wrong(devices, "run_program", given(first, second, second)) == {
+        "in_step": "One of these programs is there twice"
+    }
+    # Another program is begun by this alone
+    with pytest.raises(InvalidOptions, match='"Second" is in step with this already'):
+        devices.change_options(run.id, {"program": {"method": second.id}})
+
+
+def test_a_run_whose_program_is_taken_away_gets_another(devices, methods, kettle):
+    first, second = plain(methods, "First"), plain(methods, "Second")
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    heater = devices.add("function", "bang_bang", name="Heater", options=heats(kettle, run))
+
+    def has():
+        return devices.get(heater.id).options["setpoint_program"]
+
+    devices.update(run.id, options={"program": None})
+    assert has() is None
+    devices.update(run.id, options={"program": {"method": second.id}})
+    assert has() == {"method": second.id}
+
+
+def test_one_that_lost_its_program_isnt_given_another_by_the_way(
+    database, devices, methods, kettle, registry, write_module
+):
+    registry.add_file(write_module(OUTPUTS, "outputs.py"), "builtin")
+    relay = {"channel": devices.add("output", "outputs").channels[0].id}
+    first, second = plain(methods, "First"), plain(methods, "Second")
+    options = {"program": {"method": first.id}, "in_step": [{"program": {"method": second.id}}]}
+    run = devices.add("function", "run_program", options=options)
+    given = heats(kettle, run, above=0.5, raise_output=relay, setpoint_program={"method": second.id})
+    heater = devices.add("function", "bang_bang", name="Heater", options=given)
+    with pytest.raises(InUse):
+        methods.delete(second.id)
+    with database.write() as session:
+        row = session.get(Device, heater.id)
+        row.options = row.options | {"setpoint_program": None}
+    devices.update(run.id, options={"program": {"method": first.id}, "in_step": [], "keep_runs": 5})
+    assert devices.get(heater.id).options["setpoint_program"] is None
+    # It can't run without one
+    with pytest.raises(Incomplete) as missing:
+        devices.update(heater.id, enabled=True)
+    assert list(missing.value.missing) == ["setpoint_program"]
+    # Saved on its own page it gets what the run has
+    devices.update(heater.id, options=devices.get(heater.id).options, enabled=True)
+    with pytest.raises(InvalidOptions, match="Heater is active and goes by this run, so this needs a program"):
+        devices.update(run.id, options={"program": None})
 
 
 def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, methods, kettle):
