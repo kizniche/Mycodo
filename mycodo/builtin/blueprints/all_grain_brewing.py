@@ -1,5 +1,5 @@
-"""All-grain brewing from the water to the cooled wort, with three vessels or with one kettle. This file is read as data, and
-never run."""
+"""All-grain brewing from the water to the cooled wort, with three vessels or with one kettle. This file is read as
+data, and never run."""
 
 BLUEPRINT = {
     "id": "all_grain_brewing",
@@ -7,9 +7,9 @@ BLUEPRINT = {
     "version": "1.0",
     "author": "Mycodo",
     "requires_mycodo": "9.0",
-    "description": "All-grain brewing with three vessels or a single kettle, from heating the water to cooling the wort. "
-    "Mycodo holds the temperatures, counts the time and switches the pumps, and tells you when it's your turn: adding "
-    "the grain, the hops, or changing a hose.",
+    "description": "All-grain brewing with three vessels or a single kettle, from heating the water to cooling the "
+    "wort. Mycodo holds the temperatures, counts the time and switches the pumps, and tells you when it's your turn: "
+    "adding the grain, the hops, or changing a hose.",
     "needs": "With three vessels: a temperature sensor in each, and an output for the heater of the hot water and of "
     "the kettle. With a single kettle: one sensor and one output. Pumps, valves and level switches are used if you "
     "have them. Without them the program asks you to do their part.",

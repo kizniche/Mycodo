@@ -1417,9 +1417,7 @@ def others_picks(units: Units, info: MethodInfo) -> list[forms.Pick]:
     ]
 
 
-def conditions(
-    step: Mapping[str, Any], shown: Shown, others: Sequence[OtherValue], near: str
-) -> str:
+def conditions(step: Mapping[str, Any], shown: Shown, others: Sequence[OtherValue], near: str) -> str:
     """What a step has beside its length and its values, in words: what it waits for, what's to do in it, the
     longest it can take, and whether somebody should be there.
 
@@ -1944,8 +1942,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
             return await again(f"Not saved. {error}")
         await site.daemon.method_changed(info.id)
         still = ".".join(str(index) for index, row in enumerate(typed) if row.get("open"))
-        more = (f"&span={span}" if span else "") + (f"&open={still}" if still else "")
-        return RedirectResponse(f"{PATH}/{info.id}?saved=1{more}", 303)
+        also = (f"&span={span}" if span else "") + (f"&open={still}" if still else "")
+        return RedirectResponse(f"{PATH}/{info.id}?saved=1{also}", 303)
 
     # What's laid over it
 
