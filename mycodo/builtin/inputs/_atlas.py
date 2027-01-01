@@ -4,7 +4,7 @@ import contextlib
 import time
 from typing import Any, ClassVar
 
-from mycodo.module import Input, ModuleError, NoAnswer, SetupError
+from mycodo.module import Input, Module, ModuleError, NoAnswer, SetupError
 
 # The first byte of an answer
 DONE, WRONG, WORKING, NOTHING = 1, 2, 254, 255
@@ -17,6 +17,7 @@ LONGEST_WAIT = 3.0
 STRINGS = 50
 # What a board says over serial besides its answers: an answer's end, and what it makes of its supply and its restarts
 END, REFUSED, LAST_STRING = "*OK", "*ER", "*DONE"
+STOP = "X"
 
 INTERFACES: Any = ["i2c", "uart", "usb"]
 GUIDE = (
@@ -228,7 +229,8 @@ class SerialBoard(Board):
             line: str = self.device.read_until(b"\r", left).decode("ascii", "replace").strip()
             if line == END:
                 return answer
-            if line == LAST_STRING:
+            if line == LAST_STRING or (command == STOP and line.startswith(LAST_STRING)):
+                # A pump also says so by itself, with the volume, when it has given all of it
                 return line
             if line == REFUSED:
                 raise ModuleError(f"The {self.name} board doesn't take the command {command}")
@@ -248,13 +250,10 @@ def factory_or_own(points: list[str]) -> str:
     return f"Your calibration of {own[points[0]]} is used"
 
 
-class AtlasInput(Input):
-    """An Input for one of the boards, which says ``kind`` of itself when it's asked what it is."""
+class AtlasDevice(Module):
+    """A device on one of the boards, which says ``kind`` of itself when it's asked what it is."""
 
     kind = ""
-    # For a board that gives several values: what it calls each, in the order it gives them, and its channel here.
-    # None is for one that isn't recorded here
-    gives: ClassVar[dict[str, int | None]] = {}
 
     def setup(self) -> None:
         if self.options.connection == "uart":
@@ -265,6 +264,39 @@ class AtlasInput(Input):
         says = self.board.ask("i").split(",")
         if len(says) < 2 or says[1].strip().upper() != self.kind.upper():
             raise SetupError(f"The board there isn't for {self.kind}: it answered {','.join(says)!r}")
+
+    def calibrate(self, command: str) -> str:
+        self.board.ask(command)
+        return self.calibration()
+
+    def calibration(self) -> str:
+        """What a user is told of the board's calibration."""
+        points = self.board.setting("Cal")
+        if not points or points[0] == "0":
+            return "Not calibrated"
+        return f"Calibrated at {points[0]} point{'' if points[0] == '1' else 's'}"
+
+    def clear_calibrate(self) -> str:
+        return self.calibrate("Cal,clear")
+
+    def set_i2c_address(self, new_i2c_address: str) -> str:
+        address = int(new_i2c_address, 16)
+        if not 0x08 <= address <= 0x77:
+            raise ModuleError("An I2C address is from 0x08 to 0x77")
+        # It restarts with the new address, and doesn't answer at this one any more
+        self.board.send(f"I2C,{address}")
+        return f"The board's address is 0x{address:02x} now. Select I2C and that address in this Input's settings"
+
+
+class AtlasInput(AtlasDevice, Input):
+    """An Input for one of the boards."""
+
+    # For a board that gives several values: what it calls each, in the order it gives them, and its channel here.
+    # None is for one that isn't recorded here
+    gives: ClassVar[dict[str, int | None]] = {}
+
+    def setup(self) -> None:
+        super().setup()
         if self.gives:
             self.turn_on({name: self._records(name) for name in self.gives})
         if hasattr(self.options, "led"):
@@ -321,23 +353,9 @@ class AtlasInput(Input):
         self.board.ask(f"T,{temperature:.2f}")
         self.problem("")
 
-    def calibrate(self, command: str) -> str:
-        self.board.ask(command)
-        return self.calibration()
-
-    def calibration(self) -> str:
-        """What a user is told of the board's calibration."""
-        points = self.board.setting("Cal")
-        if not points or points[0] == "0":
-            return "Not calibrated"
-        return f"Calibrated at {points[0]} point{'' if points[0] == '1' else 's'}"
-
     def compensation_temp_set(self, compensation_temp_c: float) -> str:
         self.board.ask(f"T,{compensation_temp_c:.2f}")
         return f"The board goes by {', '.join(self.board.setting('T'))} °C"
-
-    def clear_calibrate(self) -> str:
-        return self.calibrate("Cal,clear")
 
     def calibration_export(self) -> str:
         strings: list[str] = []
@@ -359,11 +377,3 @@ class AtlasInput(Input):
             self.board.ask(f"Import,{strings[-1]}")
         time.sleep(2)
         return f"Imported. {self.calibration()}"
-
-    def set_i2c_address(self, new_i2c_address: str) -> str:
-        address = int(new_i2c_address, 16)
-        if not 0x08 <= address <= 0x77:
-            raise ModuleError("An I2C address is from 0x08 to 0x77")
-        # It restarts with the new address, and doesn't answer at this one any more
-        self.board.send(f"I2C,{address}")
-        return f"The board's address is 0x{address:02x} now. Select I2C and that address in this Input's settings"

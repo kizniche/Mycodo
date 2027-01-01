@@ -121,6 +121,7 @@ nav:
       - reference/outputs/mqtt_value.md
       - reference/outputs/mqtt_duty_cycle.md
       - reference/outputs/mqtt_on_off.md
+      - reference/outputs/pump_atlas_ezo_pmp.md
   - Functions:
     - About Functions: functions/index.md
     - Holding a setpoint: functions/holding.md

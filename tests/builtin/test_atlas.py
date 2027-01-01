@@ -18,6 +18,7 @@ from mycodo.builtin.inputs import (
     atlas_pt1000,
     atlas_rgb,
 )
+from mycodo.builtin.outputs import pump_atlas_ezo_pmp as pump
 from mycodo.daemon.trying import same_hardware
 from mycodo.module import ModuleError, NoAnswer, SetupError
 from mycodo.module.testing import FakeContext, create
@@ -359,3 +360,43 @@ def test_the_color():
     assert module.measure() == {6: 200}
     with pytest.raises(ModuleError, match="isn't a color"):
         module.measure()
+
+
+def test_the_pump_gives_a_volume():
+    board, module = set_up(pump.AtlasPump, 0x67, ["?i,PMP,1.1"])
+    board.written.clear()
+    # Given, and how far it is: at it, done, running without an end
+    board.replies = [says(), says("?D,10.00,1"), says("?D,10.00,0"), says(), says("?D,*,1"), says("*DONE,10.15")]
+    module.set(0, "on", 10)
+    assert module.get(0) == 10 and module.get(0) is False
+    module.set(0, "on", None, 5)
+    assert module.get(0) is True
+    module.set(0, "off", 0)
+    assert board.written == [b"D,10.00", b"D,?", b"D,?", b"D,*", b"D,?", b"X"]
+    with pytest.raises(ModuleError, match="less than 0.5 mL"):
+        module.set(0, "on", 0.2)
+
+
+def test_the_pump_at_a_rate_and_its_calibration():
+    board, module = set_up(pump.AtlasPump, 0x67, ["?i,PMP,1.1"], flow_mode="specify_flow_rate", flow_rate=20)
+    board.replies = [says()] * 3 + [says(), says("?Cal,1"), says(), says("?Cal,0")]
+    module.set(0, "on", 50)
+    # The other way
+    module.set(0, "on", -5)
+    assert board.written[1:] == [b"D,50.00,2.50", b"D,-5.00,0.25"]
+    assert "gives 10 mL" in module.dispense_ml(10) and module.calibrate_ml(9.6) == "Calibrated for a volume"
+    assert module.clear_calibrate() == "Not calibrated" and b"Cal,9.60" in board.written
+
+
+def test_the_pump_over_serial_says_when_its_done(clock):
+    context = FakeContext()
+    port = context.bus.port("/dev/ttyUSB0")
+    port.replies = [b"*OK\r"] * 3 + [b"?i,PMP,1.1\r", b"*OK\r"]
+    options = {"connection": "uart", "uart": {"device": "/dev/ttyUSB0"}}
+    module = create(pump.AtlasPump, options, context)
+    module.setup()
+    # By itself while it's asked something else, which isn't the answer to that
+    port.replies = [b"*DONE,10.00\r", b"?D,10.00,0\r", b"*OK\r", b"*DONE,4.10\r"]
+    assert module.get(0) is False
+    module.set(0, "off")
+    assert port.written[-1] == b"X\r" and not port.replies

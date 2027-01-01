@@ -21,6 +21,7 @@ An Output only knows how to switch something, and not when. That's decided by yo
 | A fan or an LED driver that takes a PWM signal | [GPIO pin: PWM](../reference/outputs/gpio_pwm.md) |
 | A smart plug or a power strip from Kasa | [Kasa plug](../reference/outputs/kasa_plug.md), or the strip with as many outlets as yours |
 | A device that listens to an MQTT broker, such as one with Tasmota, ESPHome, or Shelly | [MQTT: on and off](../reference/outputs/mqtt_on_off.md), [MQTT: duty cycle](../reference/outputs/mqtt_duty_cycle.md), or [MQTT: a value](../reference/outputs/mqtt_value.md) |
+| A peristaltic pump that gives a volume, such as a dose of nutrients | [Peristaltic Pump: Atlas Scientific](../reference/outputs/pump_atlas_ezo_pmp.md). It's new, and hasn't been tried with a real pump yet |
 | Several outputs at once, such as all the lights of a room | [Linked outputs](../reference/outputs/linked_outputs.md) |
 
 Several Functions can use the same output, you can switch it by hand in between, and it can have limits such as a longest time on. [Who decides about an output](control.md) explains what happens when these don't agree.
