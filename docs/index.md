@@ -28,6 +28,21 @@ Mycodo consists of a backend (the daemon), which does the measuring and the regu
 
 A system that's left alone for weeks will eventually meet a sensor that stops responding, a power outage, or a plug that has lost its Wi-Fi connection, and what happens then matters as much as how well it regulates on a good day. A Function doesn't regulate by a measurement that has become too old, outputs go to a state of your choosing when Mycodo starts, and an output can be given a longest time it may be on, no matter what asked for it. [Starting, stopping and failing](system/running.md) describes each of these cases, and it's worth reading before you leave a system on its own for the first time.
 
+## New since Mycodo 8
+
+Mycodo 9 is a new version from the foundation up. Mycodo 8 had grown for more than ten years, and its biggest problems, such as upgrades that failed partway, poor support for the Raspberry Pi 5, and modules that got in each other's way, couldn't be fixed without breaking what was built on them. That's also why the two aren't compatible: Mycodo 9 stores its settings differently and its modules are written differently, so it's installed and set up from the beginning.
+
+What you gain:
+
+- [Blueprints](blueprints/index.md) set up a whole system from a few questions, with its devices and a dashboard.
+- [Programs](methods/programs.md) have steps that can wait for a temperature or for you, and can be stopped or changed while they run.
+- [Rules](functions/rules.md) keep an output off or on while something is the case, without any code.
+- [Modules you've written](develop/modules.md) run apart from Mycodo, so a mistake in one can't stop the rest.
+- [Updates](system/updating.md) show beforehand what happens to your outputs, and you can go back to the previous version.
+- [Notifications](notifications.md) can go to your phone.
+
+It isn't finished, and much of what Mycodo 8 can do isn't there yet, most of its sensors included. [Coming from Mycodo 8](start/from-mycodo-8.md) has the details: why it's a new version, where to find what you know, and what's still missing.
+
 ## Where to begin
 
 [Install Mycodo](start/install.md), then take a look around [the pages](start/pages.md) of the web interface. The three guides after that build on each other:

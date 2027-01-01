@@ -1,7 +1,7 @@
 # Install Mycodo
 
 !!! warning "Not for a system you depend on yet"
-    Mycodo 9 is still in development. There hasn't been a release, and a configuration you create now may not carry over to the first one. These instructions are for trying it out and for helping to test it. If you need a system to rely on today, use [Mycodo 8](https://kizniche.github.io/Mycodo/8/).
+    Mycodo 9 is still in development. There hasn't been a release, and a configuration you create now may not carry over to the first one. These instructions are for trying it out and for helping to test it. If you need a system to rely on today, use [Mycodo 8](https://kizniche.github.io/Mycodo/8/). If you already do, [Coming from Mycodo 8](from-mycodo-8.md) says what's different and what isn't there yet.
 
 ## Requirements
 

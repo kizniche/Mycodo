@@ -39,7 +39,7 @@ Mycodo 9 is a rewrite of Mycodo. It isn't finished, but it can already be instal
 
 -  Anything can change without warning. There's no guarantee that your setup keeps working after an update, and you may have to set it up again.
 -  Only a few sensors are supported so far. Check the `list of Inputs <https://kizniche.github.io/Mycodo/9/inputs/>`__ before you install it.
--  Nothing is carried over from Mycodo 8, neither your settings nor your measurements.
+-  Nothing is carried over from Mycodo 8, neither your settings nor your measurements. `Coming from Mycodo 8 <https://kizniche.github.io/Mycodo/9/start/from-mycodo-8/>`__ explains why, what's new, and what isn't there yet.
 
 It requires a 64-bit Debian 12 or 13, or a version of Raspberry Pi OS based on one of them. It can be installed beside Mycodo 8 and doesn't change it, but a GPIO pin can only be used by one of the two at a time.
 
