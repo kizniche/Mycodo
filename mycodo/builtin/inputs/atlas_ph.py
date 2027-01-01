@@ -88,10 +88,6 @@ MODULE: InputModule = {
 class AtlasPH(_atlas.AtlasInput):
     kind = "pH"
 
-    def measure(self) -> dict[int, float]:
-        self.compensate()
-        return {0: self.board.number("R")}
-
     def mid_calibrate(self, mid_point_ph: float) -> str:
         return self.calibrate(f"Cal,mid,{mid_point_ph:.2f}")
 

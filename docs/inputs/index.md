@@ -16,7 +16,7 @@ An Input acquires measurements and stores them. It usually reads a sensor, but i
 | What you have | Input |
 | --- | --- |
 | A sensor that's wired to the computer, for example over I2C | The one with the sensor's name, such as [HTU21D](../reference/inputs/htu21d.md) |
-| A pH, conductivity or PT1000 probe on a board of Atlas Scientific | [Atlas pH](../reference/inputs/atlas_ph.md), [Atlas EC](../reference/inputs/atlas_ec.md), [Atlas PT-1000](../reference/inputs/atlas_pt1000.md) |
+| A probe on a board of Atlas Scientific, for pH, conductivity, dissolved oxygen, ORP or temperature, or one of their sensors | The one that begins with Atlas and what it measures, such as [Atlas pH](../reference/inputs/atlas_ph.md) |
 | A DS18B20 or a relative of it, on a 1-Wire bus | [DS18B20](../reference/inputs/ds18b20.md) |
 | A sensor that gives a voltage, such as many for soil moisture or pressure | [ADS1115](../reference/inputs/ads1115.md), a converter that the sensor is connected to. What the voltage stands for is set with [rescaling](measurements.md#rescaling) |
 | A switch, a door contact, or a float switch on a pin | [GPIO pin: switch](../reference/inputs/gpio_switch.md) |

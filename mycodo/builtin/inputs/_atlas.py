@@ -2,7 +2,7 @@
 
 import contextlib
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from mycodo.module import Input, ModuleError, NoAnswer, SetupError
 
@@ -25,26 +25,45 @@ GUIDE = (
     "or use the jumper as the datasheet says."
 )
 
-COMPENSATION: list[Any] = [
-    {
-        "id": "temperature_comp_meas",
-        "type": "measurement",
-        "label": "Temperature Compensation: Measurement",
-        "kinds": ["temperature"],
-        "help": "The temperature of the water, which the reading depends on. The board is told it before each "
-        "measurement. Without one, it goes by 25 °C, or by what was set with the command below.",
-    },
-    {
-        "id": "max_age",
-        "type": "duration",
-        "label": "Temperature Compensation: Max Age",
-        "min": 1,
-        "default": 120,
-        "required": True,
-        "show_if": {"option": "temperature_comp_meas", "given": True},
-        "help": "An older temperature isn't used. The Input says so, and goes on with the last one.",
-    },
-]
+
+def compensation(of: str, otherwise: str) -> Any:
+    """The options for a reading that depends on a temperature."""
+    return [
+        {
+            "id": "temperature_comp_meas",
+            "type": "measurement",
+            "label": "Temperature Compensation: Measurement",
+            "kinds": ["temperature"],
+            "help": f"The temperature of the {of}, which the reading depends on. The board is told it before each "
+            f"measurement. Without one, it goes by {otherwise}.",
+        },
+        {
+            "id": "max_age",
+            "type": "duration",
+            "label": "Temperature Compensation: Max Age",
+            "min": 1,
+            "default": 120,
+            "required": True,
+            "show_if": {"option": "temperature_comp_meas", "given": True},
+            "help": "An older temperature isn't used. The Input says so, and goes on with the last one.",
+        },
+    ]
+
+
+COMPENSATION: Any = compensation("water", "25 °C, or by what was set with the command below")
+
+LED: Any = {
+    "id": "led",
+    "type": "select",
+    "label": "LED Mode",
+    "choices": [
+        {"value": "on", "label": "Always On"},
+        {"value": "off", "label": "Always Off"},
+        {"value": "measure", "label": "Only On During Measure"},
+    ],
+    "default": "on",
+    "required": True,
+}
 
 SET_TEMPERATURE: Any = {
     "id": "compensation_temp_set",
@@ -86,6 +105,11 @@ KEEP_CALIBRATION: Any = [
         "fields": [{"id": "calibration_import_str", "type": "text", "label": "Calibration String", "required": True}],
     },
 ]
+
+
+def point(command: str, label: str, says: str, field: dict[str, Any]) -> Any:
+    """A command that calibrates to a value."""
+    return {"id": command, "label": label, "help": says, "fields": [field | {"type": "number", "required": True}]}
 
 
 def connection(default: str) -> Any:
@@ -176,13 +200,6 @@ class Board:
             "check the wiring, and that the device there is an Atlas Scientific board"
         )
 
-    def number(self, command: str) -> float:
-        answer = self.ask(command)
-        try:
-            return float(answer)
-        except ValueError:
-            raise ModuleError(f"The {self.name} board answered {answer!r}, which isn't a value") from None
-
     def setting(self, name: str) -> list[str]:
         """What the board has for a setting: it answers ``Cal,?`` with ``?Cal,2``."""
         return [part.strip() for part in self.ask(f"{name},?").split(",")[1:]]
@@ -223,10 +240,21 @@ class SerialBoard(Board):
         )
 
 
+def factory_or_own(points: list[str]) -> str:
+    """The calibration of a board that comes with one, which one of a user's own is used instead of."""
+    own = {"1": "the zero point", "2": "the high point", "3": "the zero and the high point"}
+    if not points or points[0] not in own:
+        return "The factory's calibration is used"
+    return f"Your calibration of {own[points[0]]} is used"
+
+
 class AtlasInput(Input):
     """An Input for one of the boards, which says ``kind`` of itself when it's asked what it is."""
 
     kind = ""
+    # For a board that gives several values: what it calls each, in the order it gives them, and its channel here.
+    # None is for one that isn't recorded here
+    gives: ClassVar[dict[str, int | None]] = {}
 
     def setup(self) -> None:
         if self.options.connection == "uart":
@@ -237,6 +265,45 @@ class AtlasInput(Input):
         says = self.board.ask("i").split(",")
         if len(says) < 2 or says[1].strip().upper() != self.kind.upper():
             raise SetupError(f"The board there isn't for {self.kind}: it answered {','.join(says)!r}")
+        if self.gives:
+            # The board only gives the values that are turned on in it. On first: it always has one that way
+            on = [name.upper() for name in self.board.setting("O")]
+            wrong = [name for name in self.gives if self._records(name) != (name.upper() in on)]
+            for name in sorted(wrong, key=self._records, reverse=True):
+                self.board.ask(f"O,{name},{int(self._records(name))}")
+        if hasattr(self.options, "led"):
+            self.board.ask("L,1" if self.options.led == "on" else "L,0")
+
+    def _records(self, name: str) -> bool:
+        return self.gives[name] in self.measurements
+
+    def measure(self) -> dict[int, float]:
+        channels = [channel for name, channel in self.gives.items() if channel is not None and self._records(name)]
+        if self.gives and not channels:
+            return {}
+        if hasattr(self.options, "temperature_comp_meas"):
+            self.compensate()
+        return dict(zip(channels or [0], self.values(len(channels) or 1), strict=True))
+
+    def values(self, count: int) -> list[float]:
+        """Have it measure. Besides the values, a board can name one of them in its answer."""
+        flashes = getattr(self.options, "led", None) == "measure"
+        if flashes:
+            self.board.ask("L,1")
+        try:
+            answer = self.board.ask("R")
+        finally:
+            if flashes:
+                self.board.ask("L,0")
+        names = {name.upper() for name in self.gives}
+        try:
+            found = [float(part) for part in answer.split(",") if part.strip().upper() not in names]
+        except ValueError:
+            found = []
+        if len(found) != count:
+            what = "which isn't a value" if count == 1 else f"and not with {count} values"
+            raise ModuleError(f"The {self.kind} board answered {answer!r}, {what}")
+        return found
 
     def compensate(self) -> None:
         """Tell the board the temperature of the water, where a measurement of it was selected."""
@@ -257,7 +324,9 @@ class AtlasInput(Input):
     def calibration(self) -> str:
         """What a user is told of the board's calibration."""
         points = self.board.setting("Cal")
-        return f"Calibrated at {points[0]} points" if points and points[0] != "0" else "Not calibrated"
+        if not points or points[0] == "0":
+            return "Not calibrated"
+        return f"Calibrated at {points[0]} point{'' if points[0] == '1' else 's'}"
 
     def compensation_temp_set(self, compensation_temp_c: float) -> str:
         self.board.ask(f"T,{compensation_temp_c:.2f}")

@@ -58,10 +58,10 @@ class AtlasPT1000(_atlas.AtlasInput):
         self.board.ask("S,c")
 
     def measure(self) -> dict[int, float]:
-        temperature = self.board.number("R")
-        if temperature <= NO_PROBE:
+        found = super().measure()
+        if found[0] <= NO_PROBE:
             raise ModuleError("The board finds no probe. Check that it's connected")
-        return {0: temperature}
+        return found
 
     def calibrate_temp(self, calibrate_temp_c: float) -> str:
         return self.calibrate(f"Cal,{calibrate_temp_c:.2f}")

@@ -4,7 +4,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.inputs import _atlas, atlas_ec, atlas_ph, atlas_pt1000
+from mycodo.builtin.inputs import (
+    _atlas,
+    atlas_co2,
+    atlas_do,
+    atlas_ec,
+    atlas_humidity,
+    atlas_o2,
+    atlas_orp,
+    atlas_ph,
+    atlas_pressure,
+    atlas_pt1000,
+)
 from mycodo.daemon.trying import same_hardware
 from mycodo.module import ModuleError, NoAnswer, SetupError
 from mycodo.module.testing import FakeContext, create
@@ -136,7 +147,7 @@ def test_another_address():
 def an_ec(recorded, on):
     context = FakeContext(measurements=dict.fromkeys(recorded))
     board = context.bus.device(0x64)
-    changes = len(set(recorded) ^ {atlas_ec.VALUES.index(name) for name in on})
+    changes = len(set(recorded) ^ {atlas_ec.AtlasEC.gives[name] for name in on})
     board.replies = [says("?i,EC,2.16"), says(",".join(["?,O", *on])), *[says()] * changes]
     module = create(atlas_ec.AtlasEC, {}, context)
     module.setup()
@@ -240,3 +251,71 @@ def test_two_boards_on_usb_dont_share_an_i2c_address():
     first, second = device("uart", "/dev/ttyUSB0"), device("uart", "/dev/ttyUSB1")
     assert not same_hardware(module, first, module, second) and same_hardware(module, first, module, first)
     assert same_hardware(module, device("i2c", "/dev/ttyUSB0"), module, device("i2c", "/dev/ttyUSB1"))
+
+
+def set_up(module, address, answers, recorded=(0,), **options):
+    """A board that answered its questions of the setup, and the input."""
+    context = FakeContext(measurements=dict.fromkeys(recorded), latest=options.pop("latest", {}))
+    board = context.bus.device(address)
+    board.replies = [says(answer) for answer in answers]
+    made = create(module, options, context)
+    made.setup()
+    assert not board.replies
+    return board, made
+
+
+def test_the_co2_waits_until_its_warm(waited):
+    board, module = set_up(atlas_co2.AtlasCO2, 0x69, ["?i,CO2,1.0", ""])
+    assert board.written == [b"i", b"O,t,0"]
+    waited.clear()
+    board.replies = [says("*warm"), says("604")]
+    assert module.measure() == {0: 604.0} and atlas_co2.WARM_UP in waited
+    board.replies = [says(), says("?Cal,3"), says(), says("?Cal,0")]
+    assert module.calibrate_high(3000) == "Your calibration of the zero and the high point is used"
+    assert module.clear_calibrate() == "The factory's calibration is used" and b"Cal,3000" in board.written
+
+
+def test_the_humidity_with_what_comes_with_it():
+    # It gives the humidity first, and names the dew point
+    answers = ["?i,HUM,1.0", "?,O,HUM", "", "", ""]
+    board, module = set_up(atlas_humidity.AtlasHumidity, 0x6F, answers, (0, 1, 2), led="measure")
+    assert board.written == [b"i", b"O,?", b"O,T,1", b"O,Dew,1", b"L,0"]
+    board.written.clear()
+    board.replies = [says(), says("43.70,24.57,Dew,11.60"), says()]
+    assert module.measure() == {0: 24.57, 1: 43.7, 2: 11.6} and board.written == [b"L,1", b"R", b"L,0"]
+    # What's needed is turned on before the rest is turned off
+    board, module = set_up(atlas_humidity.AtlasHumidity, 0x6F, ["?i,HUM,1.0", "?,O,HUM,Dew", "", "", "", ""], (0,))
+    assert board.written == [b"i", b"O,?", b"O,T,1", b"O,HUM,0", b"O,Dew,0", b"L,1"]
+    board.replies = [says("24.57")]
+    assert module.measure() == {0: 24.57}
+
+
+def test_dissolved_oxygen():
+    options = {"temperature_comp_meas": {"measurement": WATER}, "latest": {WATER: 18.5}}
+    board, module = set_up(atlas_do.AtlasDO, 0x61, ["?i,D.O.,1.98", "?,O,%,mg", ""], **options)
+    assert board.written[2:] == [b"O,%,0"]
+    board.replies = [says(), says("7.82")]
+    assert module.measure() == {0: 7.82} and board.written[-2:] == [b"T,18.50", b"R"]
+    board.replies = [says(), says("?Cal,1"), says(), says("?Cal,2")]
+    assert module.calibrate_air() == "Calibrated at 1 point" and module.calibrate_0mg() == "Calibrated at 2 points"
+    assert board.written[-4:] == [b"Cal", b"Cal,?", b"Cal,0", b"Cal,?"]
+
+
+def test_oxygen_gas():
+    answers = ["?i,O2,1.0", "?,O,%", "", "", "", ""]
+    board, module = set_up(atlas_o2.AtlasO2, 0x6C, answers, temp_comp_c=22)
+    assert board.written == [b"i", b"O,?", b"O,PPT,1", b"O,%,0", b"L,1", b"T,22.00"]
+    board.replies = [says("209.5"), says(), says("?Cal,1")]
+    assert module.measure() == {0: 209.5}
+    assert module.calibrate_high(20.95) == "Calibrated at 1 point" and board.written[-2] == b"Cal,20.95"
+
+
+def test_orp_and_pressure():
+    board, module = set_up(atlas_orp.AtlasORP, 0x62, ["?i,ORP,1.97"])
+    board.replies = [says("-209.6"), says(), says("?Cal,1")]
+    assert module.measure() == {0: -209.6} and module.calibrate_mv(225) == "Calibrated"
+    assert board.written == [b"i", b"R", b"Cal,225", b"Cal,?"]
+    board, module = set_up(atlas_pressure.AtlasPressure, 0x6A, ["?i,PRS,1.0", "", ""], led="off")
+    assert board.written == [b"i", b"L,0", b"U,psi"]
+    board.replies = [says("12.345")]
+    assert module.measure() == {0: 12.345}

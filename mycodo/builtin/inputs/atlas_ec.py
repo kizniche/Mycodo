@@ -1,9 +1,9 @@
 """Atlas Scientific EZO EC: the board between a conductivity probe and the computer."""
 
-from typing import Any
+from typing import Any, ClassVar
 
 from mycodo.builtin.inputs import _atlas
-from mycodo.module import InputModule, ModuleError
+from mycodo.module import InputModule
 
 
 def _point(command: str, label: str, says: str, default: int) -> Any:
@@ -68,31 +68,10 @@ MODULE: InputModule = {
     ],
 }
 
-# What the board calls its values, by channel. It answers with those that are turned on, in this order
-VALUES = ("EC", "TDS", "S", "SG")
-
 
 class AtlasEC(_atlas.AtlasInput):
     kind = "EC"
-
-    def setup(self) -> None:
-        super().setup()
-        # The board only gives the values that are turned on in it
-        on = self.board.setting("O")
-        for channel, name in enumerate(VALUES):
-            if (channel in self.measurements) != (name in on):
-                self.board.ask(f"O,{name},{int(channel in self.measurements)}")
-
-    def measure(self) -> dict[int, float]:
-        channels = sorted(self.measurements)
-        if not channels:
-            return {}
-        self.compensate()
-        answer = self.board.ask("R")
-        try:
-            return dict(zip(channels, map(float, answer.split(",")), strict=True))
-        except ValueError:
-            raise ModuleError(f"The EC board answered {answer!r}, and not with {len(channels)} values") from None
+    gives: ClassVar = {"EC": 0, "TDS": 1, "S": 2, "SG": 3}
 
     def dry_calibrate(self) -> str:
         return self.calibrate("Cal,dry")
