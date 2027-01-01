@@ -100,7 +100,7 @@
           {{ choices(at ~ "ends", [("time", _("then the next step")), ("user", _("then it waits for you"))], row.ends, _("Then")) }}
         </div>
         <details class="step-more step-rest"{% if row.open or page.wrong_row == loop.index %} open{% endif %}>
-        <summary><span class="step-words" id="words-{{ i }}">{{ page.words[i]|default("") }}</span> <span class="change">{{ _("Change") }}</span></summary>
+        <summary><span class="step-words" id="words-{{ i }}">{{ page.words[i]|default("") }}</span> <span class="change">{{ _("Change") if may_edit else _("Show") }}</span></summary>
         <input type="hidden" name="{{ at }}open" value="{{ row.open|default("") }}">
         {% if waited_for and (own or waited_for|length > 1 or row.by) %}
         {% set its, enough = page.waited(row, shown, others) %}
