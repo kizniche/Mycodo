@@ -63,7 +63,7 @@ MODULE: ActionModule = {
             "max": 2592000,
             "required": True,
             "help": "Those in between are left out, and the next one says how many. 0 sends each. What's to do in a "
-            "program is always sent.",
+            "program doesn't wait for this.",
         },
     ],
 }

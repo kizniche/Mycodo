@@ -1044,8 +1044,8 @@ class DeviceContext:
             raise ModuleError("No message can be sent here")
         if isinstance(by, str) or isinstance(to, str):
             raise ModuleError('send_message() takes lists: by=["email"]')
-        if needed not in ("", "now", "soon"):
-            raise ModuleError('send_message() has needed="now" or needed="soon"')
+        if needed not in ("", "now", "still", "soon"):
+            raise ModuleError('send_message() has needed="now", needed="still" or needed="soon"')
         ways, recipients = [str(one) for one in by], [str(one) for one in to]
         return self._started(lambda: send(str(text), str(title), ways, recipients, str(needed)))
 

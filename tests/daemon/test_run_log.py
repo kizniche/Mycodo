@@ -2,15 +2,18 @@
 # ruff: noqa: F811
 """What the daemon logs of a program's runs."""
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 
+from mycodo.module import ModuleError
 from mycodo.services.runs import RunLog
 
 from ..helpers import eventually
 from .test_builtin_actions import builtin  # noqa: F401
+from .test_functions import system  # noqa: F401
 from .test_methods import probe, service  # noqa: F401
 from .test_run_program import (  # noqa: F401
     brew,
@@ -152,3 +155,56 @@ async def test_none_are_logged_where_none_are_kept(daemon, devices, notes, clock
     await shows(daemon, device, "Boil, until ")
     await daemon.command(device.id, "stop", {})
     assert log.of_device(device.id) == []
+
+
+async def test_one_that_another_follows_keeps_its_name_and_says_nothing_of_that(
+    daemon, devices, notes, clock, service, log
+):
+    method = brew_day(service, BOIL, COOL)
+    clean = service.copy(method.id, "Clean")
+    service.set_rows(clean.id, [{"name": "Rinse", "value": 50, "length": 6000}])
+    device = brew(devices, method, NOTHING)
+    await daemon.start()
+    await logged(log, device, ("begins", 1))
+    clock.on(minutes=5)
+    # One that's refused changes nothing: nobody pressed "Stop" or "Resume"
+    day = service.add("schedule", "Day", {"kind": "temperature"})
+    with pytest.raises(ModuleError):
+        await daemon.command(device.id, "begin", {"program": {"method": day.id}})
+    await daemon.command(device.id, "freeze", {})
+    await logged(log, device, ("begins", 1), ("frozen", 1))
+    await daemon.command(device.id, "resume", {})
+    await daemon.command(device.id, "begin", {"program": {"method": clean.id}})
+    await eventually(lambda: len(log.of_device(device.id)) == 2)
+    now = await logged(log, device, ("begins", 1))
+    before = await logged(log, device, ("begins", 1), ("frozen", 1), ("goes_on", 1), run=1)
+    assert (now.program, now.method_id, now.ended) == ("Clean", clean.id, None)
+    assert (before.program, before.method_id, before.how) == ("Brew day", method.id, "again")
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+async def test_runs_that_were_over_by_a_wrong_clock_are_put_right_with_it(
+    daemon, devices, notes, clock, service, log, system, by_hand
+):
+    device = brew(devices, brew_day(service, BOIL, COOL), NOTHING)
+    daemon.clock = system.clock()
+    await daemon.start()
+    began = clock.now
+    await logged(log, device, ("begins", 1))
+    for count in (2, 3):
+        clock.on(minutes=5)
+        await daemon.command(device.id, "start_over", {})
+        await eventually(lambda wanted=count: len(log.of_device(device.id)) == wanted)
+    clock.on(days=100)
+    runs_by = daemon._runners[device.id]._context.methods
+    # It's set by a user, who says only then that it's right. Or both in one, by a time server
+    daemon.methods.seen = replace(daemon.methods.seen, right=not by_hand)
+    runs_by.clock_was_set(100 * 86400.0, False)
+    if by_hand:
+        await daemon.clock_is_right()
+    await eventually(lambda: all(one.began > began + timedelta(days=99) for one in log.of_device(device.id)))
+    third, second, first = log.of_device(device.id)
+    minutes, moved = timedelta(minutes=5), began + timedelta(days=100)
+    assert [one.began for one in (first, second, third)] == [moved, moved + minutes, moved + 2 * minutes]
+    assert (first.ended, second.ended, third.ended) == (moved + minutes, moved + 2 * minutes, None)
+    await eventually(lambda: not any("clock" in each.more for one in (first, third) for each in log.entries(one.id)))

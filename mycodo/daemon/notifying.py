@@ -61,6 +61,8 @@ LATE = 300.0
 HOUR = 3600.0
 # Messages about what somebody has to do, which are counted apart, and how many of them are sent in an hour at most
 NEEDED, NEEDED_MOST = "needed", 60
+# Once there were so many, what was told of before isn't any more: what comes for the first time still is
+STILL_MOST = 40
 # Messages that wait at most, and devices named in one
 QUEUE_MOST, LINES_MOST = 200, 20
 # Seconds between looks while there's something to look after
@@ -626,7 +628,7 @@ class Notifier:
         """Queue a message of a device's, given by its ID and name. Returns a line that says how it's sent. Raises
         ModuleError when it isn't.
 
-        :param needed: ``now`` or ``soon`` when somebody has something to do. Those are counted apart
+        :param needed: ``now``, ``still`` or ``soon`` when somebody has something to do. Those are counted apart
         :param page: the device whose page it opens, when that's another
         """
         set_up = [way for way in WAYS if self._settings[way]]
@@ -644,7 +646,12 @@ class Notifier:
             raise ModuleError(f"Not sent: {error}") from None
         now = self._now()
         what = NEEDED if needed else "actions"
-        if not self._may_send(what, now):
+        may = self._may_send(what, now)
+        if needed == "still" and len(self._sent[what]) >= STILL_MOST:
+            raise ModuleError(
+                f"Not sent: after {STILL_MOST} messages in an hour about what's to do, nothing is told of again"
+            )
+        if not may:
             most = f"{self._settings['most']} messages in an hour is the most, as set on the Notifications page"
             if needed:
                 most = f"{NEEDED_MOST} messages in an hour about what's to do is the most"
@@ -652,7 +659,7 @@ class Notifier:
         self._sent[what].append(now)
         text, title = text[:TEXT_MOST], title.strip()[: sending.TITLE_MOST] or device[1]
         for way in ways:
-            link, priority = self._link(page or device[0]), 4 if needed == "now" else 3
+            link, priority = self._link(page or device[0]), 4 if needed in ("now", "still") else 3
             mail = Mail(title, text, priority, to=others if way == EMAIL else (), link=link)
             self._put(Waiting(way, self._named(mail), now, device=device))
         return f"To be sent by {' and '.join(_NAMES[way] for way in ways)}"

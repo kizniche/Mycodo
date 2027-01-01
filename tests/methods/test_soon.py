@@ -177,3 +177,17 @@ def test_what_ended_it_is_kept():
     one = Passed("a", 0, 0, BEGAN, after(5), "Fill", ended=Ended.SENSOR, by="Full")
     assert Passed.from_plain(one.plain()) == one
     assert Passed.from_plain(one.plain() | {"ended": "by magic"}).ended is Ended.TIME
+
+
+def test_what_would_come_once_the_program_is_over_isnt_told_of():
+    lid = Task("lid", "Lid", 15 * MINUTE, heads_up=10 * MINUTE)
+    last = Step("last", "Last", HOUR, tasks=(lid,))
+    limits = (
+        {"repeat": Repeat.FOR, "lasts": 65 * MINUTE},
+        {"repeat": Repeat.UNTIL, "until": after(65)},
+    )
+    for limit in limits:
+        # It's over at 65 minutes, and the lid would come at 75: also seen from the step they're in
+        assert told(program(BOIL, last, **limit), 58)[0] == []
+        assert told(program(BOIL, last, **limit), 62) == ([], None)
+    assert told(program(BOIL, last), 65)[0] == [("Lid", 2, 1, 10.0)]

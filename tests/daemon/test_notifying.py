@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from mycodo.daemon import notifying
-from mycodo.daemon.notifying import GATHER, GIVEN_UP, HOLD, HOUR, NEEDED_MOST, SETTLED, Notifier
+from mycodo.daemon.notifying import GATHER, GIVEN_UP, HOLD, HOUR, NEEDED_MOST, SETTLED, STILL_MOST, Notifier
 from mycodo.daemon.runner import Status
 from mycodo.daemon.sending import NotSent, SomeRefused
 from mycodo.module import ModuleError
@@ -517,7 +517,12 @@ async def test_whats_to_do_is_counted_apart_and_opens_its_page(told):
         ("Add the hops", 4, page),
         ("Soon: hops", 3, page),
     ]
-    for _ in range(NEEDED_MOST - 2):
+    # What's told of again leaves room for what comes for the first time
+    for _ in range(STILL_MOST - 2):
+        told.notifier.send(brew, "x", needed="still")
+    with pytest.raises(ModuleError, match=f"after {STILL_MOST} messages in an hour about what's to do, nothing"):
+        told.notifier.send(brew, "x", needed="still")
+    for _ in range(NEEDED_MOST - STILL_MOST):
         told.notifier.send(brew, "x", needed="now")
     with pytest.raises(ModuleError, match=f"{NEEDED_MOST} messages in an hour about what's to do is the most"):
         told.notifier.send(brew, "x", needed="now")

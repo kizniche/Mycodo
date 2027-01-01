@@ -158,6 +158,18 @@ class Run:
         (``stands.cut``)."""
         return self._answer("resume")
 
+    def leave(self) -> Answer:
+        """Let it stand as with ``stop()``, since another program is about to begin. The log of its runs says nothing
+        of that: the run is over there once the other one begins."""
+        return self._answer("leave")
+
+    def stay(self, goes_on: bool) -> Answer:
+        """After ``leave()``: no other program begins after all.
+
+        :param goes_on: its time goes on, as it stood only since ``leave()``
+        """
+        return self._answer("stay", goes_on=goes_on)
+
     def set_value(
         self,
         value: str,

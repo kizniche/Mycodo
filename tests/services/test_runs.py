@@ -193,10 +193,11 @@ def test_its_over_as_its_function_is_deactivated(runs, brew, devices):
 def test_whats_logged_with_a_wrong_clock_is_moved_as_its_put_right(runs, brew):
     ends = Entry(after(1), "ends", "heat", 1, 1, "Heat", {"entered": BEGAN.isoformat()})
     runs.write(Said(brew.id, "r1", "p", BEGAN, (Entry(BEGAN, "begins"), ends), keep=3, clock_right=False))
-    runs.clock_is_right(["r1", "gone"], 3600.0)
+    runs.clock_was_set(["r1", "gone"], 1800.0, False)
+    runs.clock_was_set(["r1"], 1800.0, True)
     runs.write(said(brew, entries=(("reached", 70),)))
     # Once only, and not what was logged by a clock that was right
-    runs.clock_is_right(["r1"], 3600.0)
+    runs.clock_was_set(["r1"], 3600.0, True)
     assert runs.get("r1").began == after(60)
     begins, ended, reached = runs.entries("r1")
     assert (begins.at, ended.at, reached.at) == (after(60), after(61), after(70))
@@ -223,3 +224,33 @@ def test_it_knows_what_its_values_went_by(runs, brew, database):
         device.options = {"measurement": {"measurement": "m1"}, "others": others}
     runs.write(said(brew))
     assert runs.get("r1").measured == ("m1", "m2")
+
+
+def test_one_that_begins_by_a_clock_thats_behind_isnt_the_oldest_that_goes(runs, brew):
+    for number in range(3):
+        at = BEGAN + timedelta(hours=number)
+        begins = (Entry(at, "begins", "s", 1, 1, "Step"),)
+        runs.write(Said(brew.id, f"old{number}", "p", at, begins, at + timedelta(minutes=5), Over.FINISHED, keep=3))
+    at = BEGAN - timedelta(days=365)
+    runs.write(Said(brew.id, "new", "p", at, (Entry(at, "begins", "s", 1, 1, "Step"),), keep=3, clock_right=False))
+    runs.write(Said(brew.id, "new", "p", at, (Entry(at, "reached", "s", 1, 1, "Step"),), keep=3))
+    assert {one.id for one in runs.of_device(brew.id)} == {"old1", "old2", "new"}
+    assert len(runs.entries("new")) == 2
+
+
+def test_the_end_of_a_run_is_moved_with_the_clock_too(runs, brew):
+    behind, hour = timedelta(days=100), timedelta(hours=1)
+    begins = (Entry(BEGAN, "begins", "s", 1, 1, "Step"),)
+    runs.write(Said(brew.id, "before", "p", BEGAN, begins, keep=5))
+    # Another began by a clock that was 100 days behind, and it was through before that was put right
+    wrong = BEGAN + hour - behind
+    runs.write(Said(brew.id, "before", "p", wrong, (), wrong, Over.AGAIN, clock_right=False))
+    done = (Entry(wrong, "begins", "s", 1, 1, "Step"), Entry(wrong + hour, "finished"))
+    runs.write(Said(brew.id, "then", "p", wrong, done, wrong + hour, Over.FINISHED, keep=5, clock_right=False))
+    runs.clock_was_set(["before", "then"], behind.total_seconds(), True)
+    then, before = runs.of_device(brew.id)
+    assert (before.began, before.ended) == (BEGAN, BEGAN + hour)
+    assert (then.began, then.ended) == (BEGAN + hour, BEGAN + 2 * hour)
+    # Once is enough
+    runs.clock_was_set(["then"], behind.total_seconds(), True)
+    assert runs.of_device(brew.id)[0].ended == BEGAN + 2 * hour

@@ -253,16 +253,13 @@ class RunLog:
                 run.entries = 0
                 session.add(run)
                 session.flush()
-                self._make_room(session, device.id, said.keep)
+                self._make_room(session, run, said.keep)
             if any(one.what == What.BEGINS for one in said.entries):
                 device = session.get(Device, said.device_id)
                 gone_by = _measured(device) if device is not None else []
                 run.measured = [*run.measured, *(one for one in gone_by if one not in run.measured)]
-            if run.method_id != said.method_id or any(one.what == What.PROGRAM for one in said.entries):
-                method = session.get(MethodRow, said.method_id)
-                run.method_id = said.method_id
-                if method is not None:
-                    run.program, run.settings = method.name, dict(method.options or {})
+            if not run.method_id or any(one.what == What.PROGRAM for one in said.entries):
+                self._goes_by(run, said.method_id, session.get(MethodRow, said.method_id))
             if run.how != Over.OFF:
                 # What was still on its way as its Function was deactivated doesn't have it run again
                 run.ended, run.how = said.ended, said.how
@@ -277,30 +274,57 @@ class RunLog:
                 session.execute(delete(RunEntry).where(old).execution_options(synchronize_session=False))
 
     @staticmethod
-    def _make_room(session: Session, device_id: str, keep: int) -> None:
-        """The oldest runs of a device go when it has more than are to be kept."""
-        newest = select(ProgramRun.id).where(ProgramRun.device_id == device_id)
-        listed = session.scalars(newest.order_by(ProgramRun.began.desc(), ProgramRun.id)).all()
-        if old := listed[keep:]:
+    def _goes_by(run: ProgramRun, method_id: str, method: MethodRow | None) -> None:
+        """A run keeps the name of the program it began with, also when it goes on with another. What its values are
+        called is known of both."""
+        if not run.method_id:
+            run.method_id = method_id
+        if method is None:
+            return
+        options = dict(method.options or {})
+        if run.method_id == method_id:
+            run.program = method.name
+            first, then = options, run.settings or {}
+        else:
+            first, then = run.settings or {}, options
+        others = {str(one.get("id")): one for one in [*(then.get("others") or ()), *(first.get("others") or ())]}
+        run.settings = first | ({"others": list(others.values())} if others else {})
+
+    @staticmethod
+    def _make_room(session: Session, run: ProgramRun, keep: int) -> None:
+        """The oldest runs of a device go when it has more than are to be kept. Not the one that was added just now,
+        which can seem to be the oldest by a clock that's behind."""
+        others = select(ProgramRun.id).where(ProgramRun.device_id == run.device_id, ProgramRun.id != run.id)
+        listed = session.scalars(others.order_by(ProgramRun.began.desc(), ProgramRun.id)).all()
+        if old := listed[keep - 1 :]:
             session.execute(
                 delete(ProgramRun).where(ProgramRun.id.in_(old)).execution_options(synchronize_session=False)
             )
 
-    def clock_is_right(self, run_ids: Sequence[str], seconds: float) -> None:
-        """The clock was wrong by so many seconds until now: what was logged by it is moved along."""
+    def clock_was_set(self, run_ids: Sequence[str], seconds: float, right: bool) -> None:
+        """A clock that was wrong was set by so many seconds: what was logged by it is moved along.
+
+        :param run_ids: the runs that were logged while it was wrong
+        :param right: whether it's right now. If not, it can be set once more
+        """
         by = timedelta(seconds=seconds)
         with self._database.write() as session:
             for run in session.scalars(select(ProgramRun).where(ProgramRun.id.in_(run_ids))):
                 for one in session.scalars(select(RunEntry).where(RunEntry.run_id == run.id)):
                     if one.more.get(CLOCK) is not False:
                         continue
+                    if one.what == What.FINISHED and run.ended is not None:
+                        run.ended += by
                     if one.number == 1:
                         run.began += by
                     one.at += by
-                    more = {name: each for name, each in one.more.items() if name != CLOCK}
+                    more = {name: each for name, each in one.more.items() if name != CLOCK or not right}
                     if "entered" in more:
                         more["entered"] = (datetime.fromisoformat(more["entered"]) + by).isoformat()
                     one.more = more
+                if run.how == Over.AGAIN and run.ended is not None:
+                    # Another began while the clock was wrong, or this one wouldn't be among them
+                    run.ended += by
 
     # What the pages read and change
 

@@ -330,9 +330,10 @@ class Module:
 
         ``to`` is for Mycodo's own modules: other addresses than those that are set up.
 
-        ``needed`` is for when somebody has something to do: ``"now"``, or ``"soon"`` for a word some time before.
-        Those don't count toward the user's limit, but are 60 in an hour at most. With ``"now"`` ntfy also wakes up a
-        phone that only shows what's important.
+        ``needed`` is for when somebody has something to do: ``"now"``, ``"still"`` when that's told of again, or
+        ``"soon"`` for a word some time before. Those don't count toward the user's limit, but are 60 in an hour at
+        most, and ``"still"`` isn't sent after 40. With ``"now"`` and ``"still"`` ntfy also wakes up a phone that only
+        shows what's important.
         """
         return self._context.send_message(text, title, by, to, needed)
 

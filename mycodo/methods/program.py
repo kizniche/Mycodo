@@ -1085,9 +1085,14 @@ def soon(program: Program, found: Place, now: datetime.datetime) -> tuple[tuple[
         return (), None
     told: list[Soon] = []
     later: list[float] = []
+    if program.repeat is Repeat.UNTIL and program.until is not None:
+        over: float | None = (program.until - now).total_seconds()
+    else:
+        over = program.lasts - found.time if program.repeat is Repeat.FOR else None
 
     def see(task: Task, at: int, round: int, left: float) -> None:
-        if task.heads_up > 0 and left > 0:
+        # What would come after the program is over never does
+        if task.heads_up > 0 and left > 0 and (over is None or left < over):
             its = program.steps[at]
             if left <= task.heads_up:
                 told.append(Soon(task.id, task.text, its.id, at + 1, its.name, round + 1, left))
@@ -1101,10 +1106,6 @@ def soon(program: Program, found: Place, now: datetime.datetime) -> tuple[tuple[
             see(tasks[one.task], index, round, left)
     done: Collection[str] = Soak.of_more(found.record.more).done
     ends = found.left if near else (found.ends - now).total_seconds() if found.ends is not None else None
-    if program.repeat is Repeat.UNTIL and program.until is not None:
-        over: float | None = (program.until - now).total_seconds()
-    else:
-        over = program.lasts - found.time if program.repeat is Repeat.FOR else None
     for _ in range(MOST_AHEAD):
         if ends is None or _isnt_known(step, done) or (over is not None and ends >= over):
             break

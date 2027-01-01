@@ -291,3 +291,80 @@ def test_a_program_that_gets_a_sensor_to_tick_off_is_refused_while_its_run_has_n
     task = {"text": "Full", "by": "kettle_full", "to": True}
     with pytest.raises(InvalidMethod, match="Brew: The program has something to do that's done by"):
         service.set_rows(method.id, [BOIL | {"tasks": [task]}])
+
+
+HOPS = {"text": "Hops", "after": 1800, "heads_up": 600, "again": 300}
+
+
+def reminds(devices, device, *lists):
+    for which in lists:
+        note = devices.add("action", "notes", name=which, parent_id=device.id, action_list=which)
+        devices.update(note.id, enabled=True)
+
+
+async def test_whats_told_of_comes_again_after_a_move_back(daemon, devices, valves, notes, clock, service):
+    device = brew(devices, brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "tasks": [HOPS]}), NOTHING)
+    reminds(devices, device, "soon", "to_do", "all_done")
+    lamp = add(devices)
+    switches(devices, device, "to_do", lamp.channels[0], name="Lamp on")
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    for _ in range(2):
+        await on(daemon, device, clock, minutes=21)
+        await noted(notes, "In 9 min, in step 1, Boil: Hops")
+        await on(daemon, device, clock, minutes=10)
+        await noted(notes, "To do in step 1, Boil: Hops")
+        await at(daemon, lamp, "on", by="Brew")
+        await daemon.command(device.id, "move", {"by": -31, "unit": "minutes"})
+        # Nothing is to do for now
+        await noted(notes, "Nothing is left to do")
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+async def test_whats_further_away_after_more_time_is_told_of_again(daemon, devices, notes, clock, service, frozen):
+    hops = HOPS | {"of": "end"}
+    device = brew(devices, brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "tasks": [hops]}), NOTHING)
+    reminds(devices, device, "soon")
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    for _ in range(2):
+        await on(daemon, device, clock, minutes=21)
+        await noted(notes, "In 9 min, in step 1, Boil: Hops")
+        if frozen:
+            await daemon.command(device.id, "freeze", {})
+        await daemon.command(device.id, "more_time", {"minutes": 21})
+        if frozen:
+            await daemon.command(device.id, "resume", {})
+
+
+async def test_what_was_told_isnt_told_twice_when_it_only_comes_sooner(daemon, devices, notes, clock, service):
+    device = brew(devices, brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "tasks": [HOPS]}), NOTHING)
+    reminds(devices, device, "soon")
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    await on(daemon, device, clock, minutes=21)
+    await noted(notes, "In 9 min, in step 1, Boil: Hops")
+    await daemon.command(device.id, "move", {"by": 2, "unit": "minutes"})
+    await daemon.command(device.id, "freeze", {})
+    await daemon.command(device.id, "more_time", {"minutes": 5})
+    await daemon.command(device.id, "resume", {})
+    await asyncio.sleep(0.3)
+    assert not notes.ran
+
+
+async def test_begun_again_on_a_date_nothing_is_left_to_do_until_then(daemon, devices, notes, clock, service):
+    device = brew(devices, brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "tasks": [HOPS]}), NOTHING)
+    reminds(devices, device, "soon", "to_do", "all_done")
+    await daemon.start()
+    await eventually(lambda: notes.ran)
+    await on(daemon, device, clock, minutes=21)
+    await on(daemon, device, clock, minutes=10)
+    await eventually(lambda: "To do in step 1" in str(notes.ran))
+    notes.ran.clear()
+    tomorrow = (clock.now + timedelta(days=1)).date()
+    await daemon.command(device.id, "start_over", {"on": tomorrow.isoformat()})
+    await noted(notes, "Nothing is left to do")
+    notes.ran.clear()
+    clock.now = clock.now.replace(hour=0, minute=0, second=5) + timedelta(days=1)
+    await on(daemon, device, clock, minutes=21)
+    await eventually(lambda: "in step 1, Boil: Hops" in str(notes.ran))

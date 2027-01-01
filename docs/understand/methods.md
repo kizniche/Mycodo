@@ -155,6 +155,8 @@ Being told that the hops are due is of little use if they're still in the freeze
 - **Tell me before** sends word a few minutes ahead, so you can weigh the hops while the boil is still going. This looks ahead through the steps whose length is known, even into the next ones. It can't look past a step that waits for a measurement or for you, since nobody knows how long that will take. You're then told as soon as it can be known.
 - **Again until it's done, every** repeats it until you've pressed **Done**, 30 times at most.
 
+If you press **More time** or move the program back, and the hops are further away again than **Tell me before** says, you're told a second time when they come closer.
+
 What you're told with is up to you, because a reminder runs Actions of Run a Program. For a message on your phone, add **Send a message** to the lists **Some time before there's something to do** and **When there's something to do**. In a noisy brewery, a lamp or a buzzer may be the better choice: any Output will do. Turn it on in **When there's something to do**, and off in **When nothing is left to do**.
 
 If you've entered the address of your Mycodo under [Notifications](notifications.md#a-message-from-a-function), tapping the message opens the page with the button **Done**.
@@ -216,6 +218,8 @@ The PIDs and Follows that go by the run and had the same program get the new one
 A brew that turned out well is worth repeating, and one that didn't is worth understanding. Run a Program keeps a log of every run. You'll find the newest ones under **Runs** on its page.
 
 Select one to see each step it went through: when it began, how long it was meant to last and how long it did, what ended it, and the lowest, average, and highest value of everything the run measured. Below each step is what happened in it, with the time. That includes what you ticked off and what you didn't, every value you set by hand, a freeze, and how long Mycodo was off.
+
+If you select another program in the settings and the run goes on with it, the run keeps the name it began with, and the log says from when on it went by the other one. **Another program** in the widget begins a new run instead.
 
 There's room for a **Note** as well, such as "Missed the mash temperature by 2 °C, next time heat the water to 74 °C".
 
