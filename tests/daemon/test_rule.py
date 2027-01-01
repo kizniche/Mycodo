@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from mycodo.daemon.daemon import NOT_LOOKED_YET, Daemon
+from mycodo.daemon.daemon import Daemon
 from mycodo.db import Device
 from mycodo.registry import InvalidOptions
 
@@ -111,7 +111,7 @@ async def test_one_that_cant_run_keeps_it_off_and_says_why(daemon, devices, valv
     await daemon.start()
     await eventually(lambda: daemon.status_of(rule.id).state == "error")
     await at(daemon, tank, "off", "Dry, which keeps it off")
-    assert wanted(daemon, tank)["kept_off_by"][0]["why"] == NOT_LOOKED_YET
+    assert wanted(daemon, tank)["kept_off_by"][0]["why"] == "It doesn't work: no"
     # And once it isn't active any more it has no say
     devices.update(rule.id, enabled=False)
     await daemon.reload(rule.id)
@@ -275,3 +275,100 @@ async def test_a_duty_cycle_for_one_that_only_goes_on_and_off_says_so(daemon, de
     await eventually(lambda: daemon.status_of(rule.id).state == "error")
     said = 'Tank: Drain can only be on or off. Select "On" for it instead of a duty cycle'
     assert said in daemon.status_of(rule.id).message
+
+
+async def test_when_a_run_fails_its_kept_off_until_one_works(daemon, devices, valves, builtin, registry, monkeypatch):
+    """Also what it hadn't kept off, as its conditions weren't met before."""
+    tank = add(devices)
+    pump, drain = tank.channels[0], tank.channels[1]
+    rule = made(devices, "function", "rule", "Dry", conditions=[is_on(drain)], outputs=[keep_off(pump)])
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(rule.id).doing.startswith("Not met: "))
+    await daemon.switch(pump.id, "on", by="the user kyle")
+    await at(daemon, tank, "on")
+    module = registry.find("function", "rule").cls
+
+    def fails(self, *given):
+        raise ValueError("something in the look")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(module, "_look", fails)
+        await daemon.switch(drain.id, "on", by="the user kyle")
+        await at(daemon, tank, "off", "Dry, which keeps it off")
+        (why,) = wanted(daemon, tank)["kept_off_by"]
+        assert "It doesn't work: " in why["why"] and "something in the look" in why["why"]
+        # The second in a row ends what it asked for, and not this
+        await daemon.switch(drain.id, "off", by="the user kyle")
+        await eventually(lambda: daemon.status_of(rule.id).errors > 1)
+        assert state_of(daemon, tank).state == "off"
+    await daemon.switch(drain.id, "on", by="the user kyle")
+    await eventually(lambda: "Drain is on" in wanted(daemon, tank)["kept_off_by"][0]["why"])
+    await daemon.switch(drain.id, "off", by="the user kyle")
+    await eventually(lambda: wanted(daemon, tank)["kept_off_by"] == [])
+
+
+async def test_one_freed_before_it_failed_is_freed_again(daemon, devices, valves, builtin, registry, monkeypatch):
+    tank = add(devices)
+    pump, drain = tank.channels[0], tank.channels[1]
+    rule = made(devices, "function", "rule", "Dry", conditions=[is_on(drain)], outputs=[keep_off(pump)])
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(rule.id).doing.startswith("Not met: "))
+    module = registry.find("function", "rule").cls
+    with monkeypatch.context() as broken:
+        broken.setattr(module, "_look", lambda self, *given: 1 / 0)
+        await daemon.switch(drain.id, "on", by="the user kyle")
+        await eventually(lambda: len(wanted(daemon, tank)["kept_off_by"]) == 1)
+        await daemon.switch(drain.id, "off", by="the user kyle")
+    await eventually(lambda: wanted(daemon, tank)["kept_off_by"] == [])
+
+
+@pytest.mark.parametrize("how", ["stopped", "deactivated"])
+async def test_its_kept_off_as_its_output_stops(daemon, devices, valves, builtin, how):
+    tank = add(devices, settings={0: {"shutdown": "on"}, 1: {"shutdown": "on"}})
+    dry = is_on(tank.channels[1], switched="off")
+    rule = made(devices, "function", "rule", "Dry", conditions=[dry], outputs=[keep_off(tank.channels[0])])
+    await daemon.start()
+    await eventually(lambda: " is kept off" in daemon.status_of(rule.id).doing)
+    valves.calls.clear()
+    if how == "stopped":
+        await daemon.stop()
+    else:
+        devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+    switched = [call for call in valves.calls if call[1:2] == ("on",)]
+    assert [call[0] for call in switched] == [1]
+
+
+async def test_its_off_after_a_crash(daemon, devices, valves, builtin, database, store, tmp_path):
+    """Nobody knows then whether it would be kept off. Not by one that's paused, or not active."""
+    tank = add(devices, settings={number: {"shutdown": "on"} for number in range(2)})
+    look = is_error(tank)
+    made(devices, "function", "rule", "Dry", conditions=[look], outputs=[keep_off(tank.channels[0])])
+    idle = made(devices, "function", "rule", "Idle", conditions=[look], outputs=[keep_off(tank.channels[1])])
+    devices.update(idle.id, enabled=False)
+    running_file = tmp_path / "running"
+    running_file.touch()
+    after = Daemon(database, builtin, store, pending_file=tmp_path / "pending.jsonl", running_file=running_file)
+    assert await after.stop_outputs()
+    assert [call[0] for call in valves.calls if call[1:2] == ("on",)] == [1]
+
+
+async def test_the_sensor_is_deleted_and_the_rule_is_taken_up_at_once(daemon, devices, valves, builtin):
+    tank, other = add(devices), add(devices, name="Other")
+    rule = made(
+        devices,
+        "function",
+        "rule",
+        "Dry",
+        conditions=[is_on(other.channels[0], switched="off")],
+        outputs=[keep_off(tank.channels[0]), keep_off(other.channels[1])],
+    )
+    assert devices.not_kept_off_without(other.id) == [("Dry", ["Tank: Inlet"])]
+    await daemon.start()
+    await eventually(lambda: " is kept off" in daemon.status_of(rule.id).doing)
+    devices.delete(other.id, clear_uses=True)
+    await daemon.reload(other.id)
+    # Well before the daemon looks at the database by itself
+    await eventually(lambda: daemon.status_of(rule.id) is None)
+    await eventually(lambda: wanted(daemon, tank)["kept_off_by"] == [])
+    assert devices.not_kept_off_without(tank.id) == []

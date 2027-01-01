@@ -351,6 +351,42 @@ def test_at_most_every_so_often(played):
     assert context.lists_run == ["begins", "ends", "begins", "ends"]
 
 
+def test_what_began_too_soon_is_told_of_later_if_its_to_be_told_of_again(played):
+    function, context = made(played, switch("on"), at_most_every=3600, again_every=1800)
+    for seconds, value, run in (
+        (0, 1.0, ["begins"]),
+        (300, 0.0, ["begins", "ends"]),
+        # Too soon, and it stays so
+        (1800, 1.0, ["begins", "ends"]),
+        (1000, 1.0, ["begins", "ends"]),
+        (500, 1.0, ["begins", "ends", "begins"]),
+        (1700, 1.0, ["begins", "ends", "begins"]),
+        (100, 1.0, ["begins", "ends", "begins", "begins"]),
+        (10, 0.0, ["begins", "ends", "begins", "begins", "ends"]),
+    ):
+        played.later(seconds)
+        context.now_at(LEVEL, value)
+        function.run()
+        assert context.lists_run == run, seconds
+    assert context.actions_run[2]["message"].startswith("Still so since ")
+
+
+def test_one_output_that_cant_be_kept_off_doesnt_keep_the_next_one_on(played, monkeypatch):
+    function, context = made(played, switch("off"), outputs=[keep_off(FAN), keep_off()])
+    asked = context.outputs.keep_off
+
+    def refused(channel, why, wait=True):
+        if channel.channel == FAN:
+            raise ModuleError("There's no such channel")
+        return asked(channel, why, wait)
+
+    monkeypatch.setattr(context.outputs, "keep_off", refused)
+    context.now_at(LEVEL, 0.0)
+    with pytest.raises(ModuleError, match="no such channel"):
+        function.run()
+    assert context.outputs.calls == [("keep_off", PUMP, "Level switch is off")]
+
+
 def test_all_of_them_or_any(played):
     for which, expected in (("all", []), ("any", ["begins"])):
         function, context = made(played, below(5), switch("on"), which=which)
@@ -460,6 +496,21 @@ def test_a_measurement_thats_missing(played):
     context.now_at(TANK, 4)
     function.run()
     assert context.lists_run == ["begins", "ends"] and context.again == pytest.approx(100.05)
+    # Its Input is started again: nobody is told for that
+    del context.latest_values[TANK]
+    function.run()
+    assert context.lists_run == ["begins", "ends"] and context.again == pytest.approx(30.05)
+    assert "Volume has no value right now" in context.shown
+    context.now_at(TANK, 4)
+    function.run()
+    del context.latest_values[TANK]
+    function.run()
+    played.later(29)
+    function.run()
+    assert context.lists_run == ["begins", "ends"]
+    played.later(1.1)
+    function.run()
+    assert context.lists_run == ["begins", "ends", "begins"]
 
 
 def test_pausing_it_gives_everything_back(played):

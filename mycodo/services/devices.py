@@ -1592,6 +1592,21 @@ class DeviceService:
             device = self._device(session, device_id)
             return self._uses(session, device) + self._interlocked(session, device)
 
+    def not_kept_off_without(self, device_id: str) -> list[tuple[str, list[str]]]:
+        """The active Functions that lose a device when it's deleted, each with the channels of other Outputs it
+        then can't keep off any more: their names, for a person to read."""
+        with self._database.read() as session:
+            device = self._device(session, device_id)
+            owners = {one.owner_id for one in self._uses(session, device) if one.owner_kind == "device"}
+            found = []
+            for owner in (self._device(session, one) for one in owners):
+                kept = self._keeps_off(self._registry.find(owner.kind, owner.module), owner) if owner.enabled else ()
+                channels = [session.get(Channel, one) for one in kept]
+                names = [_channel_label(one) for one in channels if one is not None and one.device_id != device.id]
+                if names:
+                    found.append((owner.name, names))
+            return sorted(found)
+
     def used_by_lines(self, device_id: str) -> list[UsedBy]:
         """What uses a device, a line for each user, option and channel or measurement, deactivated ones too.
 

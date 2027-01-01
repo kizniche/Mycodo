@@ -749,3 +749,19 @@ def test_a_device_is_found_by_its_id_alone_as_a_message_has_it(client):
     # One who isn't logged in gets there after the login
     client.cookies.clear()
     assert client.get(f"/devices/{one.id}").headers["location"] == f"/login?next=%2Fdevices%2F{one.id}"
+
+
+def test_deleting_what_a_rule_looks_at_says_that_an_output_isnt_kept_off_any_more(client, daemon):
+    rule, relay, level = add_function(client, "rule", name="Dry"), add_output(client), add_output(client)
+    client.devices.update(level.id, name="Level")
+    in_error = {"about": "device", "device": {"device": level.id}, "doing": "error"}
+    kept = {"output": {"channel": relay.channels[0].id}, "how": "keep_off"}
+    client.devices.update(rule.id, options={"conditions": [in_error], "outputs": [kept]})
+    said = f"Dry then can't keep these off any more: {relay.name}"
+    # One that isn't active keeps nothing off
+    assert said not in client.get(f"/outputs/{level.id}/delete").text
+    client.devices.update(rule.id, enabled=True)
+    page = client.get(f"/outputs/{level.id}/delete").text
+    assert said in page and "(Conditions)" in page
+    # The output itself can't be on without being there
+    assert "any more: " not in client.get(f"/outputs/{relay.id}/delete").text

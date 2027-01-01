@@ -402,6 +402,12 @@ class FunctionOutputs:
         """Its first run that knows what it wants is over: what it asked for before, and not now, ends."""
         self._sharing.settle(self._id, self.asked, self.kept_off)
 
+    def keep_off_failing(self, channel_ids: Iterable[str], why: str) -> None:
+        """A run failed: whether it would keep these off isn't known, so they're off until it knows again. Those it
+        keeps off already stay so, with its own reason."""
+        others = [one for one in channel_ids if one not in self.kept_off]
+        self._sharing.keep_off_first(others, self._id, self.name, why, anew=True)
+
     def begin_anew(self) -> None:
         """There's a new instance of the module, which doesn't know what the one before it asked for: what it
         doesn't ask for itself ends with its first run that knows what it wants."""
@@ -607,6 +613,12 @@ class FunctionRunner(Runner):
         self._forget_noted()
         if self.lists is not None:
             self.lists.stop_runs()
+
+    def _keep_off_failing(self, error: Exception) -> None:
+        """What it can keep off stays off, or goes off, until a run that worked has said what it keeps off."""
+        if self.device.keeps_off and not self._stands_down and not self.closed:
+            self._settled = False
+            self._outputs.keep_off_failing(self.device.keeps_off, f"It doesn't work: {error}")
 
     # What it uses
 
@@ -848,9 +860,10 @@ class FunctionRunner(Runner):
             await self._outputs.count()
             self._start_noted()
             return said
-        except TookTooLong:
+        except TookTooLong as error:
             self._outputs.late = LATE_TEXT
             self._gave_up()
+            self._keep_off_failing(error)
             raise
         finally:
             # What it said, asked for and switched
@@ -1068,6 +1081,7 @@ class FunctionRunner(Runner):
         """
         self._failures += 1
         self._failed(ModuleError(f"{error}{self._later()}") if isinstance(error, Ended) else error)
+        self._keep_off_failing(error)
         if at_once or self._failures == 2:
             self._gave_up()
             self._context.log.warning("What it asked for has ended, until it works again. What it keeps off stays off")

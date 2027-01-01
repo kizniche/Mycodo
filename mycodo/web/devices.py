@@ -1663,8 +1663,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     async def delete_page(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
         device = await run_in_threadpool(find, device_id)
-        uses = await run_in_threadpool(devices.used_by, device.id)
-        return site.page(request, "device_delete.html", login, **context(login, device=device, uses=uses))
+        uses = await run_in_threadpool(devices.used_by_lines, device.id)
+        loses = await run_in_threadpool(devices.not_kept_off_without, device.id)
+        return site.page(request, "device_delete.html", login, **context(login, device=device, uses=uses, loses=loses))
 
     @app.post(base + "/{device_id}/delete")
     async def delete(request: Request, device_id: str) -> Response:
@@ -1674,11 +1675,12 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         device = await run_in_threadpool(find, device_id)
         try:
             await run_in_threadpool(devices.delete, device.id, "clear" in form)
-        except InUse as error:
+        except InUse:
             # Something started using it since the page that asked was shown: asked again, with it
-            page = site.page(
-                request, "device_delete.html", login, status=409, **context(login, device=device, uses=error.uses)
-            )
+            loses = await run_in_threadpool(devices.not_kept_off_without, device.id)
+            uses = await run_in_threadpool(devices.used_by_lines, device.id)
+            shown = context(login, device=device, uses=uses, loses=loses)
+            page = site.page(request, "device_delete.html", login, status=409, **shown)
             return page
         await daemon.reload(device.id)
         site.told.tell()

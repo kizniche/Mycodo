@@ -245,6 +245,8 @@ class Daemon:
         self._called: dict[str, str] = {}
         # The Functions that were paused when they were started last: they keep nothing off
         self._paused: set[str] = set()
+        # Set to look at the database for changes now, and not only when it's time again
+        self._look_now = asyncio.Event()
         # The unit each measurement's values are stored in, read from modules' threads too
         self._stored_in: dict[str, str] = {}
         # What each measurement's values are of: one from before that was changed says nothing any more
@@ -394,6 +396,12 @@ class Daemon:
             if device.enabled:
                 self.sharing.restore(device.id, SavedState(self.database, device.id))
         self._linked_yet, _ = self._linked_of(device for device in outputs if device.enabled)
+        if ended_badly:
+            # Nobody knows whether these would keep them off now. They look after nothing any more, so it's off
+            functions = [one for one in devices if one.kind == DeviceKind.FUNCTION and one.enabled and one.keeps_off]
+            self._paused = self._standing_down(functions)
+            for device in functions:
+                self._keep_off_first(device)
         earlier = {device.id: asyncio.create_task(self._only_stop_left(device, taken)) for device in left}
 
         def may_be(device: DeviceInfo) -> list[DeviceInfo]:
@@ -1294,6 +1302,8 @@ class Daemon:
                     await asyncio.to_thread(self._keep_unset)
                 self.sharing.forget(device_id)
                 self.sharing.leave(device_id)
+                # What used it has lost it, and may be deactivated for that
+                self._look_now.set()
                 await self._forget_its_files(device_id)
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
@@ -1587,8 +1597,8 @@ class Daemon:
 
     def _kept_off(self, channel_id: str) -> str | None:
         """For an Output that starts: what keeps a channel from starting as on. That's an Output that switches it,
-        also by way of another, and is held off or overridden to off. One that's inverted there isn't kept from
-        anything."""
+        also by way of another, and is held off, overridden to off or kept off by a Function. One that's inverted
+        there isn't kept from anything."""
         holds = self._keeps_off(channel_id)
         if holds is None:
             return None
@@ -1597,9 +1607,10 @@ class Daemon:
         return by
 
     def _stays_off(self, channel_id: str) -> bool:
-        """For an Output that stops: whether a channel is overridden to off, or kept off by an Output that switches
-        it."""
-        return self.sharing.overridden_off(channel_id) or self._keeps_off(channel_id) is not None
+        """For an Output that stops: whether a channel is overridden to off, or kept off by a Function or by an
+        Output that switches it. An override to on doesn't count: it ends with Mycodo."""
+        by_one = self.sharing.overridden_off(channel_id) or self.sharing.is_kept_off(channel_id)
+        return by_one or self._keeps_off(channel_id) is not None
 
     def _all_linked(self) -> dict[str, tuple[str, list[Link], bool]]:
         """The Outputs that switch others by their IDs: their channel, what they switch, and whether they're held
@@ -1616,7 +1627,7 @@ class Daemon:
         linked = self._all_linked()
         switched = {channel: which for channel, which, _ in linked.values()}
         for holds, which, held in linked.values():
-            off = held or self.sharing.overridden_off(holds)
+            off = held or self.sharing.overridden_off(holds) or self.sharing.is_kept_off(holds)
             waiting = [(link.channel_id, link.invert) for link in which] if off else []
             while waiting:
                 one, goes_on = waiting.pop()
@@ -2398,7 +2409,10 @@ class Daemon:
 
     async def _check_every_interval(self) -> None:
         while True:
-            await asyncio.sleep(self._check_interval)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self._check_interval):
+                    await self._look_now.wait()
+            self._look_now.clear()
             try:
                 await self.check_for_changes()
             except Exception:

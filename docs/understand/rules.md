@@ -20,6 +20,8 @@ The tank has a level sensor, and several things can turn the pump on: a schedule
 
 The pump now stays off below 5 L, no matter what requests it. Its page shows which Rule keeps it off and why. You can still turn it on by hand, but you're told the reason first.
 
+This works for outputs that are on or off, or at a duty cycle. One that gives an amount, such as a dosing pump, can't be kept off by a Rule.
+
 With a level switch instead of a sensor, select its measurement and set **Is** to **Off** or **On**, depending on how the switch works.
 
 ### A freezer that's been left open
@@ -50,10 +52,12 @@ An Action does something once, at the moment the conditions begin or end. This i
 
 If a sensor stops working, a Rule can't know whether its condition is met. What it does then depends on what would be safe:
 
-- An output that's **Kept off** is turned off as soon as the last measurement is too old to count, and remains off until the sensor works again. The same applies from the moment Mycodo starts until the first measurement has arrived, and if the Rule itself can't run. An empty tank and an unknown one are treated alike.
-- An output that's **On**, and the Actions, go by what was last known for another 30 seconds. After that the Rule counts as ended. A sensor that's briefly interrupted, such as when you save its settings, doesn't send you two messages.
+- An output that's **Kept off** is turned off as soon as the last measurement is too old to count, and remains off until the sensor works again. The same applies from the moment Mycodo starts until the first measurement has arrived, and if the Rule itself fails. It also stays off while Mycodo is stopped, even if **When Mycodo stops** is set to **On**. An empty tank and an unknown one are treated alike.
+- An output that's **On**, and the Actions, go by what was last known for another 30 seconds. After that the Rule counts as ended. A sensor that's briefly interrupted, such as when you save its settings, doesn't send you two messages. Right after Mycodo starts, they wait for the first measurement for as long as one counts, and for a minute at least.
 
 How old a measurement can be is set by **A measurement counts for**. If your sensor only measures every five minutes, two minutes isn't enough. A switch that's only recorded when it changes remains valid for as long as its Input works.
+
+If you delete the sensor, the Rule can't work without it and is deactivated, and from then on nothing keeps the output off. Mycodo tells you so before you confirm.
 
 To be told about the sensor itself, use a Rule whose condition is that the measurement is **Missing**.
 
@@ -63,13 +67,13 @@ A Rule only works while Mycodo does. It's not a substitute for a safety device: 
 
 A button connected to a GPIO pin is a measurement that's on or off. A Rule with the condition **On** and an Action under **When it begins** runs that Action with each press, even a very short one. The Action can be **Output** to toggle a light, or **Run a command** to do what a button on another device's page does, such as **Done** in a program that waits for you.
 
-Mechanical contacts often send several signals for a single press. **At most every** ignores any that follow too soon: with 1 second, one press counts once. When a beginning is ignored, so is its end.
+Mechanical contacts often send several signals for a single press. **At most every** ignores any that follow too soon: with 1 second, one press counts once. When a beginning is ignored, so is its end. If you've also set **Again while it lasts, every**, the Actions run as soon as that time is over, provided the conditions are still met. An alarm that's been ignored because it came too soon after the last one is therefore only late.
 
 ## After a restart
 
 A Rule remembers whether its conditions were met, so you don't get the same message again just because Mycodo was updated. What began or ended in the meantime is still acted on. If you'd rather have the Actions run again, set **When it was so before Mycodo was started again** to **Those of its beginning are run again**. This is useful if they set something on a device that loses its state in a power outage.
 
-**For at least** continues counting if Mycodo was off for less than ten minutes, and otherwise starts over.
+**For at least** continues counting if Mycodo itself was restarted within ten minutes, such as by an update. After a power outage or a restart of the computer, it starts over.
 
 Conditions about the time of day or the day of the week wait until the computer has the [correct time](running.md).
 

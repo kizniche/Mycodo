@@ -300,7 +300,8 @@ MODULE: FunctionModule = {
             "required": True,
             "section": ACTIONS,
             "help": "When it begins again sooner than this after it last ran them, neither list of Actions is run for "
-            "that time. For a switch that gives several signals for one press, or a door that's opened all the time.",
+            "that time. For a switch that gives several signals for one press, or a door that's opened all the time. "
+            "With \"Again while it lasts\", they're run once this time is over, if it's still so then.",
         },
         {
             "id": "at_start",
@@ -372,6 +373,9 @@ class One:
     id: str
     course: Condition
     look: Look
+    # For a measurement that's to be missing: whether it had a value, and since when it has had none
+    had: bool = False
+    gone: float | None = None
 
 
 class Rule(Function):
@@ -477,7 +481,7 @@ class Rule(Function):
             self._ends(missing=so is None)
         elif so and first and self._another_start and self.options.at_start == AGAIN:
             self._run(BEGINS, self._said(True))
-        elif so and self._ran and self.options.again_every and self._due_again() <= 0:
+        elif so and self.options.again_every and self._due_again() <= 0:
             self._once_more()
         return ""
 
@@ -511,11 +515,17 @@ class Rule(Function):
         none = f"{name} has no value that still counts"
         if o.measured == MISSING:
             if value is not None:
+                one.had, one.gone = True, None
                 return Look(False, f"{name} has a value", within=within, value=value)
             waited = time.monotonic() - self._began_at
             if waited < o.max_age and not one.course.was:
                 # Nothing could come yet
                 return Look(None, f"{name} has no value yet", within=o.max_age - waited)
+            one.gone = one.gone if one.gone is not None else time.monotonic()
+            left = one.gone + UNKNOWN_FOR - time.monotonic()
+            if one.had and not one.course.was and left > 0:
+                # Its Input can have been started again
+                return Look(None, f"{name} has no value right now", within=left)
             return Look(True, none, none)
         if value is None:
             return Look(None, none)
@@ -602,6 +612,9 @@ class Rule(Function):
             self._run(ENDS, over)
 
     def _once_more(self) -> None:
+        if not self._ran:
+            # It began too soon after the last time, and it still is so: told of after all
+            self._ran, self._first = True, time.monotonic()
         self._last = time.monotonic()
         self._save()
         # Beside the line, so one that still runs isn't followed by another
@@ -627,7 +640,10 @@ class Rule(Function):
         if self._last is None:
             # The computer was started since
             self._last = now
-        return self._last + float(self.options.again_every) - now
+        at = self._last + float(self.options.again_every)
+        if not self._ran and self._first is not None:
+            at = self._first + float(self.options.at_most_every)
+        return at - now
 
     # The outputs
 
@@ -635,6 +651,7 @@ class Rule(Function):
         """Keep off what's to be, and see to it first: nothing that takes time comes before it. Returns whether it's
         so, where "not known" isn't "no"."""
         so = conditions.together((one.course.answer for one in self._ones), self.options.which == ALL)
+        failed: ModuleError | None = None
         for one in self.options.outputs:
             channel = one.output.channel
             if one.how != KEEP_OFF:
@@ -645,8 +662,15 @@ class Rule(Function):
                 continue
             why = _sentence(self._plain(True) if so else self._unknown())[:WHY_MOST]
             if self._kept_off.get(channel) != why:
-                self.outputs.keep_off(one.output, why, wait=False)
-                self._kept_off[channel] = why
+                try:
+                    self.outputs.keep_off(one.output, why, wait=False)
+                except ModuleError as error:
+                    # Such as one that was deleted. It doesn't keep the next one on
+                    failed = error
+                else:
+                    self._kept_off[channel] = why
+        if failed is not None:
+            raise failed
         return so
 
     def _have_on(self) -> None:
@@ -746,7 +770,7 @@ class Rule(Function):
         times += [at - now for one in self._ones if (at := one.course.counts_at) is not None]
         if self._unknown_since is not None:
             times.append(self._unknown_since + max(map(self._unknown_for, self._ones)) - now)
-        if self._so and self._ran and self.options.again_every:
+        if self._so and self.options.again_every:
             times.append(self._due_again())
         if any(one.options.about in (TIME, DAY) for one in self._ones):
             times.append(LOOKS_AT_THE_CLOCK)

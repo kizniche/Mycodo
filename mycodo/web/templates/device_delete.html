@@ -9,7 +9,8 @@
   {% if uses %}
   <input type="hidden" name="clear" value="1">
   <p class="error" role="alert">{{ _("It's used by these, which lose it. One that can't run without it is deactivated:") }}</p>
-  <ul>{% for use in uses %}<li>{{ use.owner_name }} <span class="muted">({{ use.option }})</span></li>{% endfor %}</ul>
+  <ul>{% for use in uses %}<li>{{ use.name }} <span class="muted">({{ _("Never on together with it") if use.interlock else use.what_for }})</span></li>{% endfor %}</ul>
+  {% for name, channels in loses %}<p class="error" role="alert">{{ _("%(name)s then can't keep these off any more: %(outputs)s", name=name, outputs=channels | join(", ")) }}</p>{% endfor %}
   {% endif %}
   <div class="bar">
     <button type="submit" class="danger">{{ _("Delete, and empty those options") if uses else _("Delete") }}</button>
