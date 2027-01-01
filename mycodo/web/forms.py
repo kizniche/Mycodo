@@ -5,6 +5,7 @@ for each from that declaration, so a module needs no page of its own. Options of
 pages can't edit yet are shown as they are and keep their saved value.
 """
 
+import copy
 import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -17,7 +18,6 @@ from starlette.datastructures import FormData
 
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
-from mycodo.services.waiting import RUN_IT
 from mycodo.units import UnitError
 from mycodo.units.shown import InUnit, in_unit
 
@@ -93,6 +93,10 @@ class Picks:
     methods: Sequence[Pick] = ()
     # By method ID: the values a program has beside its own
     values: Mapping[str, Sequence[Pick]] = field(default_factory=dict)
+    # By the ID of a Run a Program Function: the IDs of the programs it has, its own first
+    runs: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    # Whether one can be added from the form that chooses it
+    adds_runs: bool = False
     # Draws a method, by its ID, for under the option that has chosen it
     draw: Callable[[str], Markup] | None = None
     # By measurement ID: the unit its values are stored in, and the one it's shown in
@@ -141,15 +145,12 @@ class Field:
     spare: Item | None = None
     # For a method: the one that's chosen, drawn
     drawing: Markup = Markup("")
+    # For a Run a Program Function to go by, where one can be added: the programs that it can have
+    runs: list[Choice] | None = None
     # For a value of a measurement: as it's shown, and in which unit. None: no measurement is chosen
     in_unit: InUnit | None = None
     # What the saved value is on this form, sent back with it. None: nothing to send
     was: str | None = None
-
-    @property
-    def needs_run(self) -> bool:
-        """Whether the method that's chosen has steps that wait for a measurement, and this can go by a run of it."""
-        return self.error is not None and self.error.endswith(RUN_IT)
 
     @property
     def text(self) -> str:
@@ -199,17 +200,32 @@ def fields(
     """
     errors, around, saved = errors or {}, around or {}, values if saved is None else saved
     measured = picks.measured if picks is not None else {}
+    if picks is not None:
+        values = copy.deepcopy(dict(values))
+        option_tools.fill_programs(options, values, lambda run: picks.runs.get(run, ()))
     shown = option_tools.shown_options(options, values)
     if picks is not None:
         types = {pick.id: pick.type for pick in picks.channels}
         shown -= {option["id"] for option in options if _for_another_type(option, values, types)}
         shown -= {option["id"] for option in options if _without_other_values(option, options, values, around, picks)}
+        # Which of a run's programs is only asked where there are several
+        for option in options:
+            if option.get("by") and option["id"] in shown and len(_of_its_run(option, values, picks)) < 2:
+                shown.discard(option["id"])
+                # What's wrong with it is said where something can be done about it: its value, or the run
+                which = (other["id"] for other in options if other.get("value_of") == option["id"])
+                if wrong := errors.get(path + option["id"]):
+                    at = next((id for id in which if id in shown), option["by"])
+                    if at == option["by"] and values.get(at) and not _of_its_run(option, values, picks):
+                        wrong = "This has no program yet: choose one on its page"
+                    errors = {path + at: wrong, **errors}
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
     # So do the commands, on the device. And what's said under a channel is about the one that's chosen.
     controlling |= {option["command_of"] for option in options if option.get("command_of")}
     controlling |= {option["id"] for option in options if option["type"] in ("channel", "method")}
+    controlling |= {option["by"] for option in options if option.get("by")}
     # And the unit of a value, on the measurement
     controlling |= {option["of"] for option in options if option["type"] == "measurement_value"}
     found = []
@@ -260,6 +276,11 @@ def fields(
                 every = (*picks.devices, *picks.channels, *picks.measurements, *picks.methods)
                 label = next((pick.label for pick in every if pick.id == chosen_id), chosen_id)
                 one.choices.insert(0, Choice(chosen_id, label, True))
+            if picks.adds_runs and any(other.get("by") == option["id"] for other in options):
+                one.runs = [Choice(pick.id, pick.label, False) for pick in picks.methods if pick.kind == "program"]
+            if option.get("by"):
+                there = _of_its_run(option, values, picks)
+                one.choices = [choice for choice in one.choices if choice.value in there]
             if kind == "channel":
                 part = option_tools.part_of(options, values, option["id"])
                 said = {option_tools.ASKS: picks.shared, option_tools.KEEPS_OFF: picks.without}.get(part, {})
@@ -360,6 +381,12 @@ def _for_another_type(option: Mapping[str, Any], values: Mapping[str, Any], type
     if "types" not in show_if or not isinstance(chosen, Mapping):
         return False
     return types.get(str(chosen.get("channel"))) not in show_if["types"]
+
+
+def _of_its_run(option: Mapping[str, Any], values: Mapping[str, Any], picks: Picks) -> Sequence[str]:
+    """The programs of the run that a program is gone by with."""
+    run = values.get(option["by"])
+    return picks.runs.get(str(run.get("device")), ()) if isinstance(run, Mapping) else ()
 
 
 def _method_of(option: Mapping[str, Any], values: Mapping[str, Any], around: Mapping[str, Any]) -> str:

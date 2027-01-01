@@ -67,6 +67,17 @@ def test_a_program_thats_only_planned_can_be_picked_in_the_settings(client, heat
     assert client.get(href).status_code == 200
 
 
+def test_what_goes_by_a_run_thats_only_planned_has_its_values_to_choose_from(client, heater):  # noqa: F811
+    at = begin(client, "drying")
+    fan = client.devices.add("output", "linked_outputs", name="Fan").channels[0].id
+    form = {"name": "Herbs", "shown.heater": "1", "option.heater": heater, "shown.fan": "1", "option.fan": fan}
+    assert send(client, f"{at}/questions", **form).status_code == 303
+    page = client.get(f"{at}/devices/airs").text
+    assert re.search(r'<option value="@runs\.0[^"]*"[^>]* selected', page)
+    asked = page[page.index('name="option.value"') :].split("</select>")[0]
+    assert re.findall(r'<option value="([^"]+)"', asked) == ["fan", "lamp"]
+
+
 def test_its_program_is_named_before_its_removed(client, heater):  # noqa: F811
     at = reviewed(client, heater)
     assert send(client, f"{at}/add").status_code == 303

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from mycodo import methods
 from mycodo.db import Channel, Device, Measurement, Reference
 from mycodo.methods import Method, Other, Program, Side
+from mycodo.module.program import IN_STEP, PROGRAM, RUN_MODULE
 from mycodo.registry import LoadedModule, Registry
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
@@ -21,7 +22,6 @@ from mycodo.units.shown import in_unit
 NO_SUCH_VALUE = "The program has no such value: choose another"
 NOBODY_MEASURES = "This program has steps that wait for a measurement, which nothing here tells it of."
 NOBODY_GOES_ON = 'This program has a step where it can stop until somebody presses "Resume", and here is none.'
-RUN_IT = 'Add a "Run a Program" Function for it, and choose that under "Goes by the run"'
 CHOOSE_IT = "The program has steps that wait for a measurement: choose which one"
 
 # A method by its ID, as it is or as it's about to be saved. None: it isn't there, or can't be read
@@ -40,7 +40,7 @@ def problems(
 
     :param options: its options, as they are or as they're about to be saved
     """
-    found: dict[str, str] = {}
+    found: dict[str, str] = _twice(options, method_of) if module.id == RUN_MODULE else {}
     had = {value for _, value in _listed(module, device.options or {})}
     for path, chosen in option_tools.methods_chosen(module.options, options).items():
         program = method_of(chosen.method)
@@ -65,7 +65,7 @@ def problems(
         measured_by, others_by = declared.get("measured_by"), declared.get("others_by")
         if not measured_by or (waits_for - {""} and not others_by):
             why = NOBODY_MEASURES if waits_for else NOBODY_GOES_ON
-            found[path] = f"{why} {RUN_IT}" if declared.get("by") else why
+            found[path] = why
             continue
         if "" in waits_for:
             if not chosen.measured_by:
@@ -80,6 +80,20 @@ def problems(
                 if wrong := _too_far(session, registry, *reader, option, program):
                     found[path] = f"{reads.name} goes by this. {next(iter(wrong.values()))}"
     return found
+
+
+def _twice(options: Mapping[str, Any], method_of: MethodOf) -> dict[str, str]:
+    """What's wrong with the programs of a run where one is there more than once: what goes by it couldn't be told
+    from what goes by the other, when the run gets another program."""
+    own, *beside = [
+        str(one["method"]) if isinstance(one, Mapping) and one.get("method") else ""
+        for one in (options.get(PROGRAM), *(item.get(PROGRAM) for item in options.get(IN_STEP) or ()))
+    ]
+    if own and own in beside:
+        program = method_of(own)
+        name = program.name if program is not None else own
+        return {PROGRAM: f'"{name}" is in step with this already: take it out of "Programs in step with it" first'}
+    return {IN_STEP: "One of these programs is there twice"} if len(set(beside)) < len(beside) else {}
 
 
 def _beside(path: str, option: str) -> str:

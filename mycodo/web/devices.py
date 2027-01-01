@@ -31,7 +31,7 @@ from starlette.datastructures import FormData
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
 from mycodo.methods import Program
-from mycodo.module.program import PROGRAM, RUN_MODULE
+from mycodo.module.program import PROGRAM, RUN_MODULE, programs_of
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
@@ -49,7 +49,6 @@ from mycodo.services import (
     Places,
     ServiceError,
     rescale,
-    waiting,
 )
 from mycodo.services.devices import (
     START_OVER,
@@ -397,7 +396,8 @@ def device_picks(units: Units, listed: Sequence[DeviceInfo]) -> forms.Picks:
         forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
         for one in top
     ]
-    return replace(measurement_picks(units, top), devices=names, channels=channels)
+    runs = {one.id: programs_of(one.options) for one in top if one.module == RUN_MODULE}
+    return replace(measurement_picks(units, top), devices=names, channels=channels, runs=runs)
 
 
 def ways(ids: Sequence[str]) -> dict[str, tuple[str | None, str | None]]:
@@ -1019,7 +1019,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 keeping = f"{_listed([name for _, name in others])} can keep this output off."
                 shared[channel_id] = f"{shared.get(channel_id, '')} {keeping}".strip()
         return replace(
-            picks, commands=commands, shared=shared, without=without, methods=listed_methods, values=values, draw=draw
+            picks,
+            commands=commands,
+            shared=shared,
+            without=without,
+            methods=listed_methods,
+            values=values,
+            draw=draw,
+            adds_runs=parent is None,
         )
 
     def units_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, tuple[str, str]]:
@@ -1338,61 +1345,30 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             note = "The Action is deleted."
         return await device_page(request, login, device, note=note)
 
-    def add_run(module: LoadedModule, path: str, options: dict[str, Any]) -> tuple[DeviceInfo, bool] | None:
-        """Choose a Function that runs the program chosen in an option as the run it goes by: one that's there, or one
-        that's added, which the second says. One that's there does unless it goes by another measurement for the value
-        this holds: that's another kettle. None where there's no such option, or nothing chosen. Raises InvalidOptions
-        where the measurement can't be the one, or several do."""
-        declared = option_tools.option_at(module.options, path) or {}
-        program = (options.get(path) or {}).get("method")
-        if not program or not declared.get("by"):
-            return None
+    def add_run(module: LoadedModule, path: str, options: dict[str, Any], program: str) -> DeviceInfo:
+        """Add a Function that runs a program, and choose it in the option for the run to go by. It's told of the
+        measurement that the value is for, unless the program has several: which of them it is, is chosen after this.
+        Raises InvalidOptions."""
+        its_program = next((one for one in module.options if one.get("by") == path), None)
         try:
-            name, runs = site.methods.get(program).name, site.methods.built(program)[0]
+            name, built = site.methods.get(program).name, site.methods.built(program)[0]
         except NotFound:
-            return None
+            name, built = "", None
+        if its_program is None or not name:
+            raise InvalidOptions({path: "Choose a program for it first"})
         its: dict[str, Any] = {PROGRAM: {"method": program}}
-        of = str(declared.get("values_of", ""))
-        which = option_tools.value_of(module.options, options, path)
-
-        def measures(run: DeviceInfo) -> Any:
-            """What a run has for the value that this goes by."""
-            if not which:
-                return run.options.get("measurement")
-            listed = run.options.get("others") or []
-            return next((one.get("measurement") for one in listed if one.get("value") == which), None)
-
-        its_runs = [
-            one for one in devices.all() if one.module == RUN_MODULE and one.options.get(PROGRAM) == its[PROGRAM]
-        ]
-        waits = bool(of) and isinstance(runs, Program) and which in waiting.waited_for(runs)
-        if measured := options.get(of):
-            its |= {"others": [{"value": which, "measurement": measured}]} if which else {"measurement": measured}
-        same = [run for run in its_runs if measured and measures(run) == measured]
-        fits = same[:1] or [run for run in its_runs if not waits or (measured and measures(run) is None)]
-        if len(fits) > 1:
-            raise InvalidOptions({path: 'Several Functions run this program. Choose one under "Goes by the run"'})
-        if fits:
-            options[declared["by"]] = {"device": fits[0].id}
-            return fits[0], False
+        several = isinstance(built, Program) and bool(built.others)
+        if not several:
+            its["measurement"] = options.get(str(its_program.get("values_of", "")))
         try:
             run = devices.add("function", RUN_MODULE, name=name, options=its)
         except InvalidOptions as error:
-            wrong = {}
-            for option, why in error.errors.items():
-                if option == "measurement" and not which:
-                    wrong[of] = why
-                elif option in ("measurement", "others"):
-                    # It waits for more than what's measured here
-                    wrong[path] = (
-                        f'{why}. Add the Function "Run a Program" yourself for that, and choose it under "Goes by the '
-                        'run"'
-                    )
-                else:
-                    wrong[path] = why
-            raise InvalidOptions(wrong) from None
-        options[declared["by"]] = {"device": run.id}
-        return run, True
+            said = f"Not added. {next(iter(error.errors.values()), str(error))}"
+            if several:
+                said += '. Add "Run a Program" on the page Functions for this one, and choose it here'
+            raise InvalidOptions({path: said}) from None
+        options[path] = {"device": run.id}
+        return run
 
     @app.post(base + "/{device_id}", response_class=HTMLResponse)
     async def save(request: Request, device_id: str) -> Response:
@@ -1435,12 +1411,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 module.options, form, device.options, may_code, units=registry.units, measured=measured, wrong=errors
             )
             changes["options"] = typed["options"]
-        run, before = None, dict(typed.get("options") or {})
-        new_run = False
+        run = None
         if module is not None and (path := _text(form, "run_it")) and not errors:
             try:
-                if chosen := await run_in_threadpool(add_run, module, path, typed["options"]):
-                    run, new_run = chosen
+                run = await run_in_threadpool(add_run, module, path, typed["options"], _text(form, f"new_run.{path}"))
             except InvalidOptions as error:
                 errors = dict(error.errors)
         if not errors:
@@ -1453,17 +1427,15 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             except ServiceError as error:
                 said = str(error)
                 errors = {"period" if "period" in said else "name" if "name" in said else "refused": said}
-        if errors and run is not None:
-            if new_run:
-                # Nothing goes by it
-                await run_in_threadpool(devices.delete, run.id)
-            typed["options"] = before
         if errors:
             # What's wrong with the options together, as the module's own check says it, has no field of its own
             together, refused = errors.pop("options", ""), errors.pop("refused", "")
             problem = (
                 refused if refused else f"Not saved: {together}" if together else "Not saved: see what's marked below."
             )
+            if run is not None:
+                # It's chosen on the page that's shown now
+                problem = f'The Function "{run.name}" was added, to run the program. {problem}'
             return await device_page(request, login, device, 400, typed, errors, problem=problem)
         if "left_out" in typed:
             leave = typed["left_out"]

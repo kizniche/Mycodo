@@ -7,7 +7,7 @@ checks saved values (types, ranges, choices, unknown keys refused), gives a modu
 
 import datetime
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -144,6 +144,7 @@ TYPES: dict[str, set[str]] = {
         "starts_on",
         "keeps_place",
         "by",
+        "in_step",
         "measured_by",
         "others_by",
         "goes_on_within",
@@ -662,8 +663,11 @@ def holds(show_if: Mapping[str, Any] | None, options: Sequence[Mapping[str, Any]
 
 
 def follows_a_method(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> bool:
-    """Whether a method is chosen in an option that's shown."""
-    return any(option["type"] == "method" and value and shown for _, option, value, shown in _walk(options, values))
+    """Whether a method is chosen in an option that's shown, which isn't a program that goes by a run."""
+    return any(
+        option["type"] == "method" and value and shown and not option.get("by")
+        for _, option, value, shown in _walk(options, values)
+    )
 
 
 def _walk(
@@ -825,10 +829,49 @@ def _chosen(
     )
 
 
+def fill_programs(
+    options: Sequence[Mapping[str, Any]], values: dict[str, Any], runs: Callable[[str], Sequence[str]]
+) -> None:
+    """Fill in the programs that go by a run (``by``), in place: what was chosen where the run has that, and else the
+    run's own program. None without a run.
+
+    :param runs: the IDs of the programs that a run has, by its ID: its own, and those in step with it
+    """
+    for option in options:
+        if option["type"] == "group_list":
+            for item in values.get(option["id"]) or ():
+                if isinstance(item, dict):
+                    fill_programs(option["options"], item, runs)
+        if option["type"] != "method" or not option.get("by"):
+            continue
+        run, had = values.get(option["by"]), values.get(option["id"])
+        has = list(runs(str(run.get("device")))) if isinstance(run, Mapping) else []
+        if not isinstance(had, Mapping) or had.get("method") not in has:
+            values[option["id"]] = {"method": has[0]} if has else None
+
+
+def goes_by(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], run: str) -> dict[str, str]:
+    """The options with a program that goes by a run, as ``methods_chosen()`` names them, and the ID of each program,
+    or nothing where it has none yet. Not one that's hidden."""
+    found = {}
+    for path, option, value, shown in _walk(options, values):
+        if option["type"] != "method" or not option.get("by") or not shown:
+            continue
+        parts, among = path.split("."), values
+        if len(parts) == 3:
+            among = values[parts[0]][int(parts[1])]
+            parts[1] = str(among.get(ITEM_ID) or parts[1])
+        by = among.get(option["by"])
+        if isinstance(by, Mapping) and by.get("device") == run:
+            found[".".join(parts)] = str(value["method"]) if value else ""
+    return found
+
+
 def methods_chosen(
     options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], hidden: bool = False
 ) -> dict[str, Chosen]:
-    """The methods that are picked, by the option. Not in one that's hidden: it isn't in use.
+    """The methods that are picked, by the option. Not in one that's hidden: it isn't in use. Nor one that's only
+    listed beside a program (``in_step``), which what goes by that reads.
 
     :param hidden: also in those
 
@@ -837,7 +880,7 @@ def methods_chosen(
     """
     found = {}
     for path, option, value, shown in _walk(options, values):
-        if option["type"] != "method" or not value or not (shown or hidden):
+        if option["type"] != "method" or not value or not (shown or hidden) or option.get("in_step"):
             continue
         parts, beside, among = path.split("."), options, values
         if len(parts) == 3:

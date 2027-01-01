@@ -25,7 +25,7 @@ from mycodo.methods.types import FROZEN
 from mycodo.methods.words import says_after, time_left
 from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking, uptime
 from mycodo.module.program import GOES_ON_WITHIN
-from mycodo.module.tracking import MEASUREMENT, METHOD, NUMBER
+from mycodo.module.tracking import MEASUREMENT, NUMBER, PROGRAM, SCHEDULE
 
 # What it can: with one output, with one for each, or with one that does both
 RAISE, LOWER, BOTH, ONE = "raise", "lower", "both", "one"
@@ -116,9 +116,10 @@ COMMANDS: list[Any] = [
     {
         "id": "choose_method",
         "label": "Follow this method",
-        "help": "The setpoint then comes from this schedule or program. A program begins now, at its first step.",
+        "help": "The setpoint then comes from this schedule. A program is begun by the Run a Program Function that "
+        "runs it.",
         "advanced": True,
-        "fields": [{"id": "method", "type": "method", "label": "Method", "required": True}],
+        "fields": [{"id": "method", "type": "method", "kinds": ["schedule"], "label": "Schedule", "required": True}],
     },
     {
         "id": "more_time",
@@ -218,12 +219,12 @@ def options(
     power = {
         "id": "power_value",
         "type": "text",
-        "value_of": "setpoint_method",
+        "value_of": "setpoint_program",
         "values_in": "percent",
         "label": "Power from the program",
         "live": True,
         "section": "Setpoint",
-        "show_if": {"option": "setpoint_source", "equals": METHOD},
+        "show_if": {"option": "setpoint_source", "equals": PROGRAM},
         "drives": [f"{side}_output" for side in (RAISE, LOWER, *([ONE] if one_by is not None else []))],
         "below_0": f"{LOWER}_output",
         "only_on_off": only_on_off,
@@ -522,9 +523,9 @@ class Regulating(Driving):
 
     def _its_power(self) -> MethodAnswer | None:
         o = self.options
-        if o.setpoint_source != METHOD or not o.power_value or o.setpoint_method is None:
+        if o.setpoint_source != PROGRAM or not o.power_value or o.setpoint_program is None:
             return None
-        return self.method("setpoint_method").other(o.power_value)
+        return self.method("setpoint_program").other(o.power_value)
 
     def _power_now(self) -> float | None:
         """How much its program says that it gives, in percent. None: nothing for now, so the setpoint is held, or
@@ -718,9 +719,11 @@ class Regulating(Driving):
         source = self.options.setpoint_source
         if source != NUMBER:
             where = (
-                "a method: change it there, under Methods, put the program on another step, or set an offset on this "
+                "a schedule: change it there, under Methods, or set an offset on this Function's page"
+                if source == SCHEDULE
+                else "a program: set a value in the Run a Program Function that runs it, or an offset on this "
                 "Function's page"
-                if source == METHOD
+                if source == PROGRAM
                 else "another measurement: change the offset on this Function's page"
             )
             raise ModuleError(f"The setpoint comes from {where}. To type it, set Setpoint from to A number")
@@ -850,19 +853,8 @@ class Regulating(Driving):
         return {side: float(saved["gives"].get(side) or 0.0) for side in self._driven}
 
     def choose_method(self, method: Any) -> str:
-        if self.options.setpoint_run is not None:
-            # Which of the devices one goes by is the user's to say: a module can't change it
-            if self.options.setpoint_source == METHOD:
-                raise ModuleError(
-                    'It goes by a run, which says where a method is: clear "Goes by the run" on this Function\'s '
-                    "page first, or choose the method there"
-                )
-            raise ModuleError(
-                'A run is still picked from before, which would say where the method is. Set "Setpoint from" to a '
-                'method on this Function\'s page, and choose the method and clear "Goes by the run" there'
-            )
-        self.save_options(setpoint_source=METHOD, setpoint_method=method)
-        if (self.options.setpoint_source, self.options.setpoint_method) != (METHOD, method):
+        self.save_options(setpoint_source=SCHEDULE, setpoint_method=method)
+        if (self.options.setpoint_source, self.options.setpoint_method) != (SCHEDULE, method):
             # It's started again with it, since something else was saved too
             return "The setpoint follows it"
         self.run_again(0)

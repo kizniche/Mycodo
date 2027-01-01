@@ -442,14 +442,21 @@ def test_what_it_records_is_of_the_programs_kind(devices, database, notes, grow,
 # What others read by a run
 
 
-def follower(devices, probe, method, run=None, name="Heater", **options):
+def in_step(devices, run, method):
+    """Put a program in step with the run's own."""
+    has = devices.get(run.id).options
+    if has["program"] != {"method": method.id}:
+        devices.update(run.id, options=has | {"in_step": [{"program": {"method": method.id}}]})
+
+
+def follower(devices, probe, method, run, name="Heater", **options):
+    in_step(devices, run, method)
     options |= {
         "measurement": temperature(probe),
-        "setpoint_source": "method",
-        "setpoint_method": {"method": method.id},
+        "setpoint_source": "program",
+        "setpoint_program": {"method": method.id},
+        "setpoint_run": {"device": run.id},
     }
-    if run is not None:
-        options["setpoint_run"] = {"device": run.id}
     device = devices.add("function", "tracks", name=name, options=options)
     return devices.update(device.id, enabled=True)
 
@@ -496,11 +503,7 @@ async def test_one_that_reads_by_a_run_is_where_that_is(
     # It has no place of its own, and can't change the one it reads by
     assert saved(database, reads) == {}
     with pytest.raises(ModuleError, match="read by a run"):
-        daemon._runners[reads.id]._context.program("setpoint_method").next_step()
-    # Not by that any more: it begins now
-    devices.update(reads.id, options=devices.get(reads.id).options | {"setpoint_run": None})
-    await daemon.reload(reads.id)
-    await gives(tracks, 25.0)
+        daemon._runners[reads.id]._context.program("setpoint_program").next_step()
 
 
 async def test_a_run_that_isnt_running_is_read_by_as_its_saved(
@@ -686,8 +689,8 @@ async def test_what_goes_by_it_has_its_value_and_none_after_a_long_cut(
 ):
     method = soaks(service, length=3600)
     device = brew(devices, method, kettle)
-    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
-    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    options = {"measurement": kettle.measurement, "setpoint_source": "program"}
+    options |= {"setpoint_program": {"method": method.id}, "setpoint_run": {"device": device.id}}
     reader = devices.add("function", "tracks", options=options)
     devices.update(reader.id, enabled=True)
     kettle.reads(66)
@@ -769,8 +772,8 @@ async def test_a_sensor_with_noise_isnt_written_down_each_time(
 ):
     method = soaks(service, length=3600)
     device = brew(devices, method, kettle)
-    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
-    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    options = {"measurement": kettle.measurement, "setpoint_source": "program"}
+    options |= {"setpoint_program": {"method": method.id}, "setpoint_run": {"device": device.id}}
     devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
     kettle.reads(66)
     await daemon.start()
@@ -806,8 +809,8 @@ async def test_the_computer_was_off_and_its_clock_is_behind_at_first(
     monkeypatch.setattr(uptime, "now", lambda: uptime.Moment(start.name, start.seconds))
     method = soaks(service, length=3600)
     device = brew(devices, method, kettle)
-    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
-    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    options = {"measurement": kettle.measurement, "setpoint_source": "program"}
+    options |= {"setpoint_program": {"method": method.id}, "setpoint_run": {"device": device.id}}
     devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
     kettle.reads(66)
     await daemon.start()
@@ -1039,8 +1042,9 @@ def brew_day(service, *steps, **options):
 
 def goes_by(devices, kettle, run, method, **options):
     """One that has its setpoint from a run."""
-    options |= {"measurement": kettle.measurement, "setpoint_source": "method"}
-    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": run.id}}
+    in_step(devices, run, method)
+    options |= {"measurement": kettle.measurement, "setpoint_source": "program"}
+    options |= {"setpoint_program": {"method": method.id}, "setpoint_run": {"device": run.id}}
     device = devices.add("function", "tracks", options=options)
     return devices.update(device.id, enabled=True)
 

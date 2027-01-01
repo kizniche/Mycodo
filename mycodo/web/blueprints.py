@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from mycodo.db import DeviceKind, Permission
+from mycodo.module.program import RUN_MODULE, programs_of
 from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import BEFORE_TRYING, EQUIPMENT, Blueprint
 from mycodo.services import DeviceInfo, LoginInfo, NotFound, ServiceError
@@ -233,8 +234,10 @@ def planned_picks(units: Units, plan: Plan, picks: forms.Picks, but: str) -> for
             methods.append(forms.Pick(pick, label_of(units, planned.method), kind=planned.type, group=group))
             if others := others_picks(units, planned.method):
                 values[pick] = others
+    runs = {f"@{one.name}.0": programs_of(one.values) for one in plan.devices if one.module_id == RUN_MODULE}
     return replace(
         picks,
+        runs={**picks.runs, **runs},
         channels=channels,
         measurements=measurements,
         devices=devices,

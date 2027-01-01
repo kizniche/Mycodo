@@ -19,6 +19,17 @@ from mycodo.methods import Answer, Passed
 # The Function that comes with Mycodo and runs a program that others read by, and its options for the program
 # and for the time of day a new day begins at
 RUN_MODULE, PROGRAM, DAY_BEGINS, WAIT_FOR_CLOCK = "run_program", "program", "day_begins", "wait_for_clock"
+# The option with the programs that are in step with its own
+IN_STEP = "in_step"
+
+
+def programs_of(options: Mapping[str, Any]) -> list[str]:
+    """The IDs of the programs that a Run a Program Function has in its options: its own, then those in step."""
+    beside = [one.get(PROGRAM) for one in options.get(IN_STEP) or () if isinstance(one, Mapping)]
+    listed = [options.get(PROGRAM), *beside]
+    return list(dict.fromkeys(str(one["method"]) for one in listed if isinstance(one, Mapping) and one.get("method")))
+
+
 # The option of how many of its runs are kept in the log
 KEEP_RUNS = "keep_runs"
 # Seconds a measurement that a step waits for counts, until a user sets something else

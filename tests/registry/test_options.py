@@ -514,12 +514,15 @@ def test_the_commands_that_say_something_to_a_device():
     by_number = {"set_setpoint", "change_setpoint"}
     always = {"choose_method", "hold", "pause", "resume", "convert", "by_hand"}
     assert offered(setpoint_source="number") == always | by_number
-    assert offered(setpoint_source="method", setpoint_method=method) == always | {"start_over"}
+    assert offered(setpoint_source="schedule", setpoint_method=method) == always | {"start_over"}
+    # A program is begun where it runs
+    by_run = {"setpoint_program": method, "setpoint_run": {"device": method["method"]}}
+    assert offered(setpoint_source="program", **by_run) == always
     # One that was chosen before counts for nothing while it isn't followed
     assert offered(setpoint_source="number", setpoint_method=method) == always | by_number
     # With a set time there's more of it to give, and it can begin again
     assert offered(setpoint_source="number", lasts="for") == always | by_number | {"more_time", "start_time_over"}
-    assert offered(setpoint_source="method", setpoint_method=method, lasts="for") == always | {"start_over"}
+    assert offered(setpoint_source="schedule", setpoint_method=method, lasts="for") == always | {"start_over"}
     assert commands.offered(None, {}) == []
 
 

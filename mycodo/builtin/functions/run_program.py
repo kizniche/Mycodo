@@ -48,9 +48,9 @@ MODULE: FunctionModule = {
         "at, and goes on to the next step when it's time.",
         "By itself this switches nothing. What the program does is up to you: add Actions that run when a step "
         "begins or ends, to switch the lights or write in the log.",
-        "Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "
-        '"Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, '
-        "and they follow.",
+        "Other Functions can go by it, so all of them are at the same day of the grow: have a PID, a "
+        'Bang-Bang Control or a Follow Function go by "A program", and choose this Function there under "Run by". '
+        "Freeze it, or put it on another day, and they follow.",
         "A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the "
         'heating takes. You set that in the step, under "Its time counts". This Function then needs to know what '
         "measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, "
@@ -200,7 +200,7 @@ MODULE: FunctionModule = {
             "id": "others",
             "type": "group_list",
             "label": "Measurements for more values",
-            "item_label": "Add a measurement",
+            "item_label": "Measurement",
             "live": True,
             "options": [
                 {
@@ -214,6 +214,27 @@ MODULE: FunctionModule = {
             ],
             "help": "For a program with a step that waits for another value than its own, such as the hot water beside "
             "the mash, or a switch. One that only another program has can stay, for when you pick that again.",
+        },
+        {
+            "id": "in_step",
+            "type": "group_list",
+            "label": "Programs in step with it",
+            "item_label": "Program",
+            "live": True,
+            "advanced": True,
+            "options": [
+                {
+                    "id": "program",
+                    "type": "method",
+                    "kinds": ["program"],
+                    "in_step": True,
+                    "label": "Program",
+                    "required": True,
+                },
+            ],
+            "help": "More programs that are always at the same step and day as this one, such as the humidity "
+            "of a grow beside its temperature. What goes by this then asks which of them. They should have the same "
+            "steps, each with values of its own, and are frozen and moved along with it.",
         },
         {
             "id": "max_age",

@@ -173,36 +173,21 @@ async def test_its_setpoint_by_a_command_is_saved(daemon, devices, valves, built
 async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, air, service, clock, notes):
     dimmer = add(devices, "Heater").channels[2]
     pid = made(devices, "pid", probe, period=60, setpoint=24, raise_output=on(dimmer), ki=0)
-    mash = service.add("program", "Mash", {"kind": "temperature"})
-    service.set_rows(mash.id, [{"name": "Rest", "length": 3600, "value": 27}])
+    day = service.add("schedule", "Day", {"kind": "temperature"})
+    service.set_rows(day.id, [{"time": "00:00:00", "value": 27}])
     lights = service.add("schedule", "Lights", {"on_off": True})
     service.set_rows(lights.id, [{"time": "00:00:00", "value": True}])
+    mash = service.add("program", "Mash", {"kind": "temperature"})
     await daemon.start()
     await eventually(lambda: daemon._channel_state(dimmer.id) == 40.0)
-    assert "follows it" in await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
+    assert "follows it" in await daemon.command(pid.id, "choose_method", {"method": {"method": day.id}})
     await goes_to(daemon, dimmer, 70.0)
-    assert devices.get(pid.id).options["setpoint_source"] == "method"
-    # Again later: it begins at its first step, not where it was
-    clock.on(hours=2)
-    daemon._runners[pid.id].look_again()
-    await goes_to(daemon, dimmer, "off")
-    await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
-    await goes_to(daemon, dimmer, 70.0)
-    # A run that's still picked from before, and that the page doesn't show, would count
-    tent = run(devices, mash)
-    options = devices.get(pid.id).options
-    devices.update(pid.id, options=options | {"setpoint_source": "number", "setpoint_run": {"device": tent.id}})
-    await daemon.reload(pid.id)
-    await goes_to(daemon, dimmer, 40.0)
-    with pytest.raises(ModuleError, match='Set "Setpoint from" to a method'):
-        await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
-    devices.update(pid.id, options=options)
-    await daemon.reload(pid.id)
-    await goes_to(daemon, dimmer, 70.0)
-    # One that doesn't give a temperature isn't taken, and it goes on with the one it has
-    with pytest.raises(ModuleError, match="on and off"):
-        await daemon.command(pid.id, "choose_method", {"method": {"method": lights.id}})
-    assert devices.get(pid.id).options["setpoint_method"] == {"method": mash.id}
+    assert devices.get(pid.id).options["setpoint_source"] == "schedule"
+    # One that doesn't give a temperature isn't taken, and it goes on with the one it has. Nor is a program.
+    for other, why in ((lights, "on and off"), (mash, "schedule")):
+        with pytest.raises(ModuleError, match=why):
+            await daemon.command(pid.id, "choose_method", {"method": {"method": other.id}})
+    assert devices.get(pid.id).options["setpoint_method"] == {"method": day.id}
     with pytest.raises(ModuleError, match="under Methods"):
         await daemon.command(pid.id, "set_setpoint", {"to": 25.0})
 
@@ -303,8 +288,7 @@ async def test_it_goes_by_a_run(daemon, devices, valves, builtin, probe, air, no
         devices,
         "pid",
         probe,
-        setpoint_source="method",
-        setpoint_method={"method": grow.id},
+        setpoint_source="program",
         setpoint_run={"device": tent.id},
         raise_output=on(dimmer),
         ki=0,

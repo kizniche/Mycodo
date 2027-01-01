@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from mycodo.builtin.functions import run_program
 from mycodo.daemon import apart, functions
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import ERROR, RUNNING
@@ -653,6 +654,7 @@ PLANNED = (
 
 async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, registry, steps, write_module, database):
     registry.add_file(write_module(PLANNED, "planned.py"))
+    registry.add_file(Path(run_program.__file__), "builtin")
     assert registry.problems == {}
     service = MethodService(database, registry)
     mash = service.add("program", "Mash", {"kind": "temperature"})
@@ -662,6 +664,9 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     probe = daemon.devices.add("input", "probe", name="Tent")
     steps.does("")
     picked = {"method": mash.id}
+    run = daemon.devices.add("function", "run_program", options={"program": picked})
+    daemon.devices.update(run.id, enabled=True)
+    await daemon.reload(run.id)
     device = daemon.devices.add(
         "function",
         "planned",
@@ -669,8 +674,8 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
             "folder": str(steps.folder),
             "plan": picked,
             "level": {"measurement": probe.measurements[0].id},
-            "target_source": "method",
-            "target_method": picked,
+            "target_source": "program",
+            "target_run": {"device": run.id},
         },
     )
     daemon.devices.update(device.id, enabled=True)
@@ -683,9 +688,9 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     ahead = 4000
     assert await do(daemon, device, says) == "value 70.0 2"
     assert await do(daemon, device, "said = self.tracked('target').value") == "70.0"
-    # Asked by its option it's one of its own, which begins again without the other
-    await daemon.command(device.id, "start_over", {"method": "target_method"})
-    assert await do(daemon, device, "said = self.method('target_method').value") == "50.0"
+    # The one that goes by the run is where that is, and the other at its own place
+    await daemon.command(run.id, "start_over", {})
+    assert await do(daemon, device, "said = self.method('target_program').value") == "50.0"
     says = says.replace("self.options.plan", "'plan'")
     assert await do(daemon, device, says) == "value 70.0 2"
     # It can go on with a program as a user would, and is told the steps that were passed by themselves

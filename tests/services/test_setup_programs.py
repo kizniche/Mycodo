@@ -36,7 +36,7 @@ DRYING = {
             "function": "follow",
             "name": "Fan by the program",
             "options": {
-                "method": {"method": "herbs"},
+                "source": "program",
                 "value": "fan",
                 "run": {"device": "runs"},
                 "output": {"answer": "fan"},
@@ -147,7 +147,7 @@ def test_a_blueprint_adds_a_program_and_what_goes_by_it(make, devices, methods, 
     assert (gentle["value"], gentle["length"], gentle["others"]) == (30, 7200, {"fan": True, "lamp": True})
     assert warmer["value"] == 35 and air["others"] == {"fan": True}
     assert there["runs"].options["program"] == {"method": program.id}
-    assert there["airs"].options["method"] == {"method": program.id}
+    assert there["airs"].options["program"] == {"method": program.id}
     assert methods.used_by(program.id)
 
 

@@ -46,7 +46,7 @@ from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import ModuleError
-from mycodo.module.program import PROGRAM, RUN_MODULE
+from mycodo.module.program import IN_STEP, PROGRAM, RUN_MODULE, programs_of
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
@@ -1855,6 +1855,7 @@ class DeviceService:
             for declared in module.options:
                 if declared["type"] == "secret" and values.get(declared["id"]) is None:
                     values[declared["id"]] = before.get(declared["id"])
+        option_tools.fill_programs(module.options, values, functools.partial(_programs_of, session))
         validated = module.validate(values)
         if module.cls is not None:
             try:
@@ -1924,24 +1925,40 @@ class DeviceService:
     def _take_along(
         self, session: Session, run: Device, module: LoadedModule, was: Mapping[str, Any], checked: Collection[str]
     ) -> None:
-        """Another program was picked for a run: what goes by that with the run's own program gets the new one too, or
-        it would go through the one before at the times of this one. Refused when that has no use for it, with why.
+        """A run was saved: what goes by its own program gets the one that it has now. Refused when that has no use
+        for it, with why, and when one that something goes by isn't in step with the run any more.
 
         :param was: the run's options before
         """
         if run.module != RUN_MODULE:
             return
         had, has = waiting.its_program(module, was), waiting.its_program(module, run.options or {})
-        if not had or not has or had == has:
-            return
-        before, after = _method_of(session, had), _method_of(session, has)
-        # All of them before the first is changed: that's looked up by what they have
-        for reader, path, (reads, _) in list(waiting.read_by(session, self._registry, run, had)):
+        before, after = (_method_of(session, one) if one else None for one in (had, has))
+        there = programs_of(run.options or {})
+        pointing = select(Reference.from_device_id).where(Reference.to_device_id == run.id)
+        for reader in session.scalars(select(Device).where(Device.id.in_(pointing)).order_by(Device.name)).all():
+            reads = self._registry.find(reader.kind, reader.module)
+            if reads is None:
+                continue
             options = copy.deepcopy(reader.options or {})
-            if isinstance(before, methods.Program) and isinstance(after, methods.Program):
-                for beside, value in waiting.same_values(reads, options, path, before, after).items():
-                    option_tools.set_path(options, option_tools.by_its_place(options, beside), value)
-            option_tools.set_path(options, option_tools.by_its_place(options, path), {"method": has})
+            for path, its in option_tools.goes_by(reads.options, options, run.id).items():
+                if its in there or (had and not its):
+                    # Its own or one in step, also when those two were exchanged. Or none though the run had one: its
+                    # program was deleted, and another isn't taken without a word
+                    continue
+                if its != had:
+                    said = f"{reader.name} goes by one of the programs that were in step with this, and isn't any more"
+                    raise InvalidOptions({IN_STEP: said})
+                if isinstance(before, methods.Program) and isinstance(after, methods.Program):
+                    for beside, value in waiting.same_values(reads, options, path, before, after).items():
+                        option_tools.set_path(options, option_tools.by_its_place(options, beside), value)
+                if not has and reader.enabled:
+                    said = f"{reader.name} is active and goes by this run, so this needs a program"
+                    raise InvalidOptions({PROGRAM: said})
+                gets = {"method": has} if has else None
+                option_tools.set_path(options, option_tools.by_its_place(options, path), gets)
+            if options == (reader.options or {}):
+                continue
             try:
                 self._set_options(session, reader, reads, options, True, checked)
             except InvalidOptions as error:
@@ -2624,6 +2641,11 @@ def _method(row: Method) -> methods.Method:
     from mycodo.services.methods import build
 
     return build(row.type, row.id, row.name, row.options, [(step.id, step.options) for step in row.steps])
+
+
+def _programs_of(session: Session, run_id: str) -> list[str]:
+    run = session.get(Device, run_id)
+    return programs_of(run.options or {}) if run is not None and run.module == RUN_MODULE else []
 
 
 def _values_of(method: Method, which: str) -> Mapping[str, Any] | None:

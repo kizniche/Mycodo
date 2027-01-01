@@ -797,7 +797,7 @@ class DeviceContext:
             return self.units.convert(value, given, unit)
 
         def of_method(value: float, which: str) -> float:
-            picked = self.methods.picked.get(f"{name}_method")
+            picked = self.methods.picked.get(tracking.picked_in(self, name))
             method = picked.method if picked is not None else None
             if method is not None and method.difference:
                 raise ValueError("The method gives differences, and a value of its own is needed")
