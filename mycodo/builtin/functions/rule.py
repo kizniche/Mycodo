@@ -755,7 +755,8 @@ class Rule(Function):
         for one in self.options.outputs:
             if one.output.channel in self._given:
                 percent = self._given[one.output.channel]
-                done.append(f"{self._name(one)} is {ON if percent is None else f'at {percent:g} %'}")
+                # Not what it's at: another can keep it off, or want more
+                done.append(f"It wants {self._name(one)} {ON if percent is None else f'at {percent:g} %'}")
         return ". ".join([said, *done])
 
     def _name(self, one: Any) -> str:
