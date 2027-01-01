@@ -28,7 +28,7 @@ The steps up to the version numbers are still Mycodo 8's. They're written anew b
 - [ ] Publish the manual: on GitHub, Actions -> Deploy docs -> Run workflow, on the release's branch, with its major version (8 for 8.x), title (8.x) and "Open this version at https://kizniche.github.io/Mycodo/" on for the newest stable release. Then check that https://kizniche.github.io/Mycodo/ opens it.
    - Each major version has its own folder (https://kizniche.github.io/Mycodo/8/), and the workflow only replaces that folder. Don't use `mkdocs gh-deploy`: it replaces the whole site.
    - To look at the manual first: ```uv run python tools/manual_reference.py```, then ```pip install -r docs/requirements.txt``` and ```mkdocs serve```.
-   - With the release of Mycodo 9.0.0: remove tools/manual_theme and its line in mkdocs.yml (the banner that says it isn't released), and the warning at the top of docs/start/install.md.
+   - With the release of Mycodo 9.0.0: remove the section "Mycodo 9 Preview" and the sentence on the master branch from README.rst, remove tools/manual_theme and its line in mkdocs.yml (the banner that says it isn't released), and the warning at the top of docs/start/install.md.
 - [ ] Optionally, upgrade a test install of the previous release to the development version (`[Gear Icon] -> Configure -> Diagnostics -> Set to Upgrade to the Development Version`), to test the upgrade before releasing (useful when the database schema changes).
 - [ ] Make GitHub Release
    - Tag version follows format "vMAJOR.MINOR.BUGFIX" (e.g. v8.0.3)

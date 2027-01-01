@@ -5,7 +5,7 @@ Environmental Regulation System
 
 Latest version: 8.20.4
 
-**The master branch is Mycodo 9, in early development and not usable yet.** Mycodo 8, the current release, is on the `8.x branch <https://github.com/kizniche/Mycodo/tree/8.x>`__, and the install command below installs it.
+**The master branch is Mycodo 9, which is still in development and hasn't been released.** Mycodo 8, the current release, is on the `8.x branch <https://github.com/kizniche/Mycodo/tree/8.x>`__, and the install command below installs it. To try Mycodo 9, see `Mycodo 9 Preview <#mycodo-9-preview>`__.
 
 Mycodo is open source software for the Raspberry Pi that couples inputs and outputs in interesting ways to sense and manipulate the environment.
 
@@ -29,6 +29,21 @@ Install Command:
 
 
 See the `Install Mycodo <#install-mycodo>`__ section for more details.
+
+Mycodo 9 Preview
+----------------
+
+Mycodo 9 is a rewrite of Mycodo. It isn't finished, but it can already be installed and tried, and the `Mycodo 9 Manual <https://kizniche.github.io/Mycodo/9/>`__ describes what it can do so far.
+
+**This is a development preview. Don't use it for anything you depend on.** Until it's released:
+
+-  Anything can change without warning. There's no guarantee that your setup keeps working after an update, and you may have to set it up again.
+-  Only a few sensors are supported so far. Check the `list of Inputs <https://kizniche.github.io/Mycodo/9/inputs/>`__ before you install it.
+-  Nothing is carried over from Mycodo 8, neither your settings nor your measurements.
+
+It requires a 64-bit Debian 12 or 13, or a version of Raspberry Pi OS based on one of them. It can be installed beside Mycodo 8 and doesn't change it, but a GPIO pin can only be used by one of the two at a time.
+
+To install it, follow `Install Mycodo <https://kizniche.github.io/Mycodo/9/start/install/>`__ in its manual. If something doesn't work or isn't clear, please `create an issue <https://github.com/kizniche/Mycodo/issues>`__ and mention that it's about Mycodo 9.
 
 Support
 -------
