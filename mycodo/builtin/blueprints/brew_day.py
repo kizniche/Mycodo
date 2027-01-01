@@ -7,8 +7,9 @@ BLUEPRINT = {
     "version": "1.0",
     "author": "Mycodo",
     "requires_mycodo": "9.0",
-    "description": "A brew day, from heating the water to cooling the wort. Mycodo holds the temperatures, counts the "
-    "time and switches the pumps, and tells you when it's your turn: adding the grain, the hops, or changing a hose.",
+    "description": "A brew day with three vessels or a single kettle, from heating the water to cooling the wort. "
+    "Mycodo holds the temperatures, counts the time and switches the pumps, and tells you when it's your turn: adding "
+    "the grain, the hops, or changing a hose.",
     "needs": "With three vessels: a temperature sensor in each, and an output for the heater of the hot water and of "
     "the kettle. With a single kettle: one sensor and one output. Pumps, valves and level switches are used if you "
     "have them. Without them the program asks you to do their part.",
@@ -84,7 +85,9 @@ BLUEPRINT = {
             "type": "boolean",
             "label": "Never both heaters at once",
             "default": False,
-            "help": "For two heaters that share a circuit that can't supply both. The kettle goes first.",
+            "help": "For two heaters that share a circuit that can't supply both. The kettle goes first. Both can be "
+            "on for about a second when it begins to heat. If that's too long, choose one of the two outputs under "
+            "Never on together with, on the page of the other.",
             "show_if": {"option": "vessels", "equals": "three"},
             "section": "Your brewery",
         },
@@ -441,7 +444,20 @@ BLUEPRINT = {
                             "waits": True,
                             "by": "mash_full",
                             "to": True,
-                            "if": {"answer": "mash_full", "given": True},
+                            "if": [
+                                {"answer": "mash_full", "given": True},
+                                {"answer": "water_pump", "given": True},
+                            ],
+                        },
+                        {
+                            "text": "Move the water to the mash, until there's enough in it",
+                            "waits": True,
+                            "by": "mash_full",
+                            "to": True,
+                            "if": [
+                                {"answer": "mash_full", "given": True},
+                                {"answer": "water_pump", "given": False},
+                            ],
                         },
                         {
                             "text": "Say when enough water is in the mash",
@@ -617,12 +633,36 @@ BLUEPRINT = {
                             "waits": True,
                             "by": "covered",
                             "to": True,
-                            "if": {"answer": "covered", "given": True},
+                            "if": [
+                                {"answer": "covered", "given": True},
+                                {"answer": "water_pump", "given": True},
+                            ],
                         },
                         {
                             "text": "Say when the heater of the kettle is covered",
                             "waits": True,
-                            "if": {"answer": "covered", "given": False},
+                            "if": [
+                                {"answer": "covered", "given": False},
+                                {"answer": "water_pump", "given": True},
+                            ],
+                        },
+                        {
+                            "text": "Lead hot water over the grain, until the heater of the kettle is covered",
+                            "waits": True,
+                            "by": "covered",
+                            "to": True,
+                            "if": [
+                                {"answer": "covered", "given": True},
+                                {"answer": "water_pump", "given": False},
+                            ],
+                        },
+                        {
+                            "text": "Lead hot water over the grain. Say when the heater of the kettle is covered",
+                            "waits": True,
+                            "if": [
+                                {"answer": "covered", "given": False},
+                                {"answer": "water_pump", "given": False},
+                            ],
                         },
                     ],
                 },
@@ -631,9 +671,9 @@ BLUEPRINT = {
                     "if": {"answer": "vessels", "equals": "three"},
                     # Until somebody says so, or the kettle is full
                     "ends": "user",
-                    "value": None,
+                    # There's little in it yet: if nobody comes, it mustn't boil away
+                    "value": 85,
                     "others": {
-                        "power": 100,
                         "water_pump": True,
                         "wort_pump": True,
                         "valve": True,
@@ -644,6 +684,12 @@ BLUEPRINT = {
                         {
                             "text": "Say when enough water went over the grain",
                             "ends": True,
+                            "if": {"answer": "water_pump", "given": True},
+                        },
+                        {
+                            "text": "Lead more hot water over the grain. Say when it's enough",
+                            "ends": True,
+                            "if": {"answer": "water_pump", "given": False},
                         },
                         {
                             # Whatever is still in the tank: it would run over
@@ -658,8 +704,8 @@ BLUEPRINT = {
                 {
                     "name": "Drain the mash",
                     "if": {"answer": "vessels", "equals": "three"},
-                    "value": None,
-                    "others": {"power": 100, "wort_pump": True, "valve": True},
+                    "value": 85,
+                    "others": {"wort_pump": True, "valve": True},
                     "attended": True,
                     "longest": 2700,
                     "tasks": [
@@ -684,10 +730,13 @@ BLUEPRINT = {
                     "counts": "near",
                     "side": "above",
                     "near": 1,
-                    "within": 7200,
+                    "within": 3600,
+                    # If it never gets there and nobody comes, it mustn't boil dry
+                    "longest": 7200,
                 },
                 {
                     "name": "Foam",
+                    "longest": 3600,
                     "value": None,
                     "others": {"power": {"answer": "boil_power"}},
                     "tasks": [{"text": "Watch the foam until it has settled", "waits": True, "again": 120}],
@@ -1140,6 +1189,16 @@ BLUEPRINT = {
                                     "text": "Lead the hot water to the mash, and the wort back to the mash",
                                     "waits": True,
                                     "if": {"answer": "vessels", "equals": "three"},
+                                },
+                                {
+                                    # The pump would run dry
+                                    "text": "Fill the mash halfway with water",
+                                    "waits": True,
+                                    "if": [
+                                        {"answer": "vessels", "equals": "three"},
+                                        {"answer": "wort_pump", "given": True},
+                                        {"answer": "water_pump", "given": False},
+                                    ],
                                 },
                                 {"text": "Fill the kettle until its heater is under water", "waits": True},
                             ],

@@ -104,6 +104,14 @@ def test_the_api_says_what_a_program_would_be_and_where_it_is(api, heater):
     assert api.get(f"/methods/{method}").status_code == 404
 
 
+def test_an_output_chosen_twice_is_said_before_its_added(client, heater):  # noqa: F811
+    at = begin(client, "drying")
+    form = {"name": "Herbs", "shown.heater": "1", "option.heater": heater, "shown.fan": "1", "option.fan": heater}
+    assert send(client, f"{at}/questions", **form).status_code == 303
+    page = plain(client.get(f"{at}/review"))
+    assert "Chosen more than once" in page and "Heater, Fan" in page
+
+
 # Trying its outputs
 
 
@@ -162,9 +170,10 @@ def test_another_one_came_on(client, database, both, daemon):  # noqa: F811
     asks = send(client, f"{both}/outputs/heater/said", HTMX, what="other")
     assert "What came on instead?" in plain(asks) and 'value="fan"' in asks.text and 'value="heater"' not in asks.text
     told = len(daemon.reloaded)
+    limited = client.devices.device_of_channel(client.heater).id
     done = send(client, f"{both}/outputs/heater/said", HTMX, what="other", other="fan", why="connected")
     assert "Heater and Fan are exchanged. Try both again." in plain(done) or "Fan and Heater" in plain(done)
-    assert len(daemon.reloaded) > told
+    assert limited in daemon.reloaded[told:]
     assert client.devices.device_of_channel(client.heater).name == "Fan"
     refused = send(client, f"{both}/outputs/heater/said", HTMX, what="other", other="nothing")
     assert "data-refused" in refused.text and "no such output" in refused.text

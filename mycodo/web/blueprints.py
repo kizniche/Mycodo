@@ -514,6 +514,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             plan=plan,
             views=views,
             methods=method_views(plan),
+            chosen_twice=[] if plan.swap is not None else setups.chosen_twice(plan),
             used_already=[] if plan.swap is not None else await run_in_threadpool(setups.used_already, info, plan),
             boards=[drawn(one) for one in plan.dashboards],
             new=len(new),

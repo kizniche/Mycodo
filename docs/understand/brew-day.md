@@ -13,6 +13,8 @@ It works with two kinds of breweries:
 
 Everything else is used if you have it: a pump for the water, a pump for the wort, a valve that leads the wort to the kettle, something that turns the cooling water on, level switches, and a buzzer or a lamp. What you don't have becomes your job. Without a level switch in the mash, for example, the program asks you to say when there's enough water in it. You can start with very little, and add a pump next year.
 
+If you buy only one level switch, make it the one that tells when the heater of the kettle is under water. The heater is kept off while it isn't, and that also helps when a hose comes off.
+
 With three vessels and no pump for the wort, nothing can heat the mash once it's in, so it's left to stand for its time and there's no mash out.
 
 ## Setting it up
@@ -45,10 +47,10 @@ This is what happens with three vessels. With one kettle, the steps that move li
 | Let it settle | Waits at least 5 minutes, and until the hot water is warm enough again | Nothing |
 | Mash | Pumps the wort in a circle and holds its temperature. Its time counts while the mash is where it should be | Nothing |
 | Mash out | The same, warmer | Be there at its end |
-| Sparge | Runs both pumps. Once the heater of the kettle is covered, it heats | Watch, and say when enough water went over the grain |
+| Sparge | Runs both pumps. Once the heater of the kettle is covered, it heats to 85 °C, so that little is left to do for the boil | Watch, and say when enough water went over the grain |
 | Drain the mash | Runs the pump until the kettle is full, or you say so | Watch |
-| Heat it to the boil | Heats with full power | Be there when it boils |
-| Foam | Goes down to the power for the boil | Watch the foam, and say when it has settled |
+| Heat it to the boil | Heats with full power, for 2 hours at most | Be there when it boils |
+| Foam | Goes down to the power for the boil, for an hour at most | Watch the foam, and say when it has settled |
 | Boil | Counts the time, and calls you for the hops | Add the hops |
 | Connect the cooling | Waits, with everything off | Connect it |
 | Cool it down | Runs the cooling water until it's cold enough | Nothing |
@@ -56,7 +58,7 @@ This is what happens with three vessels. With one kettle, the steps that move li
 
 If you asked for a hop stand, it comes after the boil: the wort is cooled to that temperature and held there for its time.
 
-Mycodo never begins to move anything from one vessel to another without you. The step before it always ends with something you have to confirm, even if the temperature was reached long ago. While liquid moves, there's also a longest time for the step. If a level switch never reports anything, the pump is turned off after that time, and you're asked what to do.
+Mycodo never begins to move anything from one vessel to another without you. Before the water goes to the mash, before the sparge, and before the kettle is emptied, there's something you have to confirm, even if the temperature was reached long ago. While liquid moves, there's also a longest time for the step. If a level switch never reports anything, the pump is turned off after that time, and you're asked what to do.
 
 ## When something goes differently
 
@@ -64,7 +66,8 @@ Mycodo never begins to move anything from one vessel to another without you. The
 - __The step isn't what you need.__ **Next step** and **Previous step** take you anywhere. **Set a value** changes a temperature for this step only, and [taking over](methods.md#taking-over-while-it-runs) explains the rest.
 - __The power goes out.__ After less than half an hour, it goes on by itself where it was, and a mash first has to be at its temperature again before its time counts. In a step you should watch, and after a longer time, everything stays off until you say that it goes on.
 - __The mash doesn't get to its temperature.__ It loses heat on the way, and how much depends on your hoses, your pump, and the weather. You're told after 45 minutes. Change "Hot water" with **Set a value** for now, and in the steps of the program for next time. If the mash gets too warm, do the opposite.
-- __It never boils.__ Water boils at 95 °C at an altitude of about 1,500 meters, and at less if your sensor shows too little. The step then waits for a temperature that won't come. Press **Next step** when you see it boil, and change the value in the program.
+- __It never boils.__ Water boils at 95 °C at an altitude of about 1,500 meters, and at less if your sensor shows too little. The step then waits for a temperature that won't come. Press **Next step** when you see it boil, and change the value in the program. You're told after an hour, and after 2 hours the heater is turned off and the program waits for you, so the kettle doesn't boil dry.
+- __Nobody comes.__ Nothing that heats with full power goes on forever. Heating to the boil and waiting for the foam both stop after their longest time, and turn the heater off. These times were chosen for about 30 liters and a heater of 3,500 watts. If yours is much stronger for the amount you brew, make them shorter in the steps of the program.
 
 ## Your own recipes
 

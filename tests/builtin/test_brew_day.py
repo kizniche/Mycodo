@@ -1,5 +1,6 @@
 """The Brew Day Blueprint: whatever somebody has, all of it can be added, and its steps are right for that."""
 
+import copy
 import itertools
 from datetime import UTC, datetime, timedelta
 
@@ -112,7 +113,8 @@ def test_what_isnt_there_is_asked_of_the_person(brewery):
     for text in (
         "Move the water to the mash",
         "Lead the wort from the mash to the kettle",
-        "Say when the heater of the kettle is covered",
+        "Lead hot water over the grain. Say when the heater of the kettle is covered",
+        "Lead more hot water over the grain. Say when it's enough",
         "Say when the wort is in the kettle",
     ):
         assert text in asked
@@ -180,7 +182,17 @@ class Simulated:
     TICK = 10.0
 
     def __init__(
-        self, program, *, one=False, boils=100.0, loses=0.0, late=60.0, cuts=(), broken=(), switches=(), by_hand=()
+        self,
+        program,
+        *,
+        one=False,
+        boils=100.0,
+        loses=0.0,
+        late=60.0,
+        cuts=(),
+        broken=(),
+        switches=(),
+        by_hand=(),
     ):
         """
         :param loses: how much colder the mash stays than the hot water that heats it
@@ -199,7 +211,10 @@ class Simulated:
         self.grain = False
         self.asked_at, self.did, self.stood = {}, [], []
         self.steps, self.held, self.boiled, self.most = [], [], 0.0, 0.0
-        self.dry, self.overflow = [], 0.0
+        # Nobody is there any more
+        self.dry, self.overflow, self.alone = [], 0.0, False
+        # The steps in which a pump had nothing to move, each time
+        self.pumped_dry = []
 
     def _measured(self):
         at = self.now.timestamp()
@@ -226,7 +241,9 @@ class Simulated:
         full = {
             "Say when enough water is in the mash": self.litres["mash"] >= 18,
             "Say when the heater of the kettle is covered": self.litres["kettle"] >= 6,
+            "Lead hot water over the grain. Say when the heater of the kettle is covered": self.litres["kettle"] >= 6,
             "Say when enough water went over the grain": self.litres["kettle"] >= 20,
+            "Lead more hot water over the grain. Say when it's enough": self.litres["kettle"] >= 20,
             "Say when the wort is in the kettle": self.litres["mash"] <= 5,
             "Say when the kettle is empty": self.litres["kettle"] <= 0,
             "Watch the foam until it has settled": self.heat["kettle"] >= self.boils - 0.1,
@@ -243,6 +260,8 @@ class Simulated:
             self.litres["kettle"] = 30.0
         elif text.startswith("Move the water"):
             self._moves("hot", "mash", 18)
+        elif text.startswith("Fill the mash"):
+            self.litres["mash"] = 10.0
         elif text.startswith("Lead the wort from"):
             self.hose = "kettle"
         elif text.startswith("Add the grain"):
@@ -260,20 +279,28 @@ class Simulated:
             self.overflow = max(self.overflow, self.litres["kettle"])
         self.litres[source] -= litres
 
-    def _physics(self, given, heated):
+    def _physics(self, given, heated, asked=""):
         for vessel, percent in heated.items():
             if percent and self.litres[vessel] < 5:
                 self.dry.append((self.steps[-1], vessel))
             if self.litres[vessel] > 0:
                 watts = percent / 100 * 3500 - 4 * (self.heat[vessel] - 20)
                 self.heat[vessel] += watts * self.TICK / (4186 * self.litres[vessel])
-                self.heat[vessel] = min(self.heat[vessel], self.boils)
+                if self.heat[vessel] >= self.boils:
+                    self.heat[vessel] = self.boils
+                    self.litres[vessel] -= max(0.0, watts) * self.TICK / 2.26e6
         if heated["kettle"] and self.heat["kettle"] >= self.boils - 0.1:
             self.boiled += self.TICK
         pumped = 4 * self.TICK / 60
-        by_hand = {one for one in self.by_hand if self.steps[-1].startswith(("Sparge", "Drain"))} - {
-            "water_pump" if self.steps[-1].startswith("Drain") else ""
-        }
+        by_hand = {one for one in self.by_hand if self.steps[-1].startswith(("Sparge", "Drain")) and not self.alone}
+        if "ot water over the grain" not in asked:
+            # Nobody does what isn't asked for
+            by_hand.discard("water_pump")
+        if given.get("water_pump") and not self.litres["hot"]:
+            self.pumped_dry.append(self.steps[-1])
+        from_kettle = self.one or self.steps[-1] == "Empty the kettle"
+        if given.get("wort_pump") and not self.litres["kettle" if from_kettle else "mash"]:
+            self.pumped_dry.append(self.steps[-1])
         if given.get("water_pump") or "water_pump" in by_hand:
             self._moves("hot", "mash", pumped)
         if (given.get("wort_pump") or "wort_pump" in by_hand) and not self.one:
@@ -283,11 +310,11 @@ class Simulated:
                 self.heat["mash"] += (self.heat["hot"] - self.loses - self.heat["mash"]) * self.TICK / 300
         if given.get("wort_pump") and self.steps[-1] == "Empty the kettle":
             self._moves("kettle", None, pumped)
-        if given.get("cooling") or ("cooling" in self.by_hand and self.steps[-1].startswith("Cool")):
+        if given.get("cooling") or ("cooling" in self.by_hand and self.steps[-1].startswith("Cool") and not self.alone):
             self.heat["kettle"] += (12 - self.heat["kettle"]) * self.TICK / 600
 
-    def run(self, hours=14):
-        """Until it's finished or the time is over. Returns whether it's finished."""
+    def run(self, hours=14, to=""):
+        """Until it's finished, comes to this step, or the time is over. Returns whether it's finished."""
         end, entered = self.now + timedelta(hours=hours), self.now
         while self.now < end:
             self.now += timedelta(seconds=self.TICK)
@@ -299,6 +326,8 @@ class Simulated:
             if not self.steps or self.steps[-1] != step.name:
                 self.steps.append(step.name)
                 entered = self.now
+                if step.name == to:
+                    return False
             if step.name in self.cuts and (self.now - entered).total_seconds() >= 60:
                 # Off for two hours: it stands until somebody says that it goes on
                 self.cuts.remove(step.name)
@@ -307,8 +336,13 @@ class Simulated:
                 found = calc.place(self.program, self.record, self.now)
             answer = calc.value(self.program, self.now, place=found)
             given, own = dict(answer.others), answer.value
+            if self.alone and own is None and not any(given.values()) and not step.length:
+                # Everything is off until somebody comes
+                return False
             if found.cut:
                 assert own is None and not any(given.values()), step.name
+                if self.alone:
+                    return False
                 key = ("stands", step.name)
                 if (self.now.timestamp() - self.asked_at.setdefault(key, self.now.timestamp())) >= self.late:
                     self.stood.append((step.name, found.too_long))
@@ -323,6 +357,10 @@ class Simulated:
                     at = self.asked_at.setdefault((step.id, task.task), self.now.timestamp())
                     by = next(one.by for one in step.tasks if one.id == task.task)
                     sensor = by is not None
+                    if sensor and not self.alone and task.text.startswith("Move the water"):
+                        self._does(task.text)
+                    if self.alone:
+                        continue
                     if not sensor and self.now.timestamp() - at >= self.late and self._does(task.text):
                         self.did.append((step.name, task.text))
                         self.record = calc.done(self.program, self.record, task.task, self.now).record
@@ -334,7 +372,7 @@ class Simulated:
             for vessel, switch in (("hot", "hot_covered"), ("kettle", "covered")):
                 if switch in self.switches and self.litres[vessel] < 6:
                     heated[vessel] = 0.0
-            self._physics(given, heated)
+            self._physics(given, heated, " ".join(one.text for one in found.to_do))
             mash = self.heat["kettle" if self.one else "mash"]
             if step.name == "Mash" and (found.reached or step.counts.value != "near"):
                 self.held.append(mash)
@@ -362,6 +400,8 @@ ONE_KETTLE = ("wort_pump", "cooling", "covered")
 def went_well(brewery, mash=66.0):
     """Nothing was heated dry, the mash was held and not burnt, and it boiled for as long as it should."""
     assert brewery.dry == [] and brewery.most < 80
+    # Until somebody has said that the kettle is empty
+    assert set(brewery.pumped_dry) <= {"Empty the kettle"} and len(brewery.pumped_dry) <= 1
     assert brewery.boiled >= 3600
     assert len(brewery.held) * brewery.TICK >= 3590
     if "wort_pump" in brewery.by_hand and not brewery.one:
@@ -419,12 +459,34 @@ def test_a_mash_that_stays_colder_than_it_should(simulated):
     went_well(day)
 
 
-def test_water_that_boils_sooner_than_was_said(simulated):
-    """High up it never gets to 96 degrees: it goes on heating until somebody changes that or goes on."""
-    day = simulated("three", EVERYTHING, boils=94.0)
-    assert day.run(hours=10) is False and day.steps[-1] == "Heat it to the boil"
-    day = simulated("three", EVERYTHING, boils=94.0, answers={"boils": 92})
+@pytest.mark.parametrize("vessels", ["three", "one"])
+def test_water_that_boils_sooner_than_was_said(simulated, vessels):
+    """High up it never gets to 96 degrees: it heats until somebody changes that or goes on, and stops after a while."""
+    has = EVERYTHING if vessels == "three" else ONE_KETTLE
+    day = simulated(vessels, has, boils=94.0)
+    day.run(to="Heat it to the boil")
+    day.alone = True
+    assert day.run() is False and day.steps[-1] == "Heat it to the boil"
+    assert day.litres["kettle"] > 15
+    day = simulated(vessels, has, boils=94.0, answers={"boils": 92})
     assert day.run()
+
+
+@pytest.mark.parametrize(
+    ("vessels", "has"),
+    [("three", ()), ("three", ("mash_full",)), ("three", PUMPS), ("three", EVERYTHING), ("one", ()), ("one", PUMPS)],
+    ids=["three by hand", "three and a switch", "three and pumps", "three and everything", "one", "one and pumps"],
+)
+def test_nobody_comes_any_more(simulated, vessels, has):
+    """Whatever step it's in by then, no heater ends up out of the water, and nothing runs over if there's a switch."""
+    has = [one for one in has if vessels == "three" or one in ONE_KETTLE]
+    day = simulated(vessels, has)
+    for step in day.program.steps:
+        assert day.run(to=step.name) is False and day.steps[-1] == step.name
+        left = copy.deepcopy(day)
+        left.alone = True
+        left.run(hours=9)
+        assert left.dry == [] and (left.overflow < 29 or "kettle_full" not in has), (step.name, left.steps, left.litres)
 
 
 @pytest.mark.parametrize("has", [(), EVERYTHING], ids=["by hand", "everything"])
@@ -438,12 +500,14 @@ def test_the_power_is_cut_in_every_step(simulated, has):
 
 
 @pytest.mark.parametrize("vessels", ["three", "one"])
-@pytest.mark.parametrize("has", [(), EVERYTHING], ids=["by hand", "everything"])
+@pytest.mark.parametrize(
+    "has", [(), ("wort_pump", "valve"), ("water_pump",), EVERYTHING], ids=["by hand", "wort", "water", "everything"]
+)
 def test_the_trial_with_water(simulated, vessels, has):
     """It runs everything there is, heats nothing dry, and doesn't take long."""
     day = simulated(vessels, [one for one in has if vessels == "three" or one in ONE_KETTLE], which="trial")
     began = day.now
     assert day.run(), (day.steps, day.heat)
-    assert day.dry == [] and day.stood == [] and (day.now - began) < timedelta(hours=1)
-    assert ("Water pump" in day.steps) is (vessels == "three" and bool(has))
+    assert day.dry == [] and day.pumped_dry == [] and day.stood == [] and (day.now - began) < timedelta(hours=1)
+    assert ("Water pump" in day.steps) is (vessels == "three" and "water_pump" in has)
     assert day.steps[-1] == "Taking over"

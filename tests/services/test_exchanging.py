@@ -119,7 +119,9 @@ def test_what_an_output_is_called_goes_along_when_its_connected_the_other_way_ar
     spare = setups.there(info)["spare"].channels[1].id
     heat, air, _ = (one.id for one in board.channels)
     devices.update_channel(heat, settings={"interlocks": [{"channel": spare, "wait": 3}]})
-    setups.exchange(info.id, "heater", "fan", connected=True)
+    _, changed = setups.exchange(info.id, "heater", "fan", connected=True)
+    # The Output as well: its limits are others now
+    assert changed[0] == board.id and len(changed) == 4
     channels = devices.get(board.id).channels
     assert [(one.name, one.settings["max_on"]) for one in channels[:2]] == [("Air", 0), ("Heat", 60)]
     (lock,) = devices.interlocks()
@@ -169,6 +171,39 @@ def test_outputs_of_another_type_arent_exchanged(make, devices):
     with pytest.raises(ServiceError, match="They can't be exchanged. Heater: This has to be a channel of the type"):
         setups.exchange(info.id, "heater", "fan")
     assert setups.equipment(setups.get(info.id)) == before
+
+
+def test_the_limits_of_another_type_arent_taken_over(make, devices):
+    """Both questions take either type, as those for a heater do."""
+    either = {"type": "channel", "types": ["on_off", "pwm"]}
+    first, *others = CLIMATE["questions"]
+    questions = [one | either if one["id"] == "heater" else one for one in (first, *others)]
+    setups = make(TWO | {"questions": [*questions, {"id": "fan", "label": "Fan", **either}]})
+    board = devices.add("output", "test_relays", name="Board")
+    devices.update_channel(board.channels[0].id, settings={"max_on": 60, "after_max_on": 30})
+    started = setups.begin("climate")
+    answers = {"warm": NEW_PROBE, "heater": switched(board, 0), "fan": switched(board, 2)}
+    setups.answer(started.id, answers=answers, devices={"warm": CITY, "blow": {"take": "leave_out"}})
+    info = setups.add(started.id)
+    with pytest.raises(ServiceError, match="Connect them the other way around instead"):
+        setups.exchange(info.id, "heater", "fan", connected=True)
+    assert devices.get(board.id).channels[0].settings["max_on"] == 60
+
+
+def test_the_same_output_for_two_questions_is_named(make, devices):
+    setups, board = make(TWO), devices.add("output", "test_relays", name="Board")
+    started = setups.begin("climate")
+    for heater, fan, labels in (
+        (switched(board, 0), switched(board, 0), [["Heater", "Fan"]]),
+        (switched(board, 0), switched(board, 1), []),
+        ({"new": "test_relays", "channel": 0}, {"with": "heater", "channel": 1}, []),
+        ({"new": "test_relays", "channel": 0}, {"new": "test_relays", "channel": 0}, []),
+    ):
+        # One after the other: a channel of a new one can only be chosen once that's there to choose
+        setups.answer(started.id, answers={"warm": NEW_PROBE, "heater": heater}, devices={"warm": CITY})
+        setups.answer(started.id, answers={"fan": fan})
+        plan = setups.look(started.id)
+        assert (setups.chosen_twice(plan), plan.problems) == (labels, {})
 
 
 @pytest.mark.parametrize(

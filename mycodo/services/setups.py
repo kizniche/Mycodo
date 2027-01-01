@@ -388,6 +388,17 @@ class SetupService:
                 found.append((called, names))
         return found
 
+    @staticmethod
+    def chosen_twice(plan: Plan) -> list[list[str]]:
+        """What's asked for, where the same output was chosen for more than one of them. One that's yet to be added
+        can't be."""
+        found: dict[str, list[str]] = {}
+        for question in plan.questions:
+            chosen = plan.answers.get(str(question["id"]))
+            if question["type"] == "channel" and isinstance(chosen, Mapping) and set(chosen) == {"channel"}:
+                found.setdefault(str(chosen["channel"]), []).append(str(question.get("label", question["id"])))
+        return [labels for labels in found.values() if len(labels) > 1]
+
     # Answering
 
     def begin(self, blueprint_id: str) -> SetupInfo:
@@ -483,6 +494,11 @@ class SetupService:
             first, second = self._output(info, one), self._output(info, other)
             if first.value == second.value:
                 raise ServiceError("Both are the same output")
+            if connected and len({self._type_of(held) for held in (first, second)}) > 1:
+                raise ServiceError(
+                    "One of them has a duty cycle and the other is only on or off, so the limits of one don't fit the "
+                    "other. Connect them the other way around instead"
+                )
             for held, chosen in ((first, second.value), (second, first.value)):
                 if wrong := self._cant_be(Swap(held), chosen):
                     raise ServiceError(f"They can't be exchanged. {held.question.get('label', one)}: {wrong}")
@@ -497,9 +513,17 @@ class SetupService:
                 row = self._row(session, setup_id)
                 row.answers = {**row.answers, "answers": _with(_known(info), places)}
                 self._rename_pieces(row, first, second)
-            return self.get(setup_id), list(dict.fromkeys(use.owner_id for use in uses if use.owner_kind == "device"))
+            # The Outputs first, whose limits count as soon as they're loaded again
+            changed = [held.device.id for held in (first, second) if connected and held.device is not None]
+            changed += [use.owner_id for use in uses if use.owner_kind == "device"]
+            return self.get(setup_id), list(dict.fromkeys(changed))
 
         return self._devices.together(do)
+
+    @staticmethod
+    def _type_of(held: Held) -> str:
+        channels = held.device.channels if held.device is not None else []
+        return next((one.type for one in channels if one.id == held.value["channel"]), "")
 
     def _output(self, info: SetupInfo, question: str) -> Held:
         held = next((one for one in self.equipment(info) if one.question["id"] == question), None)

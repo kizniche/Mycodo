@@ -173,6 +173,13 @@
   </svg>
 </section>
 {% endfor %}
+{% if chosen_twice %}
+<section class="card">
+  <h2>{{ _("Chosen more than once") }}</h2>
+  <p>{{ _("You chose the same output for these. It's on while any of them wants it, so go back if that isn't what you meant.") }}</p>
+  <ul>{% for labels in chosen_twice %}<li>{{ labels|join(", ") }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% if used_already %}
 <section class="card">
   <h2>{{ _("Outputs that are in use") }}</h2>

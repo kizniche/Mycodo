@@ -42,7 +42,7 @@ If a device needs a setting that only you know, the page names it. You can also 
 
 Then it's all or nothing: either everything on the page is added, or nothing is and you're told what's in the way. You can leave at any point and come back. A setup you haven't finished is listed at the top of **Blueprints**, where **Go on** takes you back to it and **Discard** forgets it.
 
-If a Blueprint adds a [program](methods.md), its steps are on this page as well, under **Its steps**. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it.
+If a Blueprint adds a [program](methods.md), its steps are on this page as well, under **Its steps**. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it. It also tells you if you chose the same output for more than one thing.
 
 ## Trying the outputs
 
