@@ -5,7 +5,99 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://kizniche.github.io/Mycodo/9/words/</loc>
+         <loc>https://kizniche.github.io/Mycodo/9/glossary/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/notifications/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/blueprints/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/blueprints/all-grain-brewing/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/blueprints/keep-temperature/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/blueprints/system-measurements/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/blueprints/writing/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/dashboards/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/dashboards/widgets/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/develop/modules/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/functions/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/functions/actions/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/functions/holding/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/functions/rules/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/inputs/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/inputs/measurements/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/programs/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/running/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/schedules/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/to-do/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/methods/waiting/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/outputs/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/outputs/control/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -26,10 +118,6 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/units/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/reference/actions/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -58,10 +146,6 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/actions/wait/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/reference/functions/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -94,10 +178,6 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/functions/timer/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -150,10 +230,6 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/ttn_storage/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/reference/outputs/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
@@ -217,63 +293,19 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/all-grain-brewing/</loc>
+         <loc>https://kizniche.github.io/Mycodo/9/start/parts/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/blueprint-file/</loc>
+         <loc>https://kizniche.github.io/Mycodo/9/system/running/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/blueprints/</loc>
+         <loc>https://kizniche.github.io/Mycodo/9/system/statistics/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/dashboards/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/holding/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/measurements/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/methods/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/modules/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/notifications/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/outputs/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/parts/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/rules/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/running/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/statistics/</loc>
-         <lastmod>2027-01-01</lastmod>
-    </url>
-    <url>
-         <loc>https://kizniche.github.io/Mycodo/9/understand/updating/</loc>
+         <loc>https://kizniche.github.io/Mycodo/9/system/updating/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
 </urlset>
