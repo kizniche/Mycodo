@@ -30,7 +30,7 @@ A system that's left alone for weeks will eventually meet a sensor that stops re
 
 ## New since Mycodo 8
 
-Mycodo 9 is a new version from the foundation up. Mycodo 8 had grown for more than ten years, and its biggest problems, such as upgrades that failed partway, poor support for the Raspberry Pi 5, and modules that got in each other's way, couldn't be fixed without breaking what was built on them. That's also why the two aren't compatible: Mycodo 9 stores its settings differently and its modules are written differently, so it's installed and set up from the beginning.
+Mycodo 9 is a new version from the foundation up. Mycodo had grown for more than ten years, and its biggest problems, such as upgrades that failed partway, poor support for the Raspberry Pi 5, and modules that got in each other's way, couldn't be fixed without breaking what was built on them. That's also why the two aren't compatible: Mycodo 9 stores its settings differently and its modules are written differently, so it's installed and set up from the beginning.
 
 What you gain:
 

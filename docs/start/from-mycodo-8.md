@@ -4,7 +4,7 @@ If you've used Mycodo 8, much of Mycodo 9 will look familiar. There are still In
 
 ## Why there's a new version
 
-Mycodo 8 grew for more than ten years, and more and more of the work went into keeping it running instead of improving it. The same problems kept coming back:
+Mycodo had grown for more than ten years, and more and more of the work went into keeping it running instead of improving it. The same problems kept coming back:
 
 - Upgrades could fail partway, for instance when a download was interrupted, and putting things right took work by hand.
 - Several of the libraries it needed for GPIO pins don't work on the Raspberry Pi 5.
@@ -18,11 +18,14 @@ These are all in the foundation, where they couldn't be fixed one at a time with
 
 - __Settings are stored differently.__ Mycodo 8 has separate tables in its database for Inputs, Outputs, PIDs, Conditionals, and Triggers. In Mycodo 9, all of these are devices that are stored in the same way, and each setting is checked against what its module allows. Mycodo 9 can't read the database of Mycodo 8.
 - __Modules are written differently.__ In Mycodo 8, a module is loaded into the program itself and can reach everything in it. In Mycodo 9, a module [describes what it needs](../develop/modules.md) and is given that. The file of a custom module for Mycodo 8 won't load, and has to be adapted.
-- __It's installed differently.__ Mycodo 9 uses other directories, and runs as a user of its own who isn't root. The upgrade page of Mycodo 8 doesn't lead to it, and it has to be [installed](install.md).
+- __It's installed differently.__ Mycodo 9 uses other directories, and runs as a user of its own who isn't root. The upgrade page of Mycodo 8 can't install it, so you [install it yourself](install.md).
 - __It needs a 64-bit system and InfluxDB 2.__ Mycodo 8 also runs on 32-bit systems, and with InfluxDB 1.
 - __The API is a different one.__ A script that uses the API of Mycodo 8 has to be changed to use [the new one](../reference/api.md).
 
-There's no import for the configuration or the measurements of Mycodo 8, and it hasn't been decided whether there will be one. Nothing is taken away from you, either: Mycodo 9 can be installed beside Mycodo 8 and doesn't change it, so you can move one part at a time, and go on using Mycodo 8 for the rest. Only a GPIO pin can't be used by both at the same time.
+There's no import for the configuration or the measurements of Mycodo 8, and it hasn't been decided whether there will be one. You can install Mycodo 9 beside Mycodo 8, though, and move one part at a time while Mycodo 8 takes care of the rest. Two things are important:
+
+- __Mycodo 8 has to use InfluxDB 2.__ The two versions of InfluxDB can't be installed on one computer, so installing InfluxDB 2 would remove the InfluxDB 1 that Mycodo 8 stores its measurements in. [How to find out which one you have](install.md#beside-mycodo-8).
+- __Don't let both use the same pin, sensor, or output.__ They don't know about each other. A sensor that's read by both can return wrong values, and a plug that's switched by both does what it was told last.
 
 ## What's new
 
@@ -46,12 +49,14 @@ There's no import for the configuration or the measurements of Mycodo 8, and it 
 | Trigger: Edge, Output (On/Off and PWM) | A [Rule](../functions/rules.md), with Actions for when it begins and when it ends |
 | Trigger: Timer (Daily Time Point), Sunrise/Sunset | [At Set Times](../reference/functions/at_time.md) |
 | Trigger: Timer (Duration, Daily Time Span) | [Timer](../reference/functions/timer.md) |
-| Trigger: Run PWM Method | [Follow](../reference/functions/follow.md), with a schedule |
+| Trigger: Run PWM Method | [Follow](../reference/functions/follow.md), with a schedule, or with a program that Run a Program carries out |
 | Execute Actions | [Run Actions](../reference/functions/run_actions.md) |
 | Method: Daily (Time-Based) | A [schedule](../methods/schedules.md), which can also repeat every week, month, or year |
 | Method: Duration, Time/Date | A [program](../methods/programs.md), carried out by [Run a Program](../reference/functions/run_program.md), which can start on a date |
+| Method: Daily (Sine Wave), Daily (Bezier Curve) | A [schedule](../methods/schedules.md#a-curve-instead-of-points), whose value goes by a wave or a curve |
 | Method Cascade | [Combining methods](../methods/index.md#combining-methods) |
 | Startup State | The [Default state](../outputs/control.md) of an output, which also applies later on, whenever nothing controls it |
+| Shutdown State | __When Mycodo stops__, in the settings of an output |
 | `mycodo-commands` | [`mycodo-admin`](../reference/mycodo-admin.md) |
 
 ## What isn't there yet
@@ -61,15 +66,16 @@ This is the part to read before you install it, because something you rely on ma
 - __Most sensors.__ Mycodo 8 supports well over a hundred, and Mycodo 9 has only just begun. These are [all of its Inputs](../inputs/index.md) so far. A sensor that publishes its values by MQTT already works.
 - __Most Outputs__, including stepper motors, peristaltic pumps that dose a volume, and relay boards and port expanders on the I²C bus. These are [all of its Outputs](../outputs/index.md).
 - __Python code__ that you enter on a page, in a Conditional, an Input, an Output, or a widget. For now, it has to be [a module](../develop/modules.md). Widgets of your own aren't possible yet.
+- __Shell commands__, as an Input, an Output, or an Action.
+- __Most Actions__, such as calling a webhook, publishing by MQTT, sending a photo by email, and restarting the computer. These are [the ones there are](../functions/actions.md).
 - __Many Functions__, such as PID Autotune, the regulation of pH and electrical conductivity, and those that calculate with several measurements.
-- __Daily methods in the form of a sine wave or a Bézier curve.__
 - __Cameras, notes, and displays__ that are connected to the computer.
 - __Backup and restore.__ The settings are copied before an update, but you can't make a backup yourself on a page, or restore one on another computer.
 - __Exporting measurements__ as a file.
 - __More than one user.__
 - __Languages other than English.__
 
-Energy usage was left out on purpose. It was calculated from the current you'd entered for each output, not measured, and was only as good as that estimate.
+Energy usage was left out on purpose. For most people it was an estimate, calculated from the current they'd entered for each output. Measuring it took a sensor that few have.
 
 Until there's a release, anything can still change, and a configuration may have to be made again after an update. If you find something missing that you can't do without, say so in the [discussion about Mycodo 9](https://github.com/kizniche/Mycodo/discussions/1550). It helps to decide what's built next.
 
