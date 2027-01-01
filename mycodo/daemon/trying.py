@@ -11,6 +11,7 @@ from mycodo.daemon.context import SavedState
 from mycodo.daemon.runner import ERROR, InputRunner, reason
 from mycodo.measurements import MeasurementWriter, Point
 from mycodo.registry import LoadedModule
+from mycodo.registry.options import shown_options
 from mycodo.services import DeviceInfo
 
 # Seconds one waits for its turn, a try can take in all, and one that listens is given for a first value. With the
@@ -81,8 +82,10 @@ def same_hardware(module: LoadedModule, device: DeviceInfo, of: LoadedModule, ot
 
 def _hardware(module: LoadedModule, device: DeviceInfo) -> set[tuple[str, str]]:
     found = set()
+    # One that's connected in another way still has the address of the way that wasn't selected
+    shown = shown_options(module.options, device.options)
     for option in module.options:
-        value = device.options.get(option["id"])
+        value = device.options.get(option["id"]) if option["id"] in shown else None
         if option["type"] in _HARDWARE and isinstance(value, Mapping):
             # Not a bus's place, nor a port's speed: it's the same piece of hardware
             names = {"i2c": ("bus", "address"), "uart": ("device",), "bluetooth": ("address",)}

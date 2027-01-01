@@ -10,7 +10,7 @@ MODULE: InputModule = {
     "manufacturer": "Atlas Scientific",
     "description": "The pH of water, from a probe on an EZO pH board.",
     "guide": [
-        "The board comes set to serial (UART), and lights up green then. It has to be switched to I2C first, when it "
+        _atlas.GUIDE,
         "lights up blue: the datasheet says how.",
         "To calibrate the probe, clear the old calibration, and set the temperature of the solutions if it's far from "
         "25 °C. Then put the probe in the solution of the mid point, wait until the pH stays the same, and press "
@@ -21,11 +21,11 @@ MODULE: InputModule = {
         "datasheet": "https://files.atlas-scientific.com/pH_EZO_Datasheet.pdf",
         "manufacturer": "https://www.atlas-scientific.com/ph/",
     },
-    "interfaces": ["i2c"],
+    "interfaces": _atlas.INTERFACES,
     "period": 15,
     "measurements": [{"channel": 0, "kind": "ion_concentration", "unit": "ph", "range": [0, 14]}],
     "options": [
-        _atlas.address("0x63"),
+        *_atlas.connection("0x63"),
         *_atlas.COMPENSATION,
     ],
     "commands": [

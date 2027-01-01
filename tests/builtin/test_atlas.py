@@ -1,8 +1,11 @@
 """Atlas Scientific's boards, with the questions and answers of their datasheets."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from mycodo.builtin.inputs import _atlas, atlas_ec, atlas_ph, atlas_pt1000
+from mycodo.daemon.trying import same_hardware
 from mycodo.module import ModuleError, NoAnswer, SetupError
 from mycodo.module.testing import FakeContext, create
 
@@ -182,3 +185,58 @@ def test_the_pt1000():
     board.replies = [says(), says("?Cal,1"), says(), says("?Cal,0")]
     assert module.calibrate_temp(99.5) == "Calibrated" and module.calibrate_temp_clear() == "Not calibrated"
     assert board.written[-4:] == [b"Cal,99.50", b"Cal,?", b"Cal,clear", b"Cal,?"]
+
+
+def over_serial(module):
+    """A board on the serial port of a USB adapter."""
+    context = FakeContext(measurements={0: None})
+    port = context.bus.port("/dev/ttyUSB0")
+    options = {"connection": "uart", "uart": {"device": "/dev/ttyUSB0"}}
+    return port, create(module, options, context)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Time that only goes on by what's waited for: half a second with each look at it."""
+    now = iter(range(100_000))
+    monkeypatch.setattr(_atlas.time, "monotonic", lambda: float(next(now)) / 2)
+
+
+def test_a_board_over_serial(clock):
+    port, module = over_serial(atlas_ph.AtlasPH)
+    # Woken by the first command, which it doesn't carry out. It still measures by itself then
+    port.replies = [b"*WA\r", *[b""] * 5, b"7.001\r", b"*OK\r", b"*OK\r", b"?i,pH,1.98\r", b"*OK\r"]
+    module.setup()
+    assert port.baud == 9600
+    assert port.written == [b"C,0\r", b"C,0\r", b"*OK,1\r", b"i\r"] and port.cleared == 4
+    port.replies = [b"9.560\r", b"*OK\r"]
+    assert module.measure() == {0: 9.56} and port.written[-1] == b"R\r"
+    port.replies = [b"*ER\r"]
+    with pytest.raises(ModuleError, match="doesn't take the command R"):
+        module.measure()
+    port.replies = []
+    with pytest.raises(ModuleError, match="gave no answer to R. Check the port"):
+        module.measure()
+
+
+def test_a_calibration_over_serial(clock):
+    port, module = over_serial(atlas_ph.AtlasPH)
+    port.replies = [b"*OK\r"] * 3 + [b"?i,pH,1.98\r", b"*OK\r"]
+    module.setup()
+    port.replies = [b"59 6F\r", b"*OK\r", b"6F 6C\r", b"*OK\r", b"*DONE\r"]
+    assert module.calibration_export() == "59 6F,6F 6C"
+    # Switched to I2C: it restarts, and nothing is waited for
+    assert "Select I2C" in module.set_i2c_address("0x64")
+    assert port.written[-1] == b"I2C,100\r"
+
+
+def test_two_boards_on_usb_dont_share_an_i2c_address():
+    module = SimpleNamespace(options=atlas_ph.MODULE["options"])
+
+    def device(connection, port):
+        i2c = {"bus": 1, "address": "0x63"}
+        return SimpleNamespace(options={"connection": connection, "i2c": i2c, "uart": {"device": port, "baud": 9600}})
+
+    first, second = device("uart", "/dev/ttyUSB0"), device("uart", "/dev/ttyUSB1")
+    assert not same_hardware(module, first, module, second) and same_hardware(module, first, module, first)
+    assert same_hardware(module, device("i2c", "/dev/ttyUSB0"), module, device("i2c", "/dev/ttyUSB1"))

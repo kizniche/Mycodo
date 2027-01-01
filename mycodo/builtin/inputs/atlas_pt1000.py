@@ -10,7 +10,7 @@ MODULE: InputModule = {
     "manufacturer": "Atlas Scientific",
     "description": "Temperature, from a PT1000 or PT100 probe on an EZO RTD board.",
     "guide": [
-        "The board comes set to serial (UART), and has to be switched to I2C first: the datasheet says how.",
+        _atlas.GUIDE,
         "It measures well without a calibration. If you do calibrate it, boiling water is an easy reference, but it "
         "only boils at 100 °C at sea level: about 1 °C less for every 300 m above it.",
     ],
@@ -18,10 +18,10 @@ MODULE: InputModule = {
         "datasheet": "https://files.atlas-scientific.com/EZO_RTD_Datasheet.pdf",
         "manufacturer": "https://www.atlas-scientific.com/temperature/",
     },
-    "interfaces": ["i2c"],
+    "interfaces": _atlas.INTERFACES,
     "period": 15,
     "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "range": [-126, 1254]}],
-    "options": [_atlas.address("0x66")],
+    "options": [*_atlas.connection("0x66")],
     "commands": [
         {
             "id": "calibrate_temp",

@@ -60,6 +60,7 @@ MODULE = {
         {"id": "measure", "type": "text", "label": "Measure", "default": "said = {0: 212.0, 1: 55.0}"},
         {"id": "teardown", "type": "text", "label": "Teardown"},
         {"id": "i2c", "type": "i2c", "label": "I2C"},
+        {"id": "uart", "type": "uart", "label": "Serial port"},
         {"id": "pin", "type": "gpio_pin", "label": "Pin"},
     ],
     "commands": [{"id": "do", "label": "Do", "fields": [{"id": "code", "type": "text", "label": "Code"}]}],
@@ -566,6 +567,41 @@ async def test_the_bus_and_the_pins_it_had_are_free_when_its_process_ends(daemon
     with pytest.raises(ModuleError, match="with 1"):
         await do(daemon, device, "os._exit(1)")
     assert await taking and await do(daemon, other, "said = self.bus.input_pin(edges=True).edges(0.01)") == "[]"
+
+
+async def test_a_serial_port_is_one_devices_until_its_process_ends(daemon, add):
+    far, near = os.openpty()
+    uart = {"device": os.ttyname(near), "baud": 9600}
+    device, other = await add(uart=uart, setup="self.port = self.bus.uart()"), await add(uart=uart)
+    await do(daemon, device, "self.port.write(b'R')")
+    assert os.read(far, 10) == b"R"
+    os.write(far, b"21.5\r")
+    assert await do(daemon, device, "said = self.port.read_until(b'\\r')") == "b'21.5\\r'"
+    with pytest.raises(ModuleError, match="Another device of Mycodo's"):
+        await do(daemon, other, "self.bus.uart()")
+    for wrong in ("'x'", "True", "-1", "10**6"):
+        with pytest.raises(Exception, match="A serial port can't do that"):
+            await do(daemon, device, f"self.port._guest.ask('uart', self.port._number, 'read', {wrong}, 1)")
+    with pytest.raises(Exception, match="with an option of type uart"):
+        await do(daemon, device, "from types import SimpleNamespace as S; self.bus.uart(S(device='/etc/x', baud=1))")
+    # A wait doesn't keep the port once its process is gone
+    pid = int(await do(daemon, device, "said = os.getpid()"))
+    waiting = asyncio.create_task(do(daemon, device, "self.port.read(1, 30)"))
+    await asyncio.sleep(0.3)
+    os.kill(pid, signal.SIGKILL)
+    with pytest.raises(ModuleError):
+        await waiting
+
+    async def takes_it() -> bool:
+        with contextlib.suppress(ModuleError):
+            return await do(daemon, other, "said = self.bus.uart().baud") == "9600"
+        return False
+
+    async with asyncio.timeout(5):
+        while not await takes_it():
+            await asyncio.sleep(0.1)
+    os.close(far)
+    os.close(near)
 
 
 async def test_a_bus_that_is_held_too_long_is_taken_from_it(daemon, add, monkeypatch):

@@ -18,7 +18,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, NoReturn
 
 from mycodo.module import About, Answer, Change, ModuleError, Reading, SetupError
-from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp
+from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp, UartError
 from mycodo.module.values import Values
 from mycodo.text import sound
 
@@ -37,6 +37,7 @@ _ERRORS: dict[str, type[Exception]] = {
         SetupError,
         I2CError,
         NoAnswer,
+        UartError,
         PinError,
         NoSuchPin,
         PinInUse,

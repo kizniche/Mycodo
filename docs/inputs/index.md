@@ -29,4 +29,14 @@ The Inputs for the DS18B20, the SHT3x, the SCD4x, the ADS1115 and the boards of 
 
 If your sensor isn't among them, it takes a [module](../develop/modules.md), which is a file that describes how the sensor is read.
 
+## A sensor on a serial port or USB
+
+Some sensors send text or bytes over two wires, TX and RX, instead of using a bus. That's a serial port, also called a UART. A Raspberry Pi has one on its pins, and an adapter with an FTDI chip or a similar one adds more over USB.
+
+1. To use the port on the Raspberry Pi's pins, run `sudo raspi-config`, and go to "Interface Options", "Serial Port". Answer no to the login shell, yes to the serial port hardware, and restart the Raspberry Pi. If the login shell is left on, the system uses the port itself. A USB adapter needs none of this.
+2. Connect the sensor's TX to RX, and its RX to TX.
+3. In the Input's settings, click the field of the port to see the ports there are. `/dev/serial0` is the one on the pins. For USB, use a name that begins with `/dev/serial/by-id/`: it belongs to that adapter, while `/dev/ttyUSB0` can become another one when several are plugged in.
+
+Only one device can use a port at a time. If an adapter is unplugged, the Input shows an error, and goes on when it's back.
+
 --8<-- "inputs.md"

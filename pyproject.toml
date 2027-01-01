@@ -28,6 +28,7 @@ dependencies = [
     "jinja2>=3.1",
     "jmespath>=1.1",
     "pydantic>=2.12",
+    "pyserial>=3.5",
     "python-kasa>=0.13",
     "python-multipart>=0.0.18",
     "smbus2>=0.5",
@@ -86,7 +87,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # Without types of its own
-module = ["jmespath", "jmespath.*"]
+module = ["jmespath", "jmespath.*", "serial", "serial.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

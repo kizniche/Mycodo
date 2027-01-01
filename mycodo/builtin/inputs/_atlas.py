@@ -1,4 +1,4 @@
-"""What Atlas Scientific's EZO boards have in common: they're sent text and answer with text, over I2C."""
+"""What Atlas Scientific's EZO boards have in common: they're sent text and answer with text, over I2C or serial."""
 
 import contextlib
 import time
@@ -11,8 +11,19 @@ DONE, WRONG, WORKING, NOTHING = 1, 2, 254, 255
 # Seconds a board needs for a command. These take longer than the others
 TAKES, TAKES_LONGER = 0.3, {"R": 0.9, "CAL": 0.9}
 LONGEST_ANSWER = 40
+# Seconds for a whole answer over serial
+LONGEST_WAIT = 3.0
 # The strings of a calibration that are asked for at most. A board has about ten
 STRINGS = 50
+# What a board says over serial besides its answers: an answer's end, and what it makes of its supply and its restarts
+END, REFUSED, LAST_STRING = "*OK", "*ER", "*DONE"
+
+INTERFACES: Any = ["i2c", "uart", "usb"]
+GUIDE = (
+    "The board comes set to serial (UART). Connect it to a serial port, or to USB with an adapter such as Atlas "
+    "Scientific's own. To use it over I2C instead, switch it: connect it over serial once and press Set I2C Address, "
+    "or use the jumper as the datasheet says."
+)
 
 COMPENSATION: list[Any] = [
     {
@@ -77,23 +88,43 @@ KEEP_CALIBRATION: Any = [
 ]
 
 
-def address(default: str) -> Any:
-    """Where the board is. Any address can be chosen, since a board can be given another one."""
-    return {
-        "id": "i2c",
-        "type": "i2c",
-        "addresses": [f"0x{number:02x}" for number in range(0x08, 0x78)],
-        "default": {"address": default},
-        "required": True,
-    }
+def connection(default: str) -> Any:
+    """How the board is connected, and where it is. Any address can be chosen, since a board can be given another."""
+    return [
+        {
+            "id": "connection",
+            "type": "select",
+            "label": "Connection",
+            "choices": [{"value": "i2c", "label": "I2C"}, {"value": "uart", "label": "Serial or USB"}],
+            "default": "i2c",
+            "required": True,
+        },
+        {
+            "id": "i2c",
+            "type": "i2c",
+            "addresses": [f"0x{number:02x}" for number in range(0x08, 0x78)],
+            "default": {"address": default},
+            "required": True,
+            "show_if": {"option": "connection", "equals": "i2c"},
+        },
+        {
+            "id": "uart",
+            "type": "uart",
+            "required": True,
+            "show_if": {"option": "connection", "equals": "uart"},
+            "help": "For USB, a name that begins with /dev/serial/by-id/ stays the same when other adapters are "
+            "plugged in. The boards come set to a baud rate of 9600.",
+        },
+    ]
 
 
 def set_address(default: str) -> Any:
     return {
         "id": "set_i2c_address",
         "label": "Set I2C Address",
-        "help": "Gives the board another address, to have two of a kind on one bus. Select the new one in the settings "
-        "above afterwards: until then, this Input can't reach the board.",
+        "help": "Gives the board another address, to have two of a kind on one bus. Over serial, it also switches the "
+        "board to I2C. Select the new address in the settings above afterwards: until then, this Input can't reach "
+        "the board.",
         "advanced": True,
         "fields": [
             {
@@ -114,6 +145,13 @@ class Board:
 
     def __init__(self, device: Any, name: str) -> None:
         self.device, self.name = device, name
+
+    def start(self) -> None:
+        """Nothing is needed over I2C."""
+
+    def send(self, command: str) -> None:
+        """Send a command that the board restarts with, and doesn't answer any more."""
+        self.device.write(command.encode("ascii"))
 
     def ask(self, command: str) -> str:
         """Send a command, and the board's answer when it has one."""
@@ -150,13 +188,52 @@ class Board:
         return [part.strip() for part in self.ask(f"{name},?").split(",")[1:]]
 
 
+class SerialBoard(Board):
+    """A board on a serial port. It answers with lines, and with ``*OK`` after them."""
+
+    def start(self) -> None:
+        """Have it speak only when it's asked, and say when an answer is complete."""
+        # One that sleeps is woken by the first command, and doesn't carry it out
+        with contextlib.suppress(ModuleError):
+            self.ask("C,0")
+        self.ask("C,0")
+        self.ask("*OK,1")
+
+    def send(self, command: str) -> None:
+        self.device.write(f"{command}\r".encode("ascii"))
+
+    def ask(self, command: str) -> str:
+        self.device.clear()
+        self.send(command)
+        answer = ""
+        until = time.monotonic() + LONGEST_WAIT
+        while (left := until - time.monotonic()) > 0:
+            line: str = self.device.read_until(b"\r", left).decode("ascii", "replace").strip()
+            if line == END:
+                return answer
+            if line == LAST_STRING:
+                return line
+            if line == REFUSED:
+                raise ModuleError(f"The {self.name} board doesn't take the command {command}")
+            if line and not line.startswith("*"):
+                answer = line
+        raise ModuleError(
+            f"The {self.name} board gave no answer to {command}. Check the port and the baud rate, that the board's TX "
+            "goes to RX and its RX to TX, and that it's set to serial: one that's set to I2C has a blue light"
+        )
+
+
 class AtlasInput(Input):
     """An Input for one of the boards, which says ``kind`` of itself when it's asked what it is."""
 
     kind = ""
 
     def setup(self) -> None:
-        self.board = Board(self.bus.i2c(), self.kind)
+        if self.options.connection == "uart":
+            self.board: Board = SerialBoard(self.bus.uart(), self.kind)
+            self.board.start()
+        else:
+            self.board = Board(self.bus.i2c(), self.kind)
         says = self.board.ask("i").split(",")
         if len(says) < 2 or says[1].strip().upper() != self.kind.upper():
             raise SetupError(f"The board there isn't for {self.kind}: it answered {','.join(says)!r}")
@@ -215,5 +292,5 @@ class AtlasInput(Input):
         if not 0x08 <= address <= 0x77:
             raise ModuleError("An I2C address is from 0x08 to 0x77")
         # It restarts with the new address, and doesn't answer at this one any more
-        self.board.device.write(f"I2C,{address}".encode("ascii"))
-        return f"The board's address is 0x{address:02x} now. Select it in this Input's settings"
+        self.board.send(f"I2C,{address}")
+        return f"The board's address is 0x{address:02x} now. Select I2C and that address in this Input's settings"

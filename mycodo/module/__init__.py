@@ -58,6 +58,8 @@ from mycodo.module.hardware import (
     PinInUse,
     Pwm,
     PwmNotSetUp,
+    Uart,
+    UartError,
 )
 from mycodo.module.program import Run
 from mycodo.sun import SunDay
@@ -102,6 +104,8 @@ __all__ = [
     "Run",
     "SetupError",
     "SunDay",
+    "Uart",
+    "UartError",
     "tracking",
     "uptime",
 ]

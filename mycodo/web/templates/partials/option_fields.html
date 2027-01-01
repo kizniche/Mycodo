@@ -167,9 +167,11 @@
     {% set v = f.value or {} %}
     <span class="label">{{ f.label }}</span>
     <div class="parts">
-      <label>{{ _("Device") }}<input name="{{ f.name }}.device" value="{{ text_value(v.get('device')) }}" placeholder="/dev/serial0" autocomplete="off" autocapitalize="none"></label>
-      <label>{{ _("Baud rate") }}<input name="{{ f.name }}.baud" value="{{ text_value(v.get('baud')) }}" inputmode="numeric" autocomplete="off"></label>
+      <label>{{ _("Device") }}<input name="{{ f.name }}.device" value="{{ text_value(v.get('device')) }}" placeholder="/dev/serial0" autocomplete="off" autocapitalize="none"{% if f.ports %} list="ports-{{ f.id }}"{% endif %}></label>
+      <label>{{ _("Baud rate") }}<input name="{{ f.name }}.baud" value="{{ text_value(v.get('baud')) }}" placeholder="9600" inputmode="numeric" autocomplete="off"></label>
     </div>
+    {% if f.ports %}<datalist id="ports-{{ f.id }}">{% for port in f.ports %}<option value="{{ port }}">{% endfor %}</datalist>
+    {% else %}<span class="help">{{ _("This computer shows no serial port. On a Raspberry Pi, turn its serial port on with raspi-config.") }}</span>{% endif %}
   {% elif f.type == "bluetooth" %}
     {% set v = f.value or {} %}
     <span class="label">{{ f.label }}</span>

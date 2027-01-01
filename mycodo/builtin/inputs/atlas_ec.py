@@ -34,7 +34,7 @@ MODULE: InputModule = {
     "description": "The electrical conductivity of water, from a probe on an EZO EC board, and what the board works "
     "out from it: dissolved solids, salinity and specific gravity.",
     "guide": [
-        "The board comes set to serial (UART), and has to be switched to I2C first: the datasheet says how.",
+        _atlas.GUIDE,
         "To calibrate the probe, clear the old calibration, and press Calibrate Dry with the probe dry and in the air. "
         "Then use one solution with Calibrate Single Point, or two with Calibrate Low Point and Calibrate High Point. "
         "Leave the probe in each for a minute or two, until the value stays the same. If the solutions are more than "
@@ -44,7 +44,7 @@ MODULE: InputModule = {
         "datasheet": "https://files.atlas-scientific.com/EC_EZO_Datasheet.pdf",
         "manufacturer": "https://www.atlas-scientific.com/conductivity/",
     },
-    "interfaces": ["i2c"],
+    "interfaces": _atlas.INTERFACES,
     "period": 15,
     "measurements": [
         {"channel": 0, "kind": "electrical_conductivity", "unit": "microsiemens_per_centimeter"},
@@ -52,7 +52,7 @@ MODULE: InputModule = {
         {"channel": 2, "kind": "salinity", "unit": "ppt"},
         {"channel": 3, "kind": "specific_gravity", "unit": "none", "help": "Of sea water only, says the datasheet."},
     ],
-    "options": [_atlas.address("0x64"), *_atlas.COMPENSATION],
+    "options": [*_atlas.connection("0x64"), *_atlas.COMPENSATION],
     "commands": [
         _atlas.SET_TEMPERATURE,
         _atlas.CLEAR,
