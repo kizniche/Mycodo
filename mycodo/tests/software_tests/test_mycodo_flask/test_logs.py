@@ -7,6 +7,7 @@ import mock
 import pytest
 
 from mycodo.tests.software_tests.conftest import login_user
+from mycodo.utils.logs import hide_api_keys
 from mycodo.utils.logs import tail_lines
 
 SHELL_SEARCH = '"; touch {marker}; "'
@@ -35,6 +36,37 @@ def test_tail_lines_without_rotated_file(tmp_path):
     log = tmp_path / "only.log"
     log.write_text("a\nb\nc\n")
     assert tail_lines(str(log), 2) == "b\nc\n"
+
+
+KEY_LINES = (
+    '127.0.0.1 - - [01/Jan/2027] "GET /api/settings/users?api_key=c2VjcmV0+/8= HTTP/1.1" 200 23 "-" "curl"\n'
+    '[error] connect() failed, request: "GET /live?a=1&api_key=c2VjcmV0%2B&b=2 HTTP/1.1", '
+    'referrer: "https://mycodo/live?api_key=c2VjcmV0"\n')
+
+
+def test_tail_lines_hides_api_keys(tmp_path):
+    """Also from the search, which could otherwise find out a key one character at a time."""
+    log = tmp_path / "access.log"
+    log.write_text(KEY_LINES)
+    shown = tail_lines(str(log), 10)
+    assert 'c2Vj' not in shown and shown.count('api_key=(hidden)') == 3
+    assert '/api/settings/users?' in shown and '&b=2 HTTP/1.1"' in shown
+    for search_first in (False, True):
+        assert tail_lines(str(log), 10, search='api_key=c', search_first=search_first) == ''
+    assert hide_api_keys(KEY_LINES) == shown
+
+
+@pytest.mark.parametrize('conf', ['install/mycodoflask_nginx.conf', 'docker/nginx/nginx.conf'])
+def test_the_web_server_logs_no_query(conf):
+    """$request, $request_uri and $http_referer have all of the address."""
+    import os
+    import re
+    from mycodo.config import INSTALL_DIRECTORY
+    with open(os.path.join(INSTALL_DIRECTORY, conf)) as file:
+        text = file.read()
+    log_format = re.search(r'log_format\s+(\w+)\s([^;]+);', text)
+    assert re.search(r'access_log /var/log/nginx/access.log\s+' + log_format.group(1) + ';', text)
+    assert not re.search(r'\$(request|request_uri|args|query_string|http_referer)\b', log_format.group(2))
 
 
 def test_tail_lines_missing_log(tmp_path):

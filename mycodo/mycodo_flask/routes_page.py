@@ -46,6 +46,7 @@ from mycodo.mycodo_flask.utils.utils_general import return_dependencies
 from mycodo.utils.functions import parse_function_information
 from mycodo.utils.inputs import (list_analog_to_digital_converters,
                                  parse_input_information)
+from mycodo.utils.logs import hide_api_keys
 from mycodo.utils.logs import tail_lines
 from mycodo.utils.outputs import output_types, parse_output_information
 from mycodo.utils.system_pi import (
@@ -865,6 +866,7 @@ def page_logview():
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode('latin-1')
         except OSError as err:
             log_output = str(err)
+        log_output = hide_api_keys(log_output)
         if search:
             log_output = ''.join(
                 line for line in log_output.splitlines(keepends=True) if search in line)
