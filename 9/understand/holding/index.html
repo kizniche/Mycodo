@@ -1772,7 +1772,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li>When a PID takes over again, it starts from what you had set, so that the output doesn't jump.</li>
 </ul>
 <p>If Mycodo is restarted, your setting stays, unless it was off for more than 10 minutes. After that nobody knows whether it's still what you want, and the controller regulates again.</p>
-<p>This differs from <strong>Hold</strong>, which keeps the output at whatever the controller last gave, and from <strong>Pause</strong>, which lets go of the output altogether.</p>
+<p>This differs from <strong>Hold</strong>, which keeps the output at whatever the controller last gave, and from <strong>Pause</strong>, which lets go of the output altogether. None of the three stops a program that the controller follows: <a href="../methods/#stopping-the-program-or-one-heater">that's done in Run a Program</a>.</p>
 <h2 id="dosing-pumps">Dosing pumps<a class="headerlink" href="#dosing-pumps" title="Permanent link">&para;</a></h2>
 <p>Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:</p>
 <ul>

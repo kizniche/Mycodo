@@ -1185,6 +1185,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#stopping-the-program-or-one-heater" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stopping the program, or one heater
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#running-another-program" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1832,6 +1843,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#stopping-the-program-or-one-heater" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stopping the program, or one heater
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#running-another-program" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2237,6 +2259,45 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li><strong>Next step</strong>, <strong>Previous step</strong>, and <strong>More time</strong> move it along, back, or keep it where it is.</li>
 </ul>
 <p>These only reach what goes by the run and what its Actions switched. If you turned on an output yourself, or another Function did, it stays on.</p>
+<h3 id="stopping-the-program-or-one-heater">Stopping the program, or one heater<a class="headerlink" href="#stopping-the-program-or-one-heater" title="Permanent link">&para;</a></h3>
+<p>There are two places where you can step in, and they do different things:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Where</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Freeze</strong></td>
+<td>Run a Program</td>
+<td>The time stands still. Temperatures are still held.</td>
+</tr>
+<tr>
+<td><strong>Stop</strong></td>
+<td>Run a Program</td>
+<td>Everything that goes by the program is off, until you press <strong>Resume</strong>.</td>
+</tr>
+<tr>
+<td><strong>Hold</strong></td>
+<td>The PID or Bang-Bang Control</td>
+<td>Its output stays as it is, whatever is measured. The program goes on.</td>
+</tr>
+<tr>
+<td><strong>Set by hand</strong></td>
+<td>The PID or Bang-Bang Control</td>
+<td>You say how much the output gives. The program goes on.</td>
+</tr>
+<tr>
+<td><strong>Pause</strong></td>
+<td>The PID or Bang-Bang Control</td>
+<td>It lets go of its output, which goes to its default state. The program goes on.</td>
+</tr>
+</tbody>
+</table>
+<p>If something is wrong with the whole thing, press <strong>Stop</strong> in Run a Program. If only one heater or pump is the problem, take it over on its own and leave the rest running.</p>
 <h3 id="running-another-program">Running another program<a class="headerlink" href="#running-another-program" title="Permanent link">&para;</a></h3>
 <p>A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with <strong>Another program</strong> in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under <strong>Starts on</strong> is.</p>
 <p>The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under <strong>Measurements for more values</strong> stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.</p>
