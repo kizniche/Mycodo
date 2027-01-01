@@ -22,6 +22,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "mqtt_duty_cycle",
         "mqtt_on_off",
         "mqtt_value",
+        "pump_atlas_ezo_pmp",
     ]
     on_off, pwm = registry.find("output", "gpio_on_off"), registry.find("output", "gpio_pwm")
     assert [channel["type"] for channel in on_off.declaration["channels"]] == ["on_off"]
