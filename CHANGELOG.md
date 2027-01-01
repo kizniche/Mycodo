@@ -6,6 +6,19 @@
  - Mycodo 9 development starts from a new code layout on master; Mycodo 8 continues on the 8.x branch ([#1730](https://github.com/kizniche/Mycodo/pull/1730))
 
 
+## 8.20.5 (2027.01.01)
+
+### Bugfixes
+
+ - Fix the keypad login sending the code as part of the address, which the web server writes to its log: users with the View Logs permission could read the code of another user there and log in as them. Choose new keypad codes after upgrading, because the old ones are still in the log. An address with a code no longer logs in ([#1797](https://github.com/kizniche/Mycodo/pull/1797))
+ - Fix a wrong keypad code being written to the login log, which could be a real code with a typing error ([#1797](https://github.com/kizniche/Mycodo/pull/1797))
+ - Fix The Things Network Inputs writing their API key to the daemon log when Log Level: Debug is on. If it was on, make a new API key, because the old one is still in the log ([#1797](https://github.com/kizniche/Mycodo/pull/1797))
+
+### Miscellaneous
+
+ - Update Python packages ([#1771](https://github.com/kizniche/Mycodo/pull/1771))
+
+
 ## 8.20.4 (2026.12.25)
 
 ### Bugfixes

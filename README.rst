@@ -3,7 +3,7 @@ Mycodo
 
 Environmental Regulation System
 
-Latest version: 8.20.4
+Latest version: 8.20.5
 
 **The master branch is Mycodo 9, which is still in development and hasn't been released.** Mycodo 8, the current release, is on the `8.x branch <https://github.com/kizniche/Mycodo/tree/8.x>`__, and the install command below installs it. To try Mycodo 9, see `Mycodo 9 Preview <#mycodo-9-preview>`__.
 
