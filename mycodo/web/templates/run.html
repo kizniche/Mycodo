@@ -7,24 +7,28 @@
   <p>{% if run.info.ended %}{{ _(run.how) }} <time data-with-day datetime="{{ run.info.ended.isoformat() }}">{{ run.info.ended.isoformat()|clock }}</time>, {{ _("after %(time)s", time=run.lasted) }}{% else %}{{ _("It runs, for %(time)s now", time=run.lasted) }}{% endif %}</p>
   {% if unread %}<p class="warn-text">{{ unread }}</p>{% endif %}
   {% if more %}<p class="muted">{{ _("Its newest %(count)s steps. %(more)s came before them.", count=rows|length, more=more) }}</p>{% endif %}
-  {% if first and not more %}<ul class="happened">{% for one in first %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> {{ one.text }}</li>{% endfor %}</ul>{% endif %}
-  <div class="table-frame">
-  <table class="list run-steps">
-    <thead><tr><th>{{ _("Step") }}</th><th>{{ _("Began") }}</th><th>{{ _("How long") }}</th><th>{{ _("Ended by") }}</th>{% for one in series %}<th>{{ one.name }}{% if one.symbol %}, {{ one.symbol }}{% endif %}<div class="muted small">{{ _("lowest / average / highest") }}</div></th>{% endfor %}</tr></thead>
-    <tbody>
-      {% for row in rows %}
-      <tr>
-        <td><b>{{ row.number }}{% if row.name %}. {{ row.name }}{% endif %}</b>{% if row.round > 1 %} <span class="muted small">{{ _("round %(round)s", round=row.round) }}</span>{% endif %}{% if row.value %}<div class="muted small">{{ row.value }}</div>{% endif %}
-          {% if row.happened %}<ul class="happened small">{% for one in row.happened %}<li><time class="muted" datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> {{ one.text }}</li>{% endfor %}</ul>{% endif %}</td>
-        <td><time datetime="{{ row.began.isoformat() }}">{{ row.began.isoformat()|clock }}</time></td>
-        <td>{{ row.lasted }}{% if row.planned and row.planned != row.lasted %}<div class="muted small">{{ _("planned: %(time)s", time=row.planned) }}</div>{% endif %}</td>
-        <td>{% if row.ended %}{{ row.how }}{% else %}<span class="tag running">{{ _("Now") }}</span>{% endif %}</td>
-        {% for text in row.measured %}<td class="nowrap">{{ text or "–" }}</td>{% endfor %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
+  {% if first and not more %}<ul class="happened">{% for one in first %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}</ul>{% endif %}
+  <ol class="run-steps">
+    {% for row in rows %}
+    <li>
+      <div class="run-step">
+        <span><b>{{ row.number }}{% if row.name %}. {{ row.name }}{% endif %}</b>{% if row.value %} {{ row.value }}{% endif %}{% if row.round > 1 %} <span class="muted small">{{ _("round %(round)s", round=row.round) }}</span>{% endif %}</span>
+        <span>{{ row.lasted }}{% if row.planned and row.planned != row.lasted %} <span class="muted">({{ _("planned: %(time)s", time=row.planned) }})</span>{% endif %}</span>
+      </div>
+      <ul class="happened">
+        <li><time datetime="{{ row.began.isoformat() }}">{{ row.began.isoformat()|clock }}</time> <span>{{ _("Begins") }}</span></li>
+        {% for one in row.happened %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}
+        {% if row.ended %}<li><time datetime="{{ row.ended.isoformat() }}">{{ row.ended.isoformat()|clock }}</time> <span>{{ row.how }}</span></li>{% else %}<li><span class="tag running">{{ _("Now") }}</span></li>{% endif %}
+      </ul>
+      {% if row.measured|select|list %}
+      <table class="run-measured">
+        <thead><tr><th>{{ _("Measured") }}</th><th>{{ _("Lowest") }}</th><th>{{ _("Average") }}</th><th>{{ _("Highest") }}</th></tr></thead>
+        <tbody>{% for found in row.measured %}{% if found %}<tr><td>{{ series[loop.index0].name }}</td>{% for value in found %}<td class="nowrap">{{ value }}</td>{% endfor %}</tr>{% endif %}{% endfor %}</tbody>
+      </table>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
 </section>
 {% if may_run %}
 <form class="card form" method="post" action="{{ here }}/runs/{{ run.info.id }}/note">

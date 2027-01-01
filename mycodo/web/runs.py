@@ -56,8 +56,8 @@ class StepRow:
     value: str = ""
     planned: str = ""
     lasted: str = ""
-    # Lowest, average and highest of each measurement of the run, in words, or nothing where it has no values
-    measured: list[str] = field(default_factory=list)
+    # Lowest, average and highest of each measurement of the run, in words, and nothing where it has no values
+    measured: list[tuple[str, ...]] = field(default_factory=list)
     happened: list[Happening] = field(default_factory=list)
 
 
@@ -85,7 +85,7 @@ HOW_OVER = {Over.FINISHED: "Finished", Over.AGAIN: "Begun anew", Over.OFF: "Deac
 
 
 def shown_run(info: RunInfo, now: datetime) -> ShownRun:
-    how = HOW_OVER.get(Over(info.how), "") if info.how in set(Over) else "Runs"
+    how = HOW_OVER.get(Over(info.how), "") if info.how in set(Over) else "Running"
     return ShownRun(info, lasts(_rounded(((info.ended or now) - info.began).total_seconds())), how)
 
 
@@ -99,15 +99,15 @@ def _ended(entry: Entry) -> str:
     """What ended a step, in words."""
     how, by = entry.more.get("how"), str(entry.more.get("by") or "")
     said: dict[str, str] = {
-        Ended.TIME: "Its time",
-        Ended.REACHED: "At its value",
-        Ended.DONE: f"Done: {by}",
-        Ended.SENSOR: f"{by}, by the measurement",
-        Ended.NEXT: '"Next step"',
-        Ended.LONGEST: "The longest it can last",
-        Ended.PROGRAM: "The end of the program",
+        Ended.TIME: "Over, its time was up",
+        Ended.REACHED: "Over, it was at its value",
+        Ended.DONE: f'Over, since "{by}" was done',
+        Ended.SENSOR: f'Over, since "{by}" was done, by the measurement',
+        Ended.NEXT: 'Over, by "Next step"',
+        Ended.LONGEST: "Over, it lasted the longest it can",
+        Ended.PROGRAM: "Over, with the program",
     }
-    return said.get(str(how), "")
+    return said.get(str(how), "Over")
 
 
 def _others(units: Units, run: RunInfo) -> dict[str, tuple[str, Shown]]:
@@ -168,16 +168,19 @@ def steps_of(
 ) -> tuple[list[StepRow], list[Happening]]:
     """Each time that a run was in a step, the oldest first, with what happened in it, and what happened before the
     first of those that are known."""
-    values = Shown.of(units, run.settings).values
+    values, others = Shown.of(units, run.settings).values, _others(units, run)
     rows: list[StepRow] = []
     first: list[Happening] = []
     here: StepRow | None = None
     for entry in entries:
         if entry.what == What.BEGINS:
             if here is not None and here.ended is None:
-                here.ended, here.how = entry.at, "By hand"
+                here.ended, here.how = entry.at, "Left"
             here = StepRow(entry.step, entry.round, entry.name, entry.at)
-            here.value = values.text(entry.more["value"]) if entry.more.get("value") is not None else ""
+            own = values.text(entry.more["value"]) if entry.more.get("value") is not None else ""
+            its = entry.more.get("others") or {}
+            said = [f"{name} {shown.values.text(its[one])}" for one, (name, shown) in others.items() if one in its]
+            here.value = ", ".join(one for one in (own, *said) if one)
             here.planned = lasts(float(entry.more["planned"])) if entry.more.get("planned") else ""
             rows.append(here)
             continue
@@ -194,7 +197,7 @@ def steps_of(
         if text := in_words(units, run, entry):
             (here.happened if here is not None else first).append(Happening(entry.at, text))
     if here is not None and here.ended is None and run.ended is not None:
-        here.ended, here.how = run.ended, "The end of the run"
+        here.ended, here.how = run.ended, "Over, with the run"
     for row in rows:
         row.lasted = lasts(_rounded(((row.ended or now) - row.began).total_seconds()))
     return rows, first
@@ -215,19 +218,19 @@ async def measure(store: MeasurementStore, rows: Sequence[StepRow], series: Sequ
     """Fill in what was measured in each step. Raises StoreError."""
     room = asyncio.Semaphore(AT_ONCE)
 
-    async def one(row: StepRow, each: Series) -> str:
+    async def one(row: StepRow, each: Series) -> tuple[str, ...]:
         found = []
         end = row.ended or now
         if end <= row.began:
-            return ""
+            return ()
         for function in (Function.MIN, Function.MEAN, Function.MAX):
             async with room:
                 points = await store.aggregate(each.id, row.began, end, ALL_OF_IT, function)
             value = each.convert(points[0].value) if points else None
             if value is None:
-                return ""
-            found.append(tidy(value))
-        return " / ".join(found)
+                return ()
+            found.append(f"{tidy(value)} {each.symbol}".rstrip())
+        return tuple(found)
 
     asked = [one(row, each) for row in rows for each in series]
     said = await asyncio.gather(*asked)

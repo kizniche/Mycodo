@@ -3,6 +3,7 @@
 """The log of a program's runs, on the pages and through the API."""
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -36,7 +37,7 @@ ENTRIES = (
     one(0, "begins", 1, "Heat", value=66.0),
     one(12, "late", 1, "Heat"),
     one(20, "ends", 1, "Heat", how="reached", reached=True, entered=BEGAN.isoformat()),
-    one(20, "begins", value=66.0, planned=3600.0),
+    one(20, "begins", value=66.0, planned=3600.0, others={"pump": True, "gone": 5}),
     one(25, "set", value="pump", to=True, seconds=60.0),
     one(26, "more_time", seconds=300.0),
     one(27, "off", seconds=125.4),
@@ -58,12 +59,12 @@ def test_the_steps_of_a_run():
     rows, first = pages.steps_of(UNITS, run(), ENTRIES, after(90))
     assert first == [] and [(row.number, row.name, row.value) for row in rows] == [
         (1, "Heat", "66 °C"),
-        (2, "Mash", "66 °C"),
+        (2, "Mash", "66 °C, Pump on"),
         (3, "Drain", ""),
     ]
     assert [(row.lasted, row.planned, row.how) for row in rows] == [
-        ("20 min", "", "At its value"),
-        ("1 h 5 min", "1 h", "Its time"),
+        ("20 min", "", "Over, it was at its value"),
+        ("1 h 5 min", "1 h", "Over, its time was up"),
         ("5 min", "", ""),
     ]
     assert [one.text for one in rows[0].happened] == ["Not at its value in the time it should be"]
@@ -90,10 +91,10 @@ def test_a_step_that_was_left_by_hand_and_one_that_passed_while_mycodo_was_off()
     ]
     rows, _ = pages.steps_of(UNITS, run(after(20), "off"), entries, after(99))
     assert [(row.number, row.lasted, row.how) for row in rows] == [
-        (2, "5 min", "By hand"),
-        (1, "4 min", "Its time"),
-        (2, "3 min", "Its time"),
-        (3, "8 min", "The end of the run"),
+        (2, "5 min", "Left"),
+        (1, "4 min", "Over, its time was up"),
+        (2, "3 min", "Over, its time was up"),
+        (3, "8 min", "Over, with the run"),
     ]
     # Of one whose oldest entries went, what's there still reads
     rows, first = pages.steps_of(UNITS, run(), entries[1:2] + entries[3:4], after(99))
@@ -114,7 +115,11 @@ def test_what_was_measured_is_of_all_of_the_step():
         await pages.measure(kept, rows, series, after(90))
 
     asyncio.run(look())
-    assert [row.measured for row in rows] == [["20 / 42 / 66", ""], ["65 / 66.25 / 67.5", ""], ["", ""]]
+    assert [row.measured for row in rows] == [
+        [("20 °C", "42 °C", "66 °C"), ()],
+        [("65 °C", "66.25 °C", "67.5 °C"), ()],
+        [(), ()],
+    ]
 
 
 # The pages
@@ -135,7 +140,7 @@ def test_a_run_is_listed_and_shown(client, brewed):
     here = f"/functions/{device.id}/runs"
     assert f'hx-get="{here}/newest"' in client.get(f"/functions/{device.id}").text
     for page in (client.get(here).text, client.get(f"{here}/newest").text):
-        assert f"{here}/r1" in page and "Runs" in page
+        assert f"{here}/r1" in page and "Running" in page
     page = client.get(f"{here}/r1")
     assert page.status_code == 200
     assert "Done: Kettle full, by the measurement" in page.text and "planned: 1 h" in page.text
@@ -184,7 +189,7 @@ def test_what_was_measured_is_shown(api, database, monkeypatch, store):
     where = f"/functions/{device.id}/runs/r1"
     log_in(api.browser, "kyle", "correct horse")
     page = api.browser.get(where).text
-    assert "1 / 4 / 8" in page and "Kettle: Temperature, °C" in page
+    assert "Kettle: Temperature" in page and re.findall(r"nowrap\">([^<]*)<", page) == ["1 °C", "4 °C", "8 °C"]
 
     async def broken(*args):
         raise StoreError("InfluxDB can't be reached")

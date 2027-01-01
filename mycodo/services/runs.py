@@ -130,6 +130,8 @@ def _planned(program: Program, record: Record) -> dict[str, Any]:
     planned: dict[str, Any] = {"value": step.value}
     if nominal(step):
         planned["planned"] = nominal(step)
+    if others := {name: value for name, value in step.others if value is not None}:
+        planned["others"] = others
     return planned
 
 

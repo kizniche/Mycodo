@@ -8,7 +8,7 @@
       <td><a href="{{ here }}/runs/{{ one.info.id }}"><time data-with-day datetime="{{ one.info.began.isoformat() }}">{{ one.info.began.isoformat()|clock }}</time></a></td>
       <td>{{ one.info.program }}{% if one.info.note %}<div class="muted small">{{ one.info.note|truncate(80) }}</div>{% endif %}</td>
       <td>{{ one.lasted }}</td>
-      <td>{{ _(one.how) }}</td>
+      <td>{% if one.info.ended %}{{ _(one.how) }}{% else %}<span class="tag running">{{ _(one.how) }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
