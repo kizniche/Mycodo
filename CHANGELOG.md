@@ -6,6 +6,13 @@
  - Mycodo 9 development starts from a new code layout on master; Mycodo 8 continues on the 8.x branch ([#1730](https://github.com/kizniche/Mycodo/pull/1730))
 
 
+## 8.20.6 (2027.01.01)
+
+### Bugfixes
+
+ - Fix an API key that's sent as part of the address (`?api_key=`) being written to the web server's log, where users with the View Logs permission could read it. The log now has addresses without what follows the `?`, and the log page and the API hide keys that are still in older logs. Keys sent in a header were never written to it. If you sent a key this way, make a new one after upgrading ([#1801](https://github.com/kizniche/Mycodo/pull/1801))
+
+
 ## 8.20.5 (2027.01.01)
 
 ### Bugfixes
