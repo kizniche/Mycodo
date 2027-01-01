@@ -1,6 +1,6 @@
 # System Measurements
 
-This is the best one to begin with, because it needs no sensor at all. It keeps an eye on the computer Mycodo runs on: the temperature and load of its processor, its memory, its disk, its fan, and on a Raspberry Pi whether the power supply can keep up.
+This is the best Blueprint to begin with, because it needs no sensor at all. It keeps an eye on the computer Mycodo runs on: the temperature and load of its processor, its memory, its disk, its fan, and on a Raspberry Pi whether the power supply can keep up.
 
 1. Open **Blueprints** in the menu, and press **Set up** at System Measurements.
 2. Answer its questions. There's only one here, which is how often to measure, and you can leave it empty. Press **Next**.

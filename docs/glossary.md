@@ -1,6 +1,6 @@
 # Glossary
 
-__Action__: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or sending a message. [More](start/parts.md)
+__Action__: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or sending a message. [More](functions/actions.md)
 
 __Active__: The state of a device that's been activated. An inactive device does nothing, but keeps its settings.
 
@@ -18,7 +18,7 @@ __Device__: Any Input, Output, or Function you've added.
 
 __Duty cycle__: The percentage of time that something is on. A light at a duty cycle of 30 % is on for 30 % of each cycle, and because there can be a thousand cycles in a second, it appears dimmed instead of flickering.
 
-__Function__: The part that decides what the Outputs do, and when. [More](start/parts.md)
+__Function__: The part that decides what the Outputs do, and when. [More](functions/index.md)
 
 __Gain__: How strongly each part of a PID controller responds, set by Kp, Ki, and Kd. [More](functions/holding.md)
 
@@ -32,7 +32,7 @@ __I2C__: A bus of two wires that's shared by several sensors, each with an addre
 
 __InfluxDB__: The time-series database in which measurements are stored.
 
-__Input__: The part that acquires measurements and stores them. [More](start/parts.md)
+__Input__: The part that acquires measurements and stores them. [More](inputs/index.md)
 
 __Interlock__: Prevents two outputs from being on at the same time.
 
@@ -46,7 +46,7 @@ __MQTT__: A protocol that devices on a network use to publish values and subscri
 
 __ntfy__: An app and a service that display messages on your phone. Mycodo can use it to tell you about problems. [More](notifications.md)
 
-__Output__: The part that acts on the environment, usually by switching something. [More](start/parts.md)
+__Output__: The part that acts on the environment, usually by switching something. [More](outputs/index.md)
 
 __Period__: The time between two measurements of an Input, or between two runs of a Function.
 

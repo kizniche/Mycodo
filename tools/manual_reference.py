@@ -73,7 +73,6 @@ TAKES = {
     "kind": "A kind of measurement",
     "unit": "A unit",
 }
-ADDED = {True: "Depends on your answers", False: "Always"}
 CHANNEL_TYPES = {"on_off": "On and off", "pwm": "Duty cycle", "amount": "An amount"}
 LABELS = {"i2c": "I2C bus and address"}
 
@@ -332,9 +331,9 @@ def device_list(kind: str, modules: Sequence[LoadedModule], units: Units) -> str
         parts += [
             "## By what they measure",
             table(["Measurement", "Inputs"], [*by_kind, ["Anything a message has a value for", ", ".join(anything)]]),
-            "## Settings that every Input has",
-            "An Input that measures by itself, every so often, has these beside its own. They switch an output before "
-            "it measures, such as a pump that brings the sample. One that listens hasn't.",
+            "## Settings that most Inputs have",
+            "An Input that measures by itself, every so often, has these beside its own, and one that listens hasn't. "
+            "They switch an output before it measures, such as a pump that brings the sample.",
             options_table(
                 [{key: value for key, value in one.items() if key != "section"} for one in pre_output.OPTIONS]
             ),
@@ -355,6 +354,16 @@ def questions_table(questions: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def when_added(part: str, optional: bool, only_if: Any = None) -> str:
+    """When a Blueprint adds something.
+
+    :param part: the part it's of, which the user chooses: "" for what's there for all
+    """
+    if only_if:
+        return "Depends on your answers"
+    return "Unless you leave it out" if part or optional else "Always"
+
+
 def blueprint_parts(blueprint: Blueprint, registry: Registry) -> str:
     """What a Blueprint asks and adds, for the written page about it, which says what it's for and what it needs."""
     every = [part.id for part in blueprint.parts]
@@ -367,24 +376,24 @@ def blueprint_parts(blueprint: Blueprint, registry: Registry) -> str:
                 parts.append(f'For the part "{text(part.name)}":')
             parts.append(questions_table(part.questions))
     parts.append("## What it adds")
-    if any(one.only_if for _, one in blueprint.items_of(every)):
-        parts.append(
-            "Some of it depends on your answers. The page that lists everything before it's added shows what "
-            "it is in your case."
-        )
+    parts.append("You see all of it before anything is added, as it is with your answers.")
     rows = []
-    for _, one in blueprint.items_of(every):
+    for part_id, one in blueprint.items_of(every):
         module = registry.get(one.kind, one.module)
         title, folder = module.name, KINDS[one.kind][0]
         link = f"[{text(title)}](../reference/{folder.lower()}/{one.module}.md)"
-        rows.append([text(one.title or title), f"{folder[:-1]}: {link}", text(one.about), ADDED[bool(one.only_if)]])
-    for _, method in blueprint.methods_of(every):
+        when = when_added(part_id, one.optional, one.only_if)
+        rows.append([text(one.title or title), f"{folder[:-1]}: {link}", text(one.about), when])
+    for part_id, method in blueprint.methods_of(every):
         kind = f"[{method.type.capitalize()}](../methods/{method.type}s.md)"
-        rows.append([text(method.title), kind, text(method.about), ADDED[bool(method.only_if)]])
+        rows.append(
+            [text(method.title), kind, text(method.about), when_added(part_id, method.optional, method.only_if)]
+        )
     for part in blueprint.parts:
         if part.widgets:
             about = f"A dashboard with {len(part.widgets)} widgets" if not part.description else text(part.description)
-            rows.append([text(part.dashboard or part.name), "[Dashboard](../dashboards/index.md)", about, ADDED[False]])
+            when = when_added(part.id, False)
+            rows.append([text(part.dashboard or part.name), "[Dashboard](../dashboards/index.md)", about, when])
     parts.append(table(["Name", "What it is", "What it's for", "Added"], rows))
     return "\n\n".join(parts) + "\n"
 
