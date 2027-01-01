@@ -195,7 +195,8 @@ class SCD4x(Input):
 
     def _send(self, code: int, *values: int, takes: float = COMMAND_TIME) -> None:
         self.sensor.write(command(code, *values))
-        self.sleep(takes)
+        # Not self.sleep(), which doesn't wait while the device is stopped: the sensor needs this time then, too
+        time.sleep(takes)
 
     def _ask(self, code: int, count: int) -> list[int]:
         self._send(code)

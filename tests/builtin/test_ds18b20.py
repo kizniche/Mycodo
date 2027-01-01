@@ -15,9 +15,10 @@ def bus(tmp_path, monkeypatch):
     devices = tmp_path / "devices"
     monkeypatch.setattr(ds18b20, "DEVICES", devices)
 
-    def connect(name, text):
+    def connect(name, text, raw="00 00 4b 46 7f ff 0c 10 f0", checked="YES"):
         (devices / name).mkdir(parents=True, exist_ok=True)
         (devices / name / "temperature").write_text(text)
+        (devices / name / "w1_slave").write_text(f"{raw} : crc=f0 {checked}\n{raw} t=0\n")
 
     return connect
 
@@ -71,10 +72,21 @@ def test_a_damaged_answer_is_asked_for_again(bus, monkeypatch):
     assert module.measure() == {0: 19.5}
 
 
+def test_nothing_but_zeros_isnt_0_degrees(bus):
+    module = None
+    for answer in ({"raw": "00 00 00 00 00 00 00 00 00"}, {"checked": "NO"}):
+        bus(ONE, "0\n", **answer)
+        module = module or sensor()
+        with pytest.raises(ModuleError, match="twice in a row"):
+            module.measure()
+    bus(ONE, "0\n")
+    assert module.measure() == {0: 0.0}
+
+
 def test_a_sensor_thats_gone_and_back(bus):
     bus(ONE, "20000")
     module = sensor()
-    file = module.file
+    file = module.folder / "temperature"
     file.unlink()
     with pytest.raises(ModuleError, match="no longer on the 1-Wire bus"):
         module.measure()

@@ -94,7 +94,13 @@ NEW = [words(1498), words(0), words(1)]
 def clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(scd4x.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(scd4x.time, "sleep", lambda seconds: waited.append(seconds))
+    waited.clear()
     return now
+
+
+# The times the SCD4x was given for its commands
+waited: list[float] = []
 
 
 def an_scd4x(memory=NEW, **options):
@@ -140,6 +146,16 @@ def test_the_scd4x_reads_co2_temperature_and_humidity(clock):
     assert values[3] == pytest.approx(9.3, abs=0.2) and values[4] == pytest.approx(1996, abs=15)
     module.teardown()
     assert sensor.written[-1].hex() == "3f86"
+
+
+def test_the_scd4x_gets_its_time_also_while_the_device_is_stopped(clock):
+    """The daemon's sleep() returns at once then, and the next setup() would find a sensor that doesn't answer."""
+    context, sensor, module = an_scd4x()
+    context.stopping = True
+    context.slept.clear()
+    waited.clear()
+    module.teardown()
+    assert waited == [0.5] and context.slept == []
 
 
 def test_an_scd4x_that_lost_its_power_is_started_again(clock):

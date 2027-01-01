@@ -68,7 +68,7 @@ class DS18B20(Input):
             raise SetupError(f"The sensor {wanted} doesn't answer. These do: {', '.join(names)}")
         if not wanted and len(names) > 1:
             raise SetupError(f"There are several sensors. Select one under Sensor: {', '.join(names)}")
-        self.file = DEVICES / (wanted or names[0]) / "temperature"
+        self.folder = DEVICES / (wanted or names[0])
 
     def measure(self) -> dict[int, float]:
         # A disturbed answer is common on a long cable, and the next one is usually right
@@ -85,7 +85,13 @@ class DS18B20(Input):
     def _read(self) -> float | None:
         """A new measurement, which takes up to 0.75 seconds. None if it was damaged: Linux gives nothing then."""
         try:
-            text = self.file.read_text().strip()
+            text = (self.folder / "temperature").read_text().strip()
+            # A bad connection can read as nothing but zeros. Their checksum fits, and Linux takes them for 0 °C. A
+            # sensor never sends that, not even at 0 °C. This file measures again, and begins with the bytes that came
+            if text == "0":
+                came, _, checked = (self.folder / "w1_slave").read_text().partition("\n")[0].partition(":")
+                if not came.strip("0 ") or not checked.endswith("YES"):
+                    return None
         except FileNotFoundError:
             raise ModuleError("The sensor is no longer on the 1-Wire bus") from None
         except OSError:

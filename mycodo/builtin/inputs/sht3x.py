@@ -54,7 +54,7 @@ MODULE: InputModule = {
             "type": "number",
             "label": "Heater On Seconds",
             "min": 0.1,
-            "max": 60,
+            "max": 20,
             "default": 1,
             "required": True,
             "show_if": {"option": "heater", "equals": True},
