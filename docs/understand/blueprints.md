@@ -38,6 +38,25 @@ If a device needs a setting that only you know, the page names it. You can also 
 
 Then it's all or nothing: either everything on the page is added, or nothing is and you're told what's in the way. You can leave at any point and come back. A setup you haven't finished is listed at the top of **Blueprints**, where **Go on** takes you back to it and **Discard** forgets it.
 
+If a Blueprint adds a [program](methods.md), its steps are on this page as well, under **Its steps**. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it.
+
+## Trying the outputs
+
+With a board of eight relays and eight wires, it's easy to get two of them mixed up, and you'd rather find out before something is left to run by itself. Once a setup has been added, its page has **Try the outputs**:
+
+1. **Activate only the outputs**. The Functions that would switch them stay inactive.
+2. Press **Switch it on** at the first one. It's on for 5 seconds, or as long as you say, and goes off by itself. **Off now** ends it sooner.
+3. Say what happened. If it was the right one, it's marked and you go on with the next.
+
+If __another one came on__, choose which. Mycodo then exchanges the two in everything that belongs to the setup, so you don't have to move a wire or look for every place where the output is used. It asks why, since that decides what happens with their names:
+
+- __I chose the wrong one for each__: the outputs are called what they are, and only your answers were mixed up. Nothing of the outputs changes.
+- __They're connected the other way around__: the output that's called "Pump" switches the lamp. Their names are exchanged, together with their limits and what they're never on together with, because those belong to the pump and the lamp and not to the relay. The pins stay as they are.
+
+If it went off instead of on, or if nothing happened, the page tells you where to look.
+
+An output can't be tried while something active uses it. Deactivate that first.
+
 ## Your own hardware
 
 A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds. A sensor or an output with several channels can answer more than one question, so a board with four relays only has to be added once.
@@ -74,6 +93,8 @@ If you've built something that works well, others may want it too, or you may wa
 
 For every sensor and output, you choose whether the file should ask for it or add the same one again. Asking is usually best: whoever uses the file may not have your sensor, but they'll have one that measures the same.
 
+The programs and schedules that your Functions go by are put in the file as well, with every step.
+
 The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. [Writing a Blueprint](blueprint-file.md) explains the format.
 
 ## Changing and removing it
@@ -83,3 +104,9 @@ Everything you set up is listed under **Blueprints**. Select one to see its devi
 **Remove…** shows what would be deleted before anything is. A device that was there before the Blueprint stays, and so does one that another part still uses. If something else of yours uses one of these devices, such as a graph on another dashboard, it's listed too, so you can decide with that in mind. As always, measurements that have been recorded remain stored.
 
 Mycodo doesn't change a setup after it's been added, not even if a later version comes with a newer edition of the Blueprint. From then on it's yours.
+
+### A newer version
+
+A newer version of a Blueprint may do something that yours doesn't. To get it, set it up beside the one you have. Its page tells you which version you've set up and under which name, and the new one gets its version as part of its own name, such as "Keep a Temperature 1.1". Its group, its dashboards, and its programs are named after it too, so you can always tell which is which. The list under **Blueprints** shows the version of each.
+
+The two know nothing of each other. You can use the same sensor for both without a second thought, but not the same heater: have only one of them active at a time, and remove the old one once you're happy with the new.
