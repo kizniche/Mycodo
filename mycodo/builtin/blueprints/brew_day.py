@@ -198,7 +198,7 @@ BLUEPRINT = {
             "id": "mash_time",
             "type": "duration",
             "typed_in": "min",
-            "label": "For how long",
+            "label": "The mash takes",
             "default": 3600,
             "min": 60,
             "required": True,
@@ -232,7 +232,7 @@ BLUEPRINT = {
             "id": "mash_out_time",
             "type": "duration",
             "typed_in": "min",
-            "label": "For how long",
+            "label": "The mash out takes",
             "default": 600,
             "min": 0,
             "required": True,
@@ -312,7 +312,7 @@ BLUEPRINT = {
             "id": "stand_time",
             "type": "duration",
             "typed_in": "min",
-            "label": "For how long",
+            "label": "The hop stand takes",
             "default": 1200,
             "min": 60,
             "required": True,
@@ -994,7 +994,7 @@ BLUEPRINT = {
                 "name": "Brew day",
                 "rows": [
                     {
-                        "height": 13,
+                        "height": 17,
                         "widgets": [
                             {
                                 "kind": "program",
@@ -1068,7 +1068,7 @@ BLUEPRINT = {
                         ],
                     },
                     {
-                        "height": 6,
+                        "height": 8,
                         "widgets": [
                             {"kind": "output", "name": "Water pump", "options": {"channel": {"answer": "water_pump"}}},
                             {"kind": "output", "name": "Wort pump", "options": {"channel": {"answer": "wort_pump"}}},

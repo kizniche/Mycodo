@@ -19,6 +19,7 @@ from mycodo.methods import (
     Ends,
     How,
     Laid,
+    Other,
     Point,
     Program,
     Repeat,
@@ -176,6 +177,8 @@ def test_what_cant_be_drawn_says_why():
     assert draw(Program(()), {}, NOON, Values()).problem == "It has no steps yet."
     assert "no time" in draw(Program((Step("a", "", 0, value=1),)), {}, NOON, Values()).problem
     assert "too long" in draw(Program((Step("a", "", 1e12, value=1),)), {}, NOON, Values()).problem
+    pump = Program((Step("a", "", 600, others=(("pump", True),)),), others=(Other("pump", "Pump", on_off=True),))
+    assert draw(pump, {}, NOON, CELSIUS).problem.startswith("No line")
 
 
 def test_a_year_of_days_and_a_year_of_a_fast_cycle_stay_small():

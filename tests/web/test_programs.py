@@ -145,6 +145,7 @@ def test_a_step_that_waits_says_for_what_and_the_rest_is_at_the_earliest(run):
     assert (found.step, found.why, found.left, found.next) == ("Heat", "until it's at 68 °C", "", "Mash in")
     assert found.earliest and after(found.ends) == 300 + 3600 + 1800
     assert [one.lasts for one in found.steps] == ["until it's reached", 'until "Next step"', "1 h", "30 min"]
+    assert [one.until for one in found.steps] == [True, True, False, False]
     assert [one.at_least for one in found.steps] == [False, False, True, True]
     # What's to do later, with about when. The first of the mash has no time: nobody knows when that begins
     assert [(one.text, one.left, one.step) for one in found.later] == [

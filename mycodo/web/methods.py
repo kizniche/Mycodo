@@ -1404,8 +1404,13 @@ def steps_in_words(units: Units, info: MethodInfo) -> list[StepInWords]:
                 goal = f"{waited.name} {goal}"
             goal += {"above": " or more", "below": " or less"}.get(side, "")
             how = [f"{how[0]} at {goal}" if how else f"until {goal}"]
-        if step.get("ends") == "user" or any(task.get("waits") for task in step.get("tasks") or ()):
-            how.append("until you say it's done")
+        then, ends = "then " if how else "", any(task.get("ends") for task in step.get("tasks") or ())
+        if any(task.get("waits") for task in step.get("tasks") or ()):
+            how.append(f"{then}until what's to do is done")
+        elif step.get("ends") == "user":
+            how.append(f"{then}until one of these is done" if ends else f'{then}until you press "Next step"')
+        elif ends:
+            how.append("or until one of these is done")
         if step.get("longest"):
             how.append(f"{lasts(step['longest'])} at most")
         gives = [("", shown.values.text(step["value"]))] if step.get("value") is not None else []

@@ -104,6 +104,8 @@ class StepLine:
     # over, now, or nothing for one to come
     state: str = ""
     lasts: str = ""
+    # That's what it waits for, and no time
+    until: bool = False
     # It can last longer: it waits for something
     at_least: bool = False
     left: str = ""
@@ -275,7 +277,7 @@ def _others(
 def _over(program: Program, line: StepLine) -> StepLine:
     """A step that's over: what it waited for isn't said any more."""
     length = line.lasts if nominal(program.steps[line.number - 1]) else ""
-    return dataclasses.replace(line, state="over", lasts=length)
+    return dataclasses.replace(line, state="over", lasts=length, until=False)
 
 
 def _value(run: RunNow, index: int, values: Values) -> str:
@@ -582,6 +584,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
             _value(run, index, values),
             _others(step, others),
             lasts=_lasts(step, others),
+            until=not nominal(step),
             at_least=nominal(step) > 0 and _holds_up(step),
         )
         for index, step in enumerate(program.steps)

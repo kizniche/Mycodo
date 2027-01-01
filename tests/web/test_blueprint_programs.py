@@ -42,7 +42,7 @@ def test_the_steps_are_looked_over_before_theyre_there(client, heater):  # noqa:
     at = reviewed(client, heater)
     page = plain(client.get(f"{at}/review"))
     assert "Herbs: Herbs" in page and "Gentle first, then warmer." in page
-    assert "Fill it : until you say it's done" in page and "Open the flap" in page
+    assert "Fill it : until what's to do is done" in page and "Open the flap" in page
     assert "Gentle : 2 h · 32 °C · Lamp on" in page and "· 37 °C" in page
     assert "Air it" not in page
 
