@@ -118,6 +118,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
             own=one.source != "builtin",
             text=text_of(one),
             used=[info for info in setups.all() if info.blueprint_id == one.id],
+            beside=setups.other_versions(one),
             note=note,
         )
         return site.page(request, "blueprint.html", login, **more)

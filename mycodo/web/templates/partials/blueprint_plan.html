@@ -173,6 +173,13 @@
   </svg>
 </section>
 {% endfor %}
+{% if used_already %}
+<section class="card">
+  <h2>{{ _("Outputs that are in use") }}</h2>
+  <p>{{ _("Something else switches these already. An output is on while any of those that use it wants it, so if they don't belong together, have only one of them active at a time.") }}</p>
+  <ul>{% for name, users in used_already %}<li><b>{{ name }}</b>: {{ users|join(", ") }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% for said in problems %}<p class="error" role="alert">{{ said }}</p>{% endfor %}
 <form class="bar" method="post" action="{{ here }}/add">
   <input type="hidden" name="csrf" value="{{ csrf }}">

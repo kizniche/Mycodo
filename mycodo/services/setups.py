@@ -12,7 +12,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, NoReturn, TypeVar
@@ -39,6 +39,7 @@ from mycodo.registry.options import REFERENCES
 from mycodo.services import refill
 from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
 from mycodo.services.devices import (
+    INTERLOCKS,
     NAME_MAX,
     NEVER_WITH,
     ChannelInfo,
@@ -365,6 +366,28 @@ class SetupService:
             raise NotFound(f"There's no Blueprint {blueprint_id}")
         return found
 
+    def other_versions(self, blueprint: Blueprint) -> list[SetupInfo]:
+        """What was set up with another version of a Blueprint, and is there."""
+        with self._database.read() as session:
+            return [_info(row) for row in _others(blueprint, session.scalars(select(Setup).options(*_WHOLE)))]
+
+    def used_already(self, info: SetupInfo, plan: Plan) -> list[tuple[str, list[str]]]:
+        """The outputs that were chosen and that Functions switch already which aren't of this setup, each with their
+        names."""
+        chosen = [plan.answers.get(str(one["id"])) for one in plan.questions if one["type"] == "channel"]
+        ids = [str(one["channel"]) for one in chosen if isinstance(one, Mapping) and set(one) == {"channel"}]
+        own = {one.device_id for one in info.pieces}
+        found = []
+        for channel_id, others in self._devices.others_using(ids).items():
+            names = [name for id, name in others if id not in own]
+            if names:
+                device = self._devices.device_of_channel(channel_id)
+                channel = next(one for one in device.channels if one.id == channel_id)
+                many = len(device.channels) > 1
+                called = f"{device.name}, {channel.name or f'channel {channel.number}'}" if many else device.name
+                found.append((called, names))
+        return found
+
     # Answering
 
     def begin(self, blueprint_id: str) -> SetupInfo:
@@ -372,7 +395,11 @@ class SetupService:
         blueprint = self.blueprint(blueprint_id)
         with self._database.write() as session:
             rows = list(session.scalars(select(Setup).options(*_WHOLE)))
-            fresh = {"name": _free(blueprint.name, [row.name for row in rows]), "parts": _chosen(blueprint)}
+            called = blueprint.name
+            if _others(blueprint, rows):
+                # Its group, dashboards and methods are called after it: they can be told from those of the other
+                called = f"{called} {blueprint.version}"[:NAME_MAX]
+            fresh = {"name": _free(called, [row.name for row in rows]), "parts": _chosen(blueprint)}
             for row in rows:
                 if row.added_at is None and row.blueprint == blueprint_id and set(row.draft or {}) <= {"name", "parts"}:
                     return _info(row)
@@ -425,6 +452,115 @@ class SetupService:
                 row.draft = {"swap": question}
             session.flush()
             return _info(row)
+
+    # Trying its outputs
+
+    def tried_outputs(self, info: SetupInfo) -> set[str]:
+        """The questions whose output was tried and is the right one, and hasn't been changed since."""
+        now = {str(one.question["id"]): one.value.get("channel") for one in self.equipment(info)}
+        return {name for name, channel in dict(info.answers.get("tried", {})).items() if now.get(name) == channel}
+
+    def note_tried(self, setup_id: str, question: str) -> None:
+        """The output of a question was tried, and it's the right one."""
+        held = self._output(self.get(setup_id), question)
+        with self._database.write() as session:
+            row = self._row(session, setup_id)
+            row.answers = {**row.answers, "tried": {**row.answers.get("tried", {}), question: held.value["channel"]}}
+
+    def exchange(self, setup_id: str, one: str, other: str, connected: bool = False) -> tuple[SetupInfo, list[str]]:
+        """Have a setup use two of its outputs each in the place of the other. Gives the devices that changed.
+
+        :param one: the question one of them is the answer to, and ``other`` that of the other
+        :param connected: what's connected to the two is the other way around: what they're called, their limits and
+            what they're never on together with are about that, so these change places too. False: the wrong one was
+            chosen for each, and they're as they should be
+        """
+
+        def do() -> tuple[SetupInfo, list[str]]:
+            info = self.get(setup_id)
+            if info.draft is not None:
+                raise ServiceError("Something else was begun with this and isn't finished: go on with it or discard it")
+            first, second = self._output(info, one), self._output(info, other)
+            if first.value == second.value:
+                raise ServiceError("Both are the same output")
+            for held, chosen in ((first, second.value), (second, first.value)):
+                if wrong := self._cant_be(Swap(held), chosen):
+                    raise ServiceError(f"They can't be exchanged. {held.question.get('label', one)}: {wrong}")
+            places = self._places(first, second.value)
+            places += [(after, before) for before, after in places]
+            uses = [use for held in (first, second) for use in self._swap(info, held, False).uses]
+            for use in dict.fromkeys((use.owner_kind, use.owner_id, use.owner_name) for use in uses):
+                self._exchanged(use, places)
+            if connected:
+                self._exchange_settings(str(first.value["channel"]), str(second.value["channel"]))
+            with self._database.write() as session:
+                row = self._row(session, setup_id)
+                row.answers = {**row.answers, "answers": _with(_known(info), places)}
+                self._rename_pieces(row, first, second)
+            return self.get(setup_id), list(dict.fromkeys(use.owner_id for use in uses if use.owner_kind == "device"))
+
+        return self._devices.together(do)
+
+    def _output(self, info: SetupInfo, question: str) -> Held:
+        held = next((one for one in self.equipment(info) if one.question["id"] == question), None)
+        if held is None or "channel" not in held.value:
+            raise NotFound("This setup has no such output")
+        if held.device is None:
+            raise ServiceError(f"{held.question.get('label', question)}: its output was deleted")
+        return held
+
+    def _exchanged(self, use: tuple[str, str, str], places: Sequence[tuple[dict[str, str], dict[str, str]]]) -> None:
+        """Have a device or a widget go by the other output."""
+        owner_kind, owner_id, called = use
+        try:
+            if owner_kind == "device":
+                device = self._devices.get(owner_id)
+                if not device.options_valid:
+                    raise ServiceError("its settings have to be saved on its own page first")
+                self._devices.update(owner_id, options=_with(device.options, places))
+            else:
+                options = _with(self._dashboards.widget(owner_id).options, places)
+                self._dashboards.update_widget(owner_id, options=options)
+        except InvalidOptions as error:
+            raise ServiceError(f"{called} can't use the other one: {'; '.join(error.errors.values())}") from None
+        except ServiceError as error:
+            raise ServiceError(f"{called} can't use the other one: {error}") from None
+
+    def _exchange_settings(self, one_id: str, other_id: str) -> None:
+        """What's about what's connected to two outputs: what they're called, and Mycodo's own settings of them. Those
+        of their module are about the output itself, such as its pin, and stay."""
+        pair = {one_id: other_id, other_id: one_id}
+        apart: dict[str, list[dict[str, Any]]] = {one_id: [], other_id: []}
+        for lock in self._devices.interlocks():
+            for mine, its in (lock.channel_ids, lock.channel_ids[::-1]):
+                if mine in pair:
+                    apart[pair[mine]].append({"channel": pair.get(its, its), "wait": lock.wait})
+        before = {}
+        for channel_id in pair:
+            device = self._devices.device_of_channel(channel_id)
+            channel = next(each for each in device.channels if each.id == channel_id)
+            # The name of an output with one channel is its device's
+            before[channel_id] = (device, channel, channel.name or (device.name if len(device.channels) == 1 else ""))
+        for channel_id, of_id in pair.items():
+            device, channel, _ = before[channel_id]
+            _, other, name = before[of_id]
+            settings = dict(other.settings or {}) if channel.type == other.type else {}
+            self._devices.update_channel(channel_id, settings=settings | {INTERLOCKS: apart[channel_id]})
+            if name and len(device.channels) == 1 and not channel.name:
+                self._devices.update(device.id, name=name)
+            elif name:
+                self._devices.update_channel(channel_id, name=name)
+
+    @staticmethod
+    def _rename_pieces(row: Setup, first: Held, second: Held) -> None:
+        """A device that's there for a question is called after it, in the setup."""
+        if first.device is None or second.device is None or first.device.id == second.device.id:
+            return
+        names = {first.device.id: (first, second), second.device.id: (second, first)}
+        for piece in row.pieces:
+            of = names.get(piece.device_id or "")
+            if of is not None and piece.name == of[0].question["id"]:
+                piece.name = str(of[1].question["id"])
 
     def answer(
         self,
@@ -976,7 +1112,8 @@ class SetupService:
                     else:
                         # It was hidden by another answer
                         plan.answers[question["id"]] = None
-            row.answers = {"parts": [*info.parts, *plan.parts], "answers": json.loads(json.dumps(plan.answers))}
+            answers = json.loads(json.dumps(plan.answers))
+            row.answers = {**row.answers, "parts": [*info.parts, *plan.parts], "answers": answers}
 
     # Taking it away
 
@@ -1753,6 +1890,15 @@ def _in_words(error: InvalidOptions, module: LoadedModule | None) -> str:
 
 def _chosen(blueprint: Blueprint) -> list[str]:
     return [part.id for part in blueprint.parts if part.chosen]
+
+
+def _others(blueprint: Blueprint, rows: Iterable[Setup]) -> list[Setup]:
+    """The setups of another version of a Blueprint that are there."""
+    return [
+        row
+        for row in rows
+        if row.added_at is not None and row.blueprint == blueprint.id and row.blueprint_version != blueprint.version
+    ]
 
 
 def _free(name: str, taken: Collection[str]) -> str:

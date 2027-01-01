@@ -42,6 +42,8 @@ EQUIPMENT = {"measurement": DeviceKind.INPUT, "channel": DeviceKind.OUTPUT}
 KINDS = tuple(DeviceKind)
 # And what's no device: a method, by its type, and what its points or steps are called in the file
 METHOD = "method"
+# What a question for an output can have beside what an option has: what to see to before it's tried
+BEFORE_TRYING = "before_trying"
 ROWS_OF = {"program": "steps", "schedule": "points"}
 # The answers that can be added up
 NUMBERS = {"integer", "number", "duration", "measurement_value"}
@@ -535,7 +537,13 @@ class _Check:
             if not isinstance(questions, list) or not all(isinstance(one, Mapping) for one in questions):
                 self._wrong(f"{where}questions", "questions is a list of dicts, each with an id and a type")
                 return
-        everything = [one for _, questions in listed for one in questions]
+        everything: list[Mapping[str, Any]] = [_as_option(one) for _, questions in listed for one in questions]
+        for one in (one for _, questions in listed for one in questions if BEFORE_TRYING in one):
+            at = f"questions.{one.get('id')}.{BEFORE_TRYING}"
+            if one.get("type") != "channel":
+                self._wrong(at, "Only an output is tried: this goes with a question of the type channel")
+            elif not isinstance(one[BEFORE_TRYING], str) or not one[BEFORE_TRYING].strip():
+                self._wrong(at, "This is a text")
         # Together: a question of a part can depend on one that's for all of them
         wrong = check_options(everything, "questions")
         self.problems += wrong or check_defaults(everything, "questions")
@@ -869,6 +877,11 @@ def referred(value: Any) -> tuple[str, str] | None:
     return (target, name) if target in REFERENCES and isinstance(name, str) else None
 
 
+def _as_option(question: Mapping[str, Any]) -> dict[str, Any]:
+    """A question without what only a question has."""
+    return {key: one for key, one in question.items() if key != BEFORE_TRYING}
+
+
 def _whole(value: Any, most: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= most
 
@@ -878,7 +891,7 @@ def _made(found: Mapping[str, Any], source: str, path: Path | None) -> Blueprint
     questions = [MappingProxyType(dict(one)) for one in found.get("questions", ())]
     for one in [*questions, *(one for part in parts or () for one in part.get("questions", ()))]:
         # What can't be asked raises here, and not while someone answers
-        build_model("question", [one])
+        build_model("question", [_as_option(one)])
     if parts is None:
         own = {name: found[name] for name in ("add", "dashboard") if name in found}
         made: tuple[Part, ...] = (_part_of(own | {"id": "", "name": found["name"]}),)

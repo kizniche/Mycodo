@@ -145,6 +145,15 @@ class SwapIn(_Taken):
     question: str = Field(description="One of the setup's `equipment`")
 
 
+class ExchangeIn(_Taken):
+    questions: tuple[str, str] = Field(description="Two outputs of the setup's `equipment`, by their questions")
+    connected: bool = Field(
+        default=False,
+        description="What's connected to the two is the other way around: their names, limits and what they're never "
+        "on together with are exchanged too",
+    )
+
+
 class MoreParts(_Taken):
     parts: list[str]
 
@@ -591,6 +600,21 @@ def add_blueprints(
     async def change_equipment(request: Request, setup_id: str, wanted: SwapIn) -> SetupOut:
         await edits(request)
         return await shown(await run_in_threadpool(setups.begin_swap, setup_id, wanted.question))
+
+    @api.post(
+        "/setups/{setup_id}/exchange",
+        summary="Exchange two of its outputs",
+        description="Everything of the setup that uses the one uses the other. To see what an output is, switch it on "
+        "for some seconds with /channels/{channel_id}/set.",
+        tags=tags,
+    )
+    async def exchange_outputs(request: Request, setup_id: str, wanted: ExchangeIn) -> SetupOut:
+        await edits(request)
+        info, changed = await run_in_threadpool(setups.exchange, setup_id, *wanted.questions, wanted.connected)
+        for device_id in changed:
+            await daemon.reload(device_id)
+        arranged()
+        return await shown(info)
 
     @api.post("/setups/{setup_id}/parts", summary="Begin to set up more of its parts", tags=tags)
     async def more_parts(request: Request, setup_id: str, wanted: MoreParts) -> SetupOut:

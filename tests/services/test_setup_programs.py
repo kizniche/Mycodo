@@ -283,6 +283,37 @@ def test_a_method_of_all_parts_is_there_while_one_of_them_goes_by_it(make, metho
     assert methods.all() == []
 
 
+def newer(setups, version="1.1"):
+    """The same file, in another version."""
+    setups.blueprints._found.clear()
+    setups.blueprints._add(read(f"BLUEPRINT = {DRYING | {'version': version}!r}", "it.py"), "it.py")
+
+
+def test_another_version_is_set_up_beside_the_first_and_says_which_it_is(make, devices, boards, methods, heater, fan):
+    setups = make()
+    first = setups.add(begun(setups, heater=heater).id)
+    again = setups.begin("drying")
+    assert (again.name, setups.other_versions(setups.blueprint("drying"))) == ("Drying 2", [])
+    setups.forget(again.id)
+    newer(setups)
+    assert [one.id for one in setups.other_versions(setups.blueprint("drying"))] == [first.id]
+    info = begun(setups, heater=heater, fan=fan)
+    assert info.name == "Drying 1.1"
+    second = setups.add(info.id)
+    assert {one.name for one in methods.all()} == {"Drying: Herbs", "Drying 1.1: Herbs"}
+    assert {one.group.name for one in devices.arrangement() if one.group} >= {"Drying", "Drying 1.1"}
+    assert setups.methods_of(first)["herbs"].id != setups.methods_of(second)["herbs"].id
+
+
+def test_an_output_that_something_else_switches_is_named(make, devices, heater, fan):
+    setups = make()
+    first = setups.add(begun(setups, heater=heater, fan=fan).id)
+    more = begun(setups, heater=heater, fan=fan)
+    assert setups.used_already(more, setups.look(more.id)) == [("Fan", ["Fan by the program"])]
+    # Not by what's of the setup itself
+    assert setups.used_already(first, setups.look(more.id)) == []
+
+
 def changed(path, value):
     """The file with something else in one place."""
     found = copy.deepcopy(DRYING)

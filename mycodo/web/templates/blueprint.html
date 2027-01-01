@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ blueprint.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
 {% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ blueprint.name }}{% endblock %}
-{% macro adds(items) %}
+{% macro adds(items, methods) %}
 <ul>
+  {% for one in methods %}
+  <li><b>{{ one.title }}</b> <span class="muted">({{ _("Program") if one.type == "program" else _("Schedule") }})</span>{% if one.about %}<div class="small">{{ one.about }}</div>{% endif %}</li>
+  {% endfor %}
   {% for view in items %}
   <li><b>{{ view.item.title or view.module }}</b> <span class="muted">({{ view.kind }}, {{ view.module }})</span>{% if view.missing %} <span class="tag error">{{ _("Module not installed") }}</span>{% endif %}{% if view.item.about %}<div class="small">{{ view.item.about }}</div>{% endif %}</li>
   {% endfor %}
@@ -11,6 +14,9 @@
 {% block content %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 {% if missing %}<p class="error" role="alert">{{ _("It uses modules that aren't installed: %(names)s. What needs them is left out, or can't be added.", names=missing|join(", ")) }}</p>{% endif %}
+{% if beside %}
+<p class="notice">{% for one in beside %}{{ _("Version %(version)s is set up as", version=one.blueprint_version) }} <a href="{{ path }}/setups/{{ one.id }}">{{ one.name }}</a>. {% endfor %}{{ _("This is version %(version)s. It's set up beside that and changes nothing of it.", version=blueprint.version) }}</p>
+{% endif %}
 <section class="card">
   <p>{{ blueprint.description }}</p>
   {% if blueprint.needs %}<p><b>{{ _("What you need:") }}</b> {{ blueprint.needs }}</p>{% endif %}
@@ -31,17 +37,17 @@
   <ul>{% for label in asks %}<li>{{ label }}</li>{% endfor %}</ul>
   {% endif %}
   <h2>{{ _("What it adds") }}</h2>
-  {% if shared %}{{ adds(shared) }}{% endif %}
+  {% if shared or blueprint.methods %}{{ adds(shared, blueprint.methods) }}{% endif %}
   {% for part, items in parts %}
   {% if blueprint.has_parts %}<h3>{{ part.name }}</h3>{% if part.description %}<p>{{ part.description }}</p>{% endif %}{% endif %}
-  {% if items %}{{ adds(items) }}{% endif %}
+  {% if items or part.methods %}{{ adds(items, part.methods) }}{% endif %}
   {% if part.widgets %}<p class="muted">{{ _("A dashboard with %(count)s widgets", count=part.widgets|length) }}</p>{% endif %}
   {% endfor %}
 </section>
 {% if used %}
 <section class="card">
   <h2>{{ _("Set up with it") }}</h2>
-  <ul>{% for info in used %}<li><a href="{{ path }}/setups/{{ info.id }}">{{ info.name }}</a></li>{% endfor %}</ul>
+  <ul>{% for info in used %}<li><a href="{{ path }}/setups/{{ info.id }}">{{ info.name }}</a> <span class="muted">({{ _("version %(version)s", version=info.blueprint_version) }}{% if not info.added_at %}, {{ _("not added yet") }}{% endif %})</span></li>{% endfor %}</ul>
 </section>
 {% endif %}
 <details class="card">

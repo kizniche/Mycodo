@@ -29,6 +29,13 @@ class Daemon(Plain):
     def __init__(self):
         super().__init__()
         self.works, self.tried, self.finding = {}, [], []
+        self.switched = []
+
+    async def switch(self, channel_id, state=None, amount=None, duration=None, by=""):
+        if not self.up:
+            raise DaemonDown
+        self.switched.append((channel_id, {"state": state, "amount": amount, "duration": duration, "by": by}))
+        return {}
 
     async def try_input(self, module, options):
         if not self.up:

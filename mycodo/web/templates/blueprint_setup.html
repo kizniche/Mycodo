@@ -29,6 +29,13 @@
   </tbody></table>
 </section>
 {% endif %}
+{% if outputs and info.draft is none %}
+<section class="card">
+  <h2>{{ _("Try the outputs") }}</h2>
+  <p class="muted">{{ _("Switch each on for a few seconds and see what comes on, before anything is left to it.") }}</p>
+  <div id="outputs">{% include "partials/blueprint_outputs.html" %}</div>
+</section>
+{% endif %}
 {% if equipment %}
 <section class="card flush">
   <div class="padded">
