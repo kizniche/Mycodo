@@ -219,10 +219,10 @@ def clock(monkeypatch):
 def test_a_board_over_serial(clock):
     port, module = over_serial(atlas_ph.AtlasPH)
     # Woken by the first command, which it doesn't carry out. It still measures by itself then
-    port.replies = [b"*WA\r", *[b""] * 5, b"7.001\r", b"*OK\r", b"*OK\r", b"?i,pH,1.98\r", b"*OK\r"]
+    port.replies = [b"*WA\r", *[b""] * 5, b"*OK\r", b"7.001\r", b"*OK\r", b"?i,pH,1.98\r", b"*OK\r"]
     module.setup()
     assert port.baud == 9600
-    assert port.written == [b"C,0\r", b"C,0\r", b"*OK,1\r", b"i\r"] and port.cleared == 4
+    assert port.written == [b"C,0\r", b"*OK,1\r", b"C,0\r", b"i\r"] and port.cleared == 4
     port.replies = [b"9.560\r", b"*OK\r"]
     assert module.measure() == {0: 9.56} and port.written[-1] == b"R\r"
     port.replies = [b"*ER\r"]
@@ -237,8 +237,11 @@ def test_a_calibration_over_serial(clock):
     port, module = over_serial(atlas_ph.AtlasPH)
     port.replies = [b"*OK\r"] * 3 + [b"?i,pH,1.98\r", b"*OK\r"]
     module.setup()
-    port.replies = [b"59 6F\r", b"*OK\r", b"6F 6C\r", b"*OK\r", b"*DONE\r"]
-    assert module.calibration_export() == "59 6F,6F 6C"
+    port.replies = [b"59 6F\r", b"*OK\r", b"6F 6C\r", b"*OK\r", b"*DONE\r", b"*OK\r"]
+    assert module.calibration_export() == "59 6F,6F 6C" and not port.replies
+    # It restarts with the last part, and doesn't say that it took it
+    port.replies = [b"*OK\r", b"*RE\r", *[b""] * 5, b"?Cal,2\r", b"*OK\r", b"?Slope,99.7,100.3\r", b"*OK\r"]
+    assert module.calibration_import("59 6F,6F 6C").startswith("Imported. Calibrated at 2 points")
     # Switched to I2C: it restarts, and nothing is waited for
     assert "Select I2C" in module.set_i2c_address("0x64")
     assert port.written[-1] == b"I2C,100\r"
@@ -400,3 +403,14 @@ def test_the_pump_over_serial_says_when_its_done(clock):
     assert module.get(0) is False
     module.set(0, "off")
     assert port.written[-1] == b"X\r" and not port.replies
+
+
+def test_the_co2_waits_until_its_warm_over_serial(clock, waited):
+    context = FakeContext()
+    port = context.bus.port("/dev/ttyUSB0")
+    port.replies = [b"*OK\r"] * 3 + [b"?i,CO2,1.0\r", b"*OK\r", b"*OK\r"]
+    options = {"connection": "uart", "uart": {"device": "/dev/ttyUSB0"}}
+    module = create(atlas_co2.AtlasCO2, options, context)
+    module.setup()
+    port.replies = [b"*warm\r", b"*OK\r", b"604\r", b"*OK\r"]
+    assert module.measure() == {0: 604.0} and atlas_co2.WARM_UP in waited

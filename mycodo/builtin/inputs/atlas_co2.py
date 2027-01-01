@@ -54,7 +54,7 @@ class AtlasCO2(_atlas.AtlasInput):
         self.board.ask("O,t,0")
 
     def values(self, count: int) -> list[float]:
-        if "warm" in self.board.ask("R").lower():
+        if self.board.ask("R").lower() == _atlas.WARMING_UP:
             time.sleep(WARM_UP)
         return super().values(count)
 

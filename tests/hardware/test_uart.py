@@ -81,6 +81,16 @@ def test_a_port_that_goes_away(line):
             port.write(b"x")
 
 
+def test_a_port_that_goes_away_is_opened_again_whatever_is_done_first(line):
+    far, port = line
+    os.close(far)
+    # What was waiting is forgotten before a question: that fails with an error of its own kind
+    with pytest.raises(UartError, match="stopped working"):
+        for _ in range(3):
+            port.clear()
+    assert port._port is None and not port.closed
+
+
 def test_a_port_that_isnt_there():
     with pytest.raises(UartError, match="There's no serial port /dev/ttyNONE9"):
         Port("/dev/ttyNONE9", 9600).open()

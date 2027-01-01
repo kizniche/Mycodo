@@ -419,7 +419,7 @@ class Doser(Output):
 
     def set(self, channel, state=None, amount=None, duration=None):
         # A small amount is over at once
-        Doser.left = amount if state == "on" and amount > 1 else 0
+        Doser.left = amount if state == "on" and (amount or 0) > 1 else 0
 
     def get(self, channel):
         return Doser.left or False
@@ -445,6 +445,9 @@ async def test_an_amount_ends_by_itself(database, registry, store, devices, writ
         given = await daemon.switch(acid.id, amount=0.5)
         assert (given.state, given.by, given.problem) == ("off", "the end of its amount", "")
         assert daemon.status_of(doser.id).state == "running"
+        # Without an amount, there's none that could be over: it didn't do it
+        asked = await daemon.switch(acid.id, "on", duration=5)
+        assert (asked.state, asked.problem) == ("on", "Asked on, and it reports off")
     finally:
         await daemon.stop()
 

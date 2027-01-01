@@ -18,6 +18,8 @@ STRINGS = 50
 # What a board says over serial besides its answers: an answer's end, and what it makes of its supply and its restarts
 END, REFUSED, LAST_STRING = "*OK", "*ER", "*DONE"
 STOP = "X"
+# What a sensor answers instead of a value while it's warming up
+WARMING_UP = "*warm"
 
 INTERFACES: Any = ["i2c", "uart", "usb"]
 GUIDE = (
@@ -165,6 +167,10 @@ def set_address(default: str) -> Any:
     }
 
 
+class Silent(ModuleError):
+    """A board on a serial port didn't answer."""
+
+
 class Board:
     """A board on an I2C bus."""
 
@@ -214,8 +220,9 @@ class SerialBoard(Board):
         # One that sleeps is woken by the first command, and doesn't carry it out
         with contextlib.suppress(ModuleError):
             self.ask("C,0")
-        self.ask("C,0")
+        # Before anything else that's waited for: with this off, no answer has an end
         self.ask("*OK,1")
+        self.ask("C,0")
 
     def send(self, command: str) -> None:
         self.device.write(f"{command}\r".encode("ascii"))
@@ -230,13 +237,15 @@ class SerialBoard(Board):
             if line == END:
                 return answer
             if line == LAST_STRING or (command == STOP and line.startswith(LAST_STRING)):
-                # A pump also says so by itself, with the volume, when it has given all of it
+                # A pump also says so by itself, with the volume, when it has given all of it. An end that follows
+                # isn't to be taken for that of the next command
+                self.device.read_until(b"\r", TAKES)
                 return line
             if line == REFUSED:
                 raise ModuleError(f"The {self.name} board doesn't take the command {command}")
-            if line and not line.startswith("*"):
+            if line and (not line.startswith("*") or line.lower() == WARMING_UP):
                 answer = line
-        raise ModuleError(
+        raise Silent(
             f"The {self.name} board gave no answer to {command}. Check the port and the baud rate, that the board's TX "
             "goes to RX and its RX to TX, and that it's set to serial: one that's set to I2C has a blue light"
         )
@@ -373,7 +382,7 @@ class AtlasInput(AtlasDevice, Input):
         for part in strings[:-1]:
             self.board.ask(f"Import,{part}")
         # It restarts as soon as it has the last one, and may not get to answer
-        with contextlib.suppress(NoAnswer):
+        with contextlib.suppress(NoAnswer, Silent):
             self.board.ask(f"Import,{strings[-1]}")
         time.sleep(2)
         return f"Imported. {self.calibration()}"

@@ -382,7 +382,8 @@ class DeviceBus:
 
     def let_go_of_ports(self) -> None:
         """Another device can have the serial ports. A read that's waiting for one ends."""
-        for port in self._ports.values():
+        # A thread of the module can ask for one just now
+        for port in list(self._ports.values()):
             port.close()
         self._ports = {}
 

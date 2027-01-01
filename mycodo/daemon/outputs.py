@@ -1737,7 +1737,7 @@ class OutputRunner(Runner):
             if tried or over or not was_known:
                 self._tell(channel)
             return
-        if channel.dose and channel.on and not reported:
+        if channel.dose and channel.on and channel.amount is not None and not reported:
             # All of it was given, a small amount before this first look. Nobody switched it off
             self._is_at(channel, reported, DOSE_OVER)
             self._all_right()

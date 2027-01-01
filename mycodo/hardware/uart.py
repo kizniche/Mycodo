@@ -14,6 +14,15 @@ from typing import Any
 
 from mycodo.module.hardware import Bytes, UartError
 
+# What a port raises that doesn't work. termios has an error of its own, which is no OSError, and is there on Linux
+FAILS: tuple[type[Exception], ...] = (OSError,)
+with contextlib.suppress(ImportError):
+    import termios
+
+    FAILS = (OSError, termios.error)
+# It also refuses a baud rate that there isn't
+CANT_OPEN: tuple[type[Exception], ...] = (*FAILS, ValueError)
+
 DEV = Path("/dev")
 # The names a port is offered by. The first ones stay the same when adapters are plugged in another order
 _NAMES = ("serial/by-id/*", "serial[0-9]", "ttyAMA*", "ttyUSB*", "ttyACM*")
@@ -77,7 +86,7 @@ class Port:
             self._port = serial.Serial(
                 self.device, self.baud, timeout=STEP, write_timeout=WRITE_TIMEOUT, exclusive=True
             )
-        except (OSError, ValueError) as error:
+        except CANT_OPEN as error:
             # pyserial's own error is an OSError
             raise UartError(self._why(error)) from None
         self._waiting = b""
@@ -95,7 +104,7 @@ class Port:
     def _let_go(self) -> None:
         port, self._port = self._port, None
         if port is not None:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(*FAILS):
                 port.close()
 
     def _read(
@@ -130,7 +139,7 @@ class Port:
                 self._open()
                 try:
                     return what(self._port)
-                except OSError as error:
+                except FAILS as error:
                     # An adapter that was unplugged. It's opened again the next time
                     self._let_go()
                     raise UartError(f"The serial port {self.device} stopped working: {error}") from None
