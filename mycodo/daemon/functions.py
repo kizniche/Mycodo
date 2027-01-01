@@ -855,10 +855,10 @@ class FunctionRunner(Runner):
         self._outputs.late = ""
         self._outputs.forget()
         self._forget_noted()
-        waited = self._context.waits
+        self._context.said_it_waits = False
         try:
             said = await super()._in_its_turn(name, values)
-            if self._stands_down and self._context.waits and self._context.waits != waited:
+            if self._stands_down and self._context.said_it_waits:
                 # It was paused, and isn't any more: known from here on, and not only once a run has worked
                 self._save_stands_down(False)
             await self._outputs.count()

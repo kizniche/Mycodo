@@ -672,6 +672,8 @@ class DeviceContext:
         self.again: float | datetime | None = None
         # Why it wants no say over its channels, and whether this run is its period's own
         self.stands_down = ""
+        # Whether its module has called waiting(): "waits" can be the daemon's own word too, as for the clock
+        self.said_it_waits = False
         self.on_time = True
         # Saves some of its own options, on the loop: its runner has them before this returns
         self.on_save_options: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None
@@ -856,6 +858,7 @@ class DeviceContext:
 
     def waiting(self, why: str) -> None:
         self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"
+        self.said_it_waits = True
 
     def stand_down(self, why: str) -> None:
         self.stands_down = str(why)[:SHOWN_MOST] or "It stands down"
