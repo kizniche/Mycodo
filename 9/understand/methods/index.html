@@ -1071,6 +1071,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Steps with something for you to do">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#being-told-in-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Being told in time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-time-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the time counts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1109,6 +1137,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-happened-in-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What happened in a run
+      
+    </span>
+  </a>
   
 </li>
       
@@ -1679,6 +1718,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Steps with something for you to do">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#being-told-in-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Being told in time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-time-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the time counts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1717,6 +1784,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-happened-in-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What happened in a run
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2012,6 +2090,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li><strong>the step is over once it's done</strong> makes <strong>Done</strong> the end of the step. It's for what you can see and Mycodo can't: the tun is empty, so the pump can stop and the next step can begin. If the step has a time or waits for a measurement as well, whichever comes first ends it. That way a level switch and a person can back each other up. A step without either needs a time that's long enough, or it would be over at once. To have no limit at all, enter 0 minutes and select <strong>the step waits until it's done</strong> instead.</li>
 </ul>
 <p>A sensor can press <strong>Done</strong> for you. Beside each thing to do is a list that says <strong>you say when it's done</strong>. Select one of the <a href="#several-values-in-one-program">program's values</a> there instead, such as a level switch, or a thermometer that has to be at least at 78 °C. As soon as it's due and the sensor says so, it's ticked off. The button stays, for the day the switch gets stuck. In Run a Program, select what measures that value.</p>
+<h3 id="being-told-in-time">Being told in time<a class="headerlink" href="#being-told-in-time" title="Permanent link">&para;</a></h3>
+<p>Being told that the hops are due is of little use if they're still in the freezer. Under <strong>Reminders</strong>, each thing to do has two times, both of them optional:</p>
+<ul>
+<li><strong>Tell me before</strong> sends word a few minutes ahead, so you can weigh the hops while the boil is still going. This looks ahead through the steps whose length is known, even into the next ones. It can't look past a step that waits for a measurement or for you, since nobody knows how long that will take. You're then told as soon as it can be known.</li>
+<li><strong>Again until it's done, every</strong> repeats it until you've pressed <strong>Done</strong>, 30 times at most.</li>
+</ul>
+<p>If you press <strong>More time</strong> or move the program back, and the hops are further away again than <strong>Tell me before</strong> says, you're told a second time when they come closer.</p>
+<p>What you're told with is up to you, because a reminder runs Actions of Run a Program. For a message on your phone, add <strong>Send a message</strong> to the lists <strong>Some time before there's something to do</strong> and <strong>When there's something to do</strong>. In a noisy brewery, a lamp or a buzzer may be the better choice: any Output will do. Turn it on in <strong>When there's something to do</strong>, and off in <strong>When nothing is left to do</strong>.</p>
+<p>If you've entered the address of your Mycodo under <a href="../notifications/#a-message-from-a-function">Notifications</a>, tapping the message opens the page with the button <strong>Done</strong>.</p>
+<p>Above the buttons, the page of the Function and the <a href="../dashboards/#a-program-and-its-steps">Program widget</a> show when <strong>You're needed</strong> next, and for what: "in 25 min: Add the aroma hops". That's how you know whether there's enough time to walk the dog. If there's a step in between whose length isn't known, it says "at the earliest".</p>
+<h3 id="when-the-time-counts">When the time counts<a class="headerlink" href="#when-the-time-counts" title="Permanent link">&para;</a></h3>
 <p>In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.</p>
 <p>A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under <strong>Goes by the run</strong>.</p>
 <h2 id="several-values-in-one-program">Several values in one program<a class="headerlink" href="#several-values-in-one-program" title="Permanent link">&para;</a></h2>
@@ -2091,6 +2180,12 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h3 id="running-another-program">Running another program<a class="headerlink" href="#running-another-program" title="Permanent link">&para;</a></h3>
 <p>A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with <strong>Another program</strong> in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under <strong>Starts on</strong> is.</p>
 <p>The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under <strong>Measurements for its other values</strong> stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.</p>
+<h2 id="what-happened-in-a-run">What happened in a run<a class="headerlink" href="#what-happened-in-a-run" title="Permanent link">&para;</a></h2>
+<p>A brew that turned out well is worth repeating, and one that didn't is worth understanding. Run a Program keeps a log of every run. You'll find the newest ones under <strong>Runs</strong> on its page.</p>
+<p>Select one to see each step it went through: when it began, how long it was meant to last and how long it did, what ended it, and the lowest, average, and highest value of everything the run measured. Below each step is what happened in it, with the time. That includes what you ticked off and what you didn't, every value you set by hand, a freeze, and how long Mycodo was off.</p>
+<p>If you select another program in the settings and the run goes on with it, the run keeps the name it began with, and the log says from when on it went by the other one. <strong>Another program</strong> in the widget begins a new run instead.</p>
+<p>There's room for a <strong>Note</strong> as well, such as "Missed the mash temperature by 2 °C, next time heat the water to 74 °C".</p>
+<p>A run is over when the program has finished, when you begin another one, or when you deactivate the Function. The 50 newest are kept, which you can change under <strong>Runs kept in the log</strong>. Deleting a run only deletes its log and its note, not what was measured. If you delete the Function, its log is deleted with it.</p>
 <h2 id="several-programs-in-step-with-each-other">Several programs in step with each other<a class="headerlink" href="#several-programs-in-step-with-each-other" title="Permanent link">&para;</a></h2>
 <p>Values that change in a line or follow a schedule of their own need a program each. In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.</p>
 <p><a href="../../reference/functions/run_program/">Run a Program</a> solves this. It runs one program, keeps count of the days, and has commands to freeze the count or move it to a different day. In a PID or a Follow Function you then select it under <strong>Goes by the run</strong>, and the program of that Function will always be at the same step and day as the run. The programs need to have the same steps, but each has values of its own.</p>

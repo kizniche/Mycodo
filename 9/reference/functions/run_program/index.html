@@ -1645,6 +1645,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>Yes or no. At first yes</td>
 <td>A computer without a clock of its own doesn't know the time until it has it from the network. What goes by this waits with it.</td>
 </tr>
+<tr>
+<td><strong>Runs kept in the log</strong></td>
+<td>A whole number. From 0 to 1000. At first 50</td>
+<td>What happened in each run, step by step, is on this page under "Runs". With more than this the oldest goes. 0 to log none.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="its-actions">Its Actions<a class="headerlink" href="#its-actions" title="Permanent link">&para;</a></h2>
@@ -1669,8 +1674,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>After the time that's set in the step under "Should be reached within", and it goes on waiting. Also when a step that went on to the next after its longest time wasn't through. Once each time the step begins.</td>
 </tr>
 <tr>
+<td><strong>Some time before there's something to do</strong></td>
+<td>For each thing to do in a program that has a time under "Tell me before". It looks ahead through the steps whose length is known, and not past one that waits for something. {message} says what comes, in which step and in how long, and {task} only what.</td>
+</tr>
+<tr>
 <td><strong>When there's something to do</strong></td>
-<td>Once for each thing to do in a step, when it comes, also when the step is over by then. Not for one that's done already. {message} says what and in which step, and {task} only what.</td>
+<td>Once for each thing to do in a step, when it comes, also when the step is over by then, and again until it's done if it has a time under "Again until it's done". Not for one that's done already. {message} says what and in which step, and {task} only what.</td>
+</tr>
+<tr>
+<td><strong>When nothing is left to do</strong></td>
+<td>Once all that there was to do is done, or the program is finished. For a lamp or a buzzer that's on until somebody has been there.</td>
 </tr>
 <tr>
 <td><strong>When a step ends</strong></td>
@@ -1970,6 +1983,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Wait until the clock is right</td>
 <td><code>wait_for_clock</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Runs kept in the log</td>
+<td><code>keep_runs</code></td>
 <td></td>
 </tr>
 </tbody>
