@@ -181,6 +181,14 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/ads1115/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/ds18b20/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/fan_speed/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
@@ -202,6 +210,14 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/raspberry_pi_power/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/scd4x/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/sht3x/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>

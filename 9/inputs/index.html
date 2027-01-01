@@ -828,6 +828,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../reference/inputs/ads1115/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADS1115
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../reference/inputs/system_cpu_load/" class="md-nav__link">
         
   
@@ -892,6 +920,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Disk space
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/inputs/ds18b20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DS18B20
   
 
     
@@ -1088,6 +1144,62 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Raspberry Pi: power supply
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/inputs/scd4x/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCD4x (40, 41)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/inputs/sht3x/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHT3x (30, 31, 35)
   
 
     
@@ -3378,6 +3490,14 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>The one with the sensor's name, such as <a href="../reference/inputs/htu21d/">HTU21D</a></td>
 </tr>
 <tr>
+<td>A DS18B20 or a relative of it, on a 1-Wire bus</td>
+<td><a href="../reference/inputs/ds18b20/">DS18B20</a></td>
+</tr>
+<tr>
+<td>A sensor that gives a voltage, such as many for soil moisture or pressure</td>
+<td><a href="../reference/inputs/ads1115/">ADS1115</a>, a converter that the sensor is connected to. What the voltage stands for is set with <a href="measurements/#rescaling">rescaling</a></td>
+</tr>
+<tr>
 <td>A switch, a door contact, or a float switch on a pin</td>
 <td><a href="../reference/inputs/gpio_switch/">GPIO pin: switch</a></td>
 </tr>
@@ -3399,6 +3519,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
+<p>The Inputs for the DS18B20, the SHT3x, the SCD4x and the ADS1115 are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, <a href="https://github.com/kizniche/Mycodo/issues">tell us</a> whether it works, and above all if it doesn't.</p>
 <p>If your sensor isn't among them, it takes a <a href="../develop/modules/">module</a>, which is a file that describes how the sensor is read.</p>
 <h2 id="all-inputs">All Inputs<a class="headerlink" href="#all-inputs" title="Permanent link">&para;</a></h2>
 <table>
@@ -3410,6 +3531,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
+<td><a href="../reference/inputs/ads1115/">ADS1115</a></td>
+<td>Four voltages, each between its pin and ground. It's how a sensor with an analog output is connected to a Raspberry Pi, which can't measure a voltage itself.</td>
+</tr>
+<tr>
 <td><a href="../reference/inputs/system_cpu_load/">CPU load</a></td>
 <td>How busy the computer Mycodo runs on is: how many programs wanted its processor over the last 1, 5 and 15 minutes, and how much of the processor's time was used, in percent.</td>
 </tr>
@@ -3420,6 +3545,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><a href="../reference/inputs/system_disk/">Disk space</a></td>
 <td>How much space is free on a disk or memory card, and how much is used.</td>
+</tr>
+<tr>
+<td><a href="../reference/inputs/ds18b20/">DS18B20</a></td>
+<td>Temperature, with many sensors on one pin if you like. The DS18S20 and the DS1822 are read in the same way.</td>
 </tr>
 <tr>
 <td><a href="../reference/inputs/fan_speed/">Fan speed</a></td>
@@ -3450,6 +3579,14 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>Records when the voltage a Raspberry Pi gets is too low: 1 from when it drops, 0 when it's right again. A Pi with too little voltage slows down, loses USB devices or restarts, often without a word about why.</td>
 </tr>
 <tr>
+<td><a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a></td>
+<td>Carbon dioxide, temperature and humidity, with the dew point and the vapor pressure deficit worked out from the last two.</td>
+</tr>
+<tr>
+<td><a href="../reference/inputs/sht3x/">SHT3x (30, 31, 35)</a></td>
+<td>Humidity and temperature, with the dew point and the vapor pressure deficit worked out from them. It has a heater that can dry it after condensation.</td>
+</tr>
+<tr>
 <td><a href="../reference/inputs/ttn_storage/">The Things Network: values of a device</a></td>
 <td>Records what a LoRaWAN device sends over The Things Network, from the messages its Storage Integration keeps. What was sent while Mycodo was off is recorded afterwards, each value at the time its message arrived.</td>
 </tr>
@@ -3473,6 +3610,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
+<td>Carbon dioxide</td>
+<td><a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a></td>
+</tr>
+<tr>
 <td>CPU load (1 minute)</td>
 <td><a href="../reference/inputs/system_cpu_load/">CPU load</a></td>
 </tr>
@@ -3490,7 +3631,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Dew point</td>
-<td><a href="../reference/inputs/htu21d/">HTU21D</a></td>
+<td><a href="../reference/inputs/htu21d/">HTU21D</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a>, <a href="../reference/inputs/sht3x/">SHT3x (30, 31, 35)</a></td>
 </tr>
 <tr>
 <td>Disk space</td>
@@ -3509,6 +3650,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><a href="../reference/inputs/fan_speed/">Fan speed</a></td>
 </tr>
 <tr>
+<td>Electrical potential</td>
+<td><a href="../reference/inputs/ads1115/">ADS1115</a></td>
+</tr>
+<tr>
 <td>Frequency</td>
 <td><a href="../reference/inputs/pulse_counter/">GPIO pin: pulses</a></td>
 </tr>
@@ -3518,7 +3663,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Humidity</td>
-<td><a href="../reference/inputs/htu21d/">HTU21D</a></td>
+<td><a href="../reference/inputs/htu21d/">HTU21D</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a>, <a href="../reference/inputs/sht3x/">SHT3x (30, 31, 35)</a></td>
 </tr>
 <tr>
 <td>Memory</td>
@@ -3542,11 +3687,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Temperature</td>
-<td><a href="../reference/inputs/system_temperature/">CPU temperature</a>, <a href="../reference/inputs/htu21d/">HTU21D</a>, <a href="../reference/inputs/tmp006/">TMP006</a></td>
+<td><a href="../reference/inputs/system_temperature/">CPU temperature</a>, <a href="../reference/inputs/ds18b20/">DS18B20</a>, <a href="../reference/inputs/htu21d/">HTU21D</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a>, <a href="../reference/inputs/sht3x/">SHT3x (30, 31, 35)</a>, <a href="../reference/inputs/tmp006/">TMP006</a></td>
 </tr>
 <tr>
 <td>Vapor pressure deficit</td>
-<td><a href="../reference/inputs/htu21d/">HTU21D</a></td>
+<td><a href="../reference/inputs/htu21d/">HTU21D</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a>, <a href="../reference/inputs/sht3x/">SHT3x (30, 31, 35)</a></td>
 </tr>
 <tr>
 <td>Voltage too low</td>
