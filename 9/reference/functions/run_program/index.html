@@ -1590,7 +1590,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Starts a program and takes it through its steps: the phases of a grow, an incubation, a mash. It counts the days, and runs Actions as each step begins and ends.</p>
 <p>A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at 26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's at, and goes on to the next step when it's time.</p>
 <p>By itself this switches nothing. What the program does is up to you: add Actions that run when a step begins or ends, to switch the lights or write in the log.</p>
-<p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
+<p>Other Functions can go by it, so all of them are at the same day of the grow: have a PID, a Bang-Bang Control or a Follow Function go by "A program", and choose this Function there under "Run by". Freeze it, or put it on another day, and they follow.</p>
 <p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, such as a switch that says that a tank is full: those are measured by what you add under Measurements for more values.</p>
 <p>What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a dashboard when it comes, "Done" ticks it off, and Actions under "When there's something to do" can send you a message. A sensor can tick it off as well, if the step says so.</p>
 <p>"Stop" is for when something is wrong: all that goes by this is off at once, and so is what its Actions switched. It keeps its place, and "Resume" goes on from there. "Freeze" only stops the time: a temperature is held meanwhile.</p>
@@ -1673,6 +1673,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Measurements for more values › <strong>Measurement</strong> (needed)</td>
 <td>A measurement of another device</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Programs in step with it</strong></td>
+<td>A list</td>
+<td>More programs that are always at the same step and day as this one, such as the humidity of a grow beside its temperature. What goes by this then asks which of them. They should have the same steps, each with values of its own, and are frozen and moved along with it. <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td>Programs in step with it › <strong>Program</strong> (needed)</td>
+<td>A program</td>
 <td></td>
 </tr>
 <tr>
@@ -2013,6 +2023,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Measurements for more values › Measurement</td>
 <td><code>measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Programs in step with it</td>
+<td><code>in_step</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Programs in step with it › Program</td>
+<td><code>program</code></td>
 <td></td>
 </tr>
 <tr>

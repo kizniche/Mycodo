@@ -1700,7 +1700,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tbody>
 <tr>
 <td><strong>Setpoint from</strong></td>
-<td>• A number <em>(at first)</em><br>• A method: a schedule or a program<br>• Another measurement</td>
+<td>• A number <em>(at first)</em><br>• A schedule<br>• A program<br>• Another measurement</td>
 <td></td>
 </tr>
 <tr>
@@ -1709,19 +1709,24 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><em>Shown when "Setpoint from" is "A number".</em></td>
 </tr>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
-<td><em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
+<td><em>Shown when "Setpoint from" is "A schedule".</em></td>
 </tr>
 <tr>
-<td><strong>Goes by the run</strong></td>
+<td><strong>Run by</strong> (needed)</td>
 <td>Another device</td>
-<td>A Function that runs a program, such as the phases of a grow. The method is then where that is: frozen with it, and moved with it. Without one it begins when this is activated. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>The Run a Program Function with the program. It takes the program through its steps, and has the buttons to freeze it, to stop it and to go on. This then goes by the step that it's in. <em>Shown when "Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which of its programs</strong> (needed)</td>
+<td>A program</td>
+<td><em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Which value of the program</strong></td>
 <td>One of the program's values</td>
-<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Where a step has none, go by the program's own value</strong></td>
@@ -1731,7 +1736,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Wait until the clock is right</strong></td>
 <td>Yes or no. At first yes</td>
-<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A schedule".</em></td>
 </tr>
 <tr>
 <td><strong>Measurement to follow</strong> (needed)</td>
@@ -1741,7 +1746,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Offset</strong></td>
 <td>A difference, in the measurement's unit. At first 0</td>
-<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "Setpoint from" is "Another measurement" or "A method: a schedule or a program".</em></td>
+<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "Setpoint from" is "Another measurement" or "A schedule" or "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Maximum age</strong></td>
@@ -1751,7 +1756,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Power from the program</strong></td>
 <td>One of the program's values</td>
-<td>One of the program's values that says how much the output gives, such as 75 % to keep a kettle boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint is held. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>One of the program's values that says how much the output gives, such as 75 % to keep a kettle boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint is held. <em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 </tbody>
 </table>
@@ -1985,7 +1990,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tbody>
 </table>
 <h3 id="follow-this-method">Follow this method<a class="headerlink" href="#follow-this-method" title="Permanent link">&para;</a></h3>
-<p>The setpoint then comes from this schedule or program. A program begins now, at its first step.</p>
+<p>The setpoint then comes from this schedule. A program is begun by the Run a Program Function that runs it.</p>
 <table>
 <thead>
 <tr>
@@ -1996,8 +2001,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
 <td></td>
 </tr>
 </tbody>
@@ -2068,7 +2073,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Setpoint from</td>
 <td><code>setpoint_source</code></td>
-<td><code>number</code>, <code>method</code>, <code>measurement</code></td>
+<td><code>number</code>, <code>schedule</code>, <code>program</code>, <code>measurement</code></td>
 </tr>
 <tr>
 <td>Setpoint</td>
@@ -2076,13 +2081,18 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
-<td>Method</td>
+<td>Schedule</td>
 <td><code>setpoint_method</code></td>
 <td></td>
 </tr>
 <tr>
-<td>Goes by the run</td>
+<td>Run by</td>
 <td><code>setpoint_run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which of its programs</td>
+<td><code>setpoint_program</code></td>
 <td></td>
 </tr>
 <tr>

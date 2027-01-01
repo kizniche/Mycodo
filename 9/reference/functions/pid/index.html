@@ -1641,7 +1641,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Every period it looks at how far the measurement is from the setpoint, and works out how much to ask of the output, from 0 to 100 %. A heater that's on or off is then on for that part of the period, a dimmable one is set to that duty cycle, and a pump gives that part of the most per run.</p>
 <p>Three gains say how strongly it acts. Kp: how much for each degree it's away from the setpoint. Ki: how much more for every minute it stays away, which makes up for the heat that's always lost. Kd: how much less when it's already coming closer fast. A PID that's right for one place isn't for another, so try it.</p>
 <p>The first gains are for a temperature in a small room or tent. Watch it for some hours. If it goes above and below the setpoint again and again, halve Ki, then Kp. If it stays below the setpoint, or takes very long, raise them a little. Kd can stay 0 at first. For something else, such as humidity, pH or EC, begin with a Kp that gives about a quarter of the output for the largest distance you'd accept, and a Ki of a twentieth of that.</p>
-<p>To set it up: choose the measurement, the setpoint and the output, save, and activate it. The setpoint can be a number, or follow a schedule or a program that you make under Methods, or another measurement. With "Goes by the run" it's at the same step and day as a Run a Program Function. Pausing this doesn't stop a program that it follows by itself: its time goes on.</p>
+<p>To set it up: choose the measurement, the setpoint and the output, save, and activate it. The setpoint can be a number, or come from a schedule that you make under Methods, from another measurement, or from a program that a Run a Program Function runs. Pausing this doesn't stop that program: its time goes on.</p>
 <p>If the output is on or off, a relay or a compressor, set its shortest time on and off on the output's page. This takes them into account and makes up for it in later periods. With an output for each direction, use a band: it does nothing within that distance of the setpoint, so heating and cooling don't take turns.</p>
 <h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
 <p>Every 30 seconds, unless you change its period. How often it works out how much to give. 30 seconds is right for the air in a tent, and some minutes for a tank after a dose, which has to mix first. A relay is switched on once in each period at most, so a longer one is kinder to it.</p>
@@ -1723,7 +1723,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tbody>
 <tr>
 <td><strong>Setpoint from</strong></td>
-<td>• A number <em>(at first)</em><br>• A method: a schedule or a program<br>• Another measurement</td>
+<td>• A number <em>(at first)</em><br>• A schedule<br>• A program<br>• Another measurement</td>
 <td></td>
 </tr>
 <tr>
@@ -1732,19 +1732,24 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><em>Shown when "Setpoint from" is "A number".</em></td>
 </tr>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
-<td><em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
+<td><em>Shown when "Setpoint from" is "A schedule".</em></td>
 </tr>
 <tr>
-<td><strong>Goes by the run</strong></td>
+<td><strong>Run by</strong> (needed)</td>
 <td>Another device</td>
-<td>A Function that runs a program, such as the phases of a grow. The method is then where that is: frozen with it, and moved with it. Without one it begins when this is activated. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>The Run a Program Function with the program. It takes the program through its steps, and has the buttons to freeze it, to stop it and to go on. This then goes by the step that it's in. <em>Shown when "Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which of its programs</strong> (needed)</td>
+<td>A program</td>
+<td><em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Which value of the program</strong></td>
 <td>One of the program's values</td>
-<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Where a step has none, go by the program's own value</strong></td>
@@ -1754,7 +1759,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Wait until the clock is right</strong></td>
 <td>Yes or no. At first yes</td>
-<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A schedule".</em></td>
 </tr>
 <tr>
 <td><strong>Measurement to follow</strong> (needed)</td>
@@ -1764,7 +1769,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Offset</strong></td>
 <td>A difference, in the measurement's unit. At first 0</td>
-<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "Setpoint from" is "Another measurement" or "A method: a schedule or a program".</em></td>
+<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "Setpoint from" is "Another measurement" or "A schedule" or "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Maximum age</strong></td>
@@ -1774,7 +1779,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Power from the program</strong></td>
 <td>One of the program's values</td>
-<td>One of the program's values that says how much the output gives, such as 75 % to keep a kettle boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint is held. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>One of the program's values that says how much the output gives, such as 75 % to keep a kettle boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint is held. <em>Shown when "Setpoint from" is "A program".</em></td>
 </tr>
 </tbody>
 </table>
@@ -2023,7 +2028,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tbody>
 </table>
 <h3 id="follow-this-method">Follow this method<a class="headerlink" href="#follow-this-method" title="Permanent link">&para;</a></h3>
-<p>The setpoint then comes from this schedule or program. A program begins now, at its first step.</p>
+<p>The setpoint then comes from this schedule. A program is begun by the Run a Program Function that runs it.</p>
 <table>
 <thead>
 <tr>
@@ -2034,8 +2039,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
 <td></td>
 </tr>
 </tbody>
@@ -2144,7 +2149,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Setpoint from</td>
 <td><code>setpoint_source</code></td>
-<td><code>number</code>, <code>method</code>, <code>measurement</code></td>
+<td><code>number</code>, <code>schedule</code>, <code>program</code>, <code>measurement</code></td>
 </tr>
 <tr>
 <td>Setpoint</td>
@@ -2152,13 +2157,18 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
-<td>Method</td>
+<td>Schedule</td>
 <td><code>setpoint_method</code></td>
 <td></td>
 </tr>
 <tr>
-<td>Goes by the run</td>
+<td>Run by</td>
 <td><code>setpoint_run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which of its programs</td>
+<td><code>setpoint_program</code></td>
 <td></td>
 </tr>
 <tr>

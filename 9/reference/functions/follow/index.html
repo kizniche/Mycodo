@@ -1554,28 +1554,33 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tbody>
 <tr>
 <td><strong>It follows</strong></td>
-<td>• A method: a schedule or a program <em>(at first)</em><br>• A measurement</td>
+<td>• A schedule <em>(at first)</em><br>• A program<br>• A measurement</td>
 <td></td>
 </tr>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
-<td>One that gives on and off, or a percentage. <em>Shown when "It follows" is "A method: a schedule or a program".</em></td>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
+<td>One that gives on and off, or a percentage. <em>Shown when "It follows" is "A schedule".</em></td>
 </tr>
 <tr>
-<td><strong>Goes by the run</strong></td>
+<td><strong>Run by</strong> (needed)</td>
 <td>Another device</td>
-<td>A Function that runs a program, such as the phases of a grow. The method is then where that is: frozen with it, and moved with it. Without one it begins when this is activated. <em>Shown when "It follows" is "A method: a schedule or a program".</em></td>
+<td>The Run a Program Function with the program. It takes the program through its steps, and has the buttons to freeze it, to stop it and to go on. This then goes by the step that it's in. <em>Shown when "It follows" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which of its programs</strong> (needed)</td>
+<td>A program</td>
+<td><em>Shown when "It follows" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Which value of the program</strong></td>
 <td>One of the program's values</td>
-<td>For a program with more values than one, such as a pump beside a temperature: one that gives on and off, or a percentage. The output is off in a step that has none for it. <em>Shown when "It follows" is "A method: a schedule or a program".</em></td>
+<td>For a program with more values than one, such as a pump beside a temperature: one that gives on and off, or a percentage. The output is off in a step that has none for it. <em>Shown when "It follows" is "A program".</em></td>
 </tr>
 <tr>
 <td><strong>Wait until the clock is right</strong></td>
 <td>Yes or no. At first yes</td>
-<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "It follows" is "A method: a schedule or a program".</em></td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "It follows" is "A schedule".</em></td>
 </tr>
 <tr>
 <td><strong>Measurement</strong> (needed)</td>
@@ -1703,16 +1708,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>It follows</td>
 <td><code>source</code></td>
-<td><code>method</code>, <code>measurement</code></td>
+<td><code>schedule</code>, <code>program</code>, <code>measurement</code></td>
 </tr>
 <tr>
-<td>Method</td>
+<td>Schedule</td>
 <td><code>method</code></td>
 <td></td>
 </tr>
 <tr>
-<td>Goes by the run</td>
+<td>Run by</td>
 <td><code>run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which of its programs</td>
+<td><code>program</code></td>
 <td></td>
 </tr>
 <tr>
