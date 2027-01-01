@@ -173,7 +173,7 @@ A PID, a Bang-Bang Control, and a Follow can run a program on their own, but the
 
 A step often has more to it than one temperature. While the mash is held at 66 °C, the water for rinsing has to be at 76 °C in another vessel, and a pump has to be running. All of that belongs to the same step, so it can be in the same program.
 
-Add what else there is under **More values** in the settings of the program, with **Add a value**. Each has a name and is either on and off, a kind of measurement, or a plain number. For how much power something gets, select "Duty cycle, %". In a step, **+ Value** lists them, and you add the ones it needs. What isn't in a step is off for as long as it lasts, and **✕** takes a value out again. That way a step shows what it does and nothing else, even in a program with ten values.
+Add what else there is under **More values** in the settings of the program, with **Add a value**. Each has a name and is either on and off, a kind of measurement, or a plain number. For how much power something gets, select "Duty cycle, %". In a step, **+ Value** lists them, and you add the ones it needs. What isn't in a step is off for as long as it lasts, and the ✕ beside a value takes it out again. That way a step shows what it does and nothing else, even in a program with ten values.
 
 | Step | Mash | Hot water | Pump | Kettle full | Boil power | It's over |
 | --- | --- | --- | --- | --- | --- | --- |
