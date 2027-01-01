@@ -297,7 +297,8 @@ async def test_one_that_waited_for_its_turn_isnt_begun_while_mycodo_stops(daemon
     first = asyncio.create_task(daemon.try_input("async_probe", {}))
     await eventually(lambda: "measure" in probe.calls)
     second = asyncio.create_task(daemon.try_input("probe", {}))
-    await asyncio.sleep(0.1)
+    # It's in line, with the usual time to wait
+    await eventually(lambda: daemon._one_try._waiters)
     monkeypatch.setattr(trying, "TURN_TIMEOUT", 0.05)
     monkeypatch.setattr(limits, "TURN_TIMEOUT", 0.05)
     tried, _ = await daemon.try_input("probe", {})
