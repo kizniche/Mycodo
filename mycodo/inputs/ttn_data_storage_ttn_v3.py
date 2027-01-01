@@ -174,7 +174,6 @@ class InputModule(AbstractInput):
         headers = {"Authorization": "Bearer {k}".format(k=self.app_api_key)}
 
         self.logger.debug("endpoint: {}".format(endpoint))
-        self.logger.debug("headers: {}".format(headers))
 
         # Get measurement data from TTN
         try:

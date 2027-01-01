@@ -8,7 +8,7 @@ import pytest
 from webtest import TestApp
 
 from mycodo.config import TestConfig
-from mycodo.databases.models import populate_db
+from mycodo.databases.models import User, populate_db
 from mycodo.mycodo_flask.app import create_app
 from mycodo.tests.software_tests.conftest import (create_admin_user,
                                                   login_user)
@@ -123,7 +123,7 @@ class RateLimitedConfig(TestConfig):
 
 @pytest.mark.parametrize('method, url, data', [
     ('POST', '/login_password', {'mycodo_username': 'admin', 'mycodo_password': 'wrong'}),
-    ('GET', '/login_keypad_code/1234', None),
+    ('POST', '/login_keypad', {'code': '1234'}),
 ])
 def test_login_form_is_rate_limited(method, url, data):
     app = create_app(config=RateLimitedConfig)
@@ -133,7 +133,8 @@ def test_login_form_is_rate_limited(method, url, data):
     # Uses its own app, because rate limiting is turned off in the shared test config
     client = TestApp(app)
     statuses = []
-    with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log'):
+    with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log'), \
+            mock.patch('mycodo.mycodo_flask.routes_authentication.time.sleep'):
         for _ in range(22):
             send = client.post if method == 'POST' else client.get
             response = send(
@@ -142,6 +143,68 @@ def test_login_form_is_rate_limited(method, url, data):
             statuses.append(response.status_code)
     assert 429 not in statuses[:20], statuses
     assert statuses[-1] == 429, statuses
+
+
+# ---------------------------------------------------------------------------
+# Keypad login
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def keypad():
+    """A client that isn't logged in, an admin with the code 804217, and what's written to the login log."""
+    app = create_app(config=TestConfig)
+    with app.app_context():
+        populate_db()
+        create_admin_user()
+        user = User.query.filter(User.name == 'admin').first()
+        user.code = 804217
+        user.save()
+    with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log') as log, \
+            mock.patch('mycodo.mycodo_flask.routes_authentication.time.sleep'):
+        yield TestApp(app), log
+
+
+def logged_in(client):
+    return '/login' not in client.get('/settings/users', expect_errors=True).headers.get('Location', '')
+
+
+def test_keypad_sends_the_code_in_a_form(keypad):
+    client, log = keypad
+    form = client.get('/login_keypad').forms[0]
+    assert (form.method.lower(), form.action) == ('post', '/login_keypad')
+    form['code'] = '804217'
+    response = form.submit()
+    assert response.status_code == 302 and '804217' not in response.location
+    assert logged_in(client)
+
+
+def test_code_in_the_address_does_not_log_in(keypad):
+    client, log = keypad
+    for url in ('/login_keypad_code/804217', '/login_keypad?code=804217'):
+        response = client.get(url)
+        assert '804217' not in response.headers.get('Location', '')
+        assert not logged_in(client)
+    client.post('/login_keypad?code=804217', {'code': ''})
+    assert not logged_in(client)
+
+
+@pytest.mark.parametrize('data', [{}, {'code': ''}, {'code': ' '}, {'code': 'None'}])
+def test_keypad_without_a_code(keypad, data):
+    """A user without a code isn't who logs in when none is sent."""
+    client, log = keypad
+    with client.app.app_context():
+        user = User.query.filter(User.name == 'admin').first()
+        user.code = None
+        user.save()
+    client.post('/login_keypad', data)
+    assert not logged_in(client)
+
+
+def test_wrong_code_is_not_logged(keypad):
+    client, log = keypad
+    client.post('/login_keypad', {'code': '804218'})
+    assert not logged_in(client)
+    assert log.call_count == 1 and '804218' not in str(log.call_args)
 
 
 # ---------------------------------------------------------------------------
