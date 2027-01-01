@@ -5,7 +5,7 @@ Not part of the module API: a module of one's own uses the API as this does.
 
 import time
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from mycodo.control.driving import AMOUNT, ON_OFF
@@ -32,7 +32,7 @@ def options(key: str, output: str, help_: str, section: str, show_if: dict[str, 
     most = {
         "label": "Most per Day",
         "advanced": True,
-        "help": "Not more than this within 24 hours, from the first dose on. Empty: no limit.",
+        "help": "Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit.",
     }
     return [
         {
@@ -52,9 +52,10 @@ def options(key: str, output: str, help_: str, section: str, show_if: dict[str, 
     ]
 
 
-def moment() -> dict[str, Any]:
-    """Now, to save it: by how long the computer is on, and by its clock for after that was started anew."""
-    return {"up": uptime.now().plain(), "at": time.time()}
+def moment(clock_right: bool) -> dict[str, Any]:
+    """Now, to save it: by how long the computer is on, and for after it was started anew by its clock, if that's
+    right."""
+    return {"up": uptime.now().plain(), "at": time.time() if clock_right else None}
 
 
 def since(saved: Any, clock_right: bool) -> float | None:
@@ -75,8 +76,9 @@ class Solution:
         :param name: what it's called in a sentence: "acid"
         """
         self._function, self._key, self.name = function, key, name
-        # Why its last dose wasn't given
+        # Why its last dose wasn't given, and whether it may have been all the same
         self.problem = ""
+        self.uncertain = False
 
     def _option(self, name: str) -> Any:
         return getattr(self._function.options, f"{self._key}_{name}", None)
@@ -115,6 +117,7 @@ class Solution:
         """Give one dose. Returns for how many seconds its output was asked to be on (0 for a volume), or None when it
         wasn't given: why is in ``problem`` then."""
         outputs, volume, dose = self._function.outputs, self.is_volume, self.dose
+        self.uncertain = False
         shortest = 0.0 if volume else outputs.about(self.channel).min_on
         if shortest > dose:
             self.problem = f"{self._capital} wasn't given: its output is on for {shortest:g} s at least"
@@ -122,13 +125,17 @@ class Solution:
         lasts = 0.0 if volume else dose
         # Before it's given: one that Mycodo is stopped in counts as given, and a new measurement is waited for. So does
         # one that failed: it may have been given all the same
-        self._function.state[LAST] = moment() | {"lasts": lasts}
+        self._function.state[LAST] = moment(self._function.clock_right) | {"lasts": lasts}
         answer = outputs.set(self.channel, amount=dose) if volume else outputs.set(self.channel, "on", duration=lasts)
         # An amount that waits is given in a moment, when this run has worked after one that failed
         if not answer.done and not (volume and answer.state == "waiting"):
             if not volume:
                 # Not later either, when it's measured again and may not be needed any more
                 outputs.release(self.channel)
+            if answer.state == "failed":
+                # Only its answer may be lost. So it counts for what's to end this, and not as given
+                self.uncertain = True
+                self._count(dose, given=False)
             self.problem = f"{self._capital} wasn't given" + (f": {answer.why}" if answer.why else "")
             return None
         self.problem = ""
@@ -153,11 +160,15 @@ class Solution:
     def _unit(self) -> str:
         return "volume" if self.is_volume else "seconds"
 
-    def _count(self, dose: float) -> None:
+    def _count(self, dose: float, given: bool = True) -> None:
+        """
+        :param given: False for one that may have been: for the most per day, and not for the total
+        """
         saved, unit = self._saved, self._unit
-        total, doses = saved.get(unit) or (0.0, 0)
-        saved[unit] = [round(total + dose, 6), doses + 1]
-        saved.setdefault("since", date.today().isoformat())
+        if given:
+            total, doses = saved.get(unit) or (0.0, 0)
+            saved[unit] = [round(total + dose, 6), doses + 1]
+            saved.setdefault("since", date.today().isoformat())
         saved["day"] = {**self._day(saved), unit: round(self._today(saved) + dose, 6)}
         self._function.state[self._key] = saved
 
@@ -170,8 +181,8 @@ class Solution:
                 return dict(day)
             if ago is None:
                 # How long ago isn't known: they begin anew, with what was given in them
-                return {**day, "began": moment()}
-        return {"began": moment()}
+                return {**day, "began": moment(self._function.clock_right)}
+        return {"began": moment(self._function.clock_right)}
 
     def _today(self, saved: Mapping[str, Any]) -> float:
         return float(self._day(saved).get(self._unit) or 0.0)
@@ -232,6 +243,11 @@ class Effect:
         """How many were given since one did something."""
         return int(self._saved.get("doses") or 0)
 
+    @property
+    def failed(self) -> int:
+        """How many of those failed, and may have been given all the same."""
+        return int(self._saved.get("failed") or 0)
+
     def is_missing(self, value: float, least: float, most: int) -> bool:
         """Whether that many doses have changed nothing.
 
@@ -248,9 +264,10 @@ class Effect:
             return False
         return self.doses >= most
 
-    def dosed(self, value: float) -> None:
-        """One was given, with this measured before it."""
-        self._save(**{"from": self._saved.get("from", value), "doses": self.doses + 1})
+    def dosed(self, value: float, failed: bool = False) -> None:
+        """One was given, or may have been, with this measured before it."""
+        before = self._saved.get("from", value)
+        self._save(**{"from": before, "doses": self.doses + 1, "failed": self.failed + failed})
 
     def stop(self, why: str) -> None:
         """Nothing more is given, also after a restart, until it's forgotten."""
@@ -263,10 +280,3 @@ class Effect:
 
     def forget(self) -> None:
         self._save()
-
-
-def at(saved: Any) -> datetime | None:
-    """When a moment that was saved was, by the computer's clock."""
-    if not isinstance(saved, Mapping) or not isinstance(saved.get("at"), int | float):
-        return None
-    return datetime.fromtimestamp(saved["at"])

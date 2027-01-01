@@ -102,5 +102,5 @@ async def test_paused_the_pumps_are_the_users(daemon, devices, valves, builtin, 
     await daemon.switch(relay.id, "on", by="kyle")
     await goes_to(daemon, relay, "on")
     assert await daemon.command(device.id, "reset_totals", {"solution": "ph_lower"}) == "Counts from 0 again"
-    assert await daemon.command(device.id, "resume", {}) == "It goes on"
+    assert (await daemon.command(device.id, "resume", {})).startswith("It goes on")
     await shows(daemon, device, "pH 5.9")

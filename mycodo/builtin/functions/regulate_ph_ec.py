@@ -31,6 +31,8 @@ LOW, WITHIN, HIGH = "low", "within", "high"
 DANGER, TOO_HIGH, MISSING, STOPPED = "danger", "ec_high", "missing", "stopped"
 # What's saved: when the Actions of each list ran last, for what's still so
 TOLD = "told"
+# And since when it's active. It's gone when a user deactivates it, and stays over a restart
+ACTIVE = "active"
 ALL = "all"
 # Seconds between two looks at a pump that's still giving its dose
 LOOKS_EVERY = 1.0
@@ -269,7 +271,7 @@ MODULE: FunctionModule = {
             "label": "Pause",
             "help": "Gives nothing until it's resumed, also after a restart. The pumps are yours meanwhile.",
         },
-        RESUME | {"help": "Goes on after Pause."},
+        RESUME | {"help": "Goes on after Pause. It waits for a period first, so that what you gave by hand can mix."},
         {
             "id": "reset_totals",
             "label": "Reset Totals",
@@ -347,9 +349,13 @@ class RegulatePHEC(Function):
         # Whether these are the ones that weren't, whether one of them was given by now, and the EC before it
         self._catches_up = False
         self._round_gave = False
+        self._round_counted = False
         self._round_value = 0.0
-        # The solution that was given last, and what's wrong now, by what it's about
+        if ACTIVE not in self.run_state:
+            self.run_state[ACTIVE] = dosing.moment(self.clock_right)
+        # The solution that was given last and when, and what's wrong now, by what it's about
         self._last = ""
+        self._last_at: datetime | None = None
         self._wrong: dict[str, str] = {}
 
     @classmethod
@@ -383,6 +389,10 @@ class RegulatePHEC(Function):
             self.stand_down("Paused")
             return
         sides = {which: self._side(which) for which in (PH, EC)}
+        ec = sides[EC]
+        if ec is None or ec.low is None:
+            # Its program was stopped, for one: the rest of them isn't wanted any more
+            self._queue, self._owed = [], []
         if self._queue:
             self._go_on(now)
         elif self._is_due(now):
@@ -406,14 +416,19 @@ class RegulatePHEC(Function):
         if measurement is None:
             return None
         reading = self.reading(measurement, getattr(o, f"{which}_max_age"))
-        since = self._since_last_dose()
-        fresh = reading is not None and (since is None or reading.age < since)
+        fresh = reading is not None and self._is_new(reading)
         setpoint, away = self.tracked(f"{which}_setpoint"), float(getattr(o, f"{which}_hysteresis") or 0.0)
         if setpoint.what is Is.VALUE and setpoint.value is not None:
             value = float(setpoint.value)
             return Side(which, measurement, reading, value - away, value + away, fresh)
         wrong = "" if setpoint.what in NO_SETPOINT else setpoint.why or "There's no setpoint"
         return Side(which, measurement, reading, fresh=fresh, wrong=wrong)
+
+    def _is_new(self, reading: Reading) -> bool:
+        """Whether it was measured after the last dose, and since this is active: something may have been given by hand
+        before."""
+        since, active = self._since_last_dose(), dosing.since(self.run_state.get(ACTIVE), self.clock_right)
+        return (since is None or reading.age < since) and (active is None or reading.age <= active)
 
     def _waits_for_it(self, side: Side) -> bool:
         """Whether a value is still to come: one from after the last dose, or the first one of all."""
@@ -465,7 +480,8 @@ class RegulatePHEC(Function):
                 self._effects[RAISE].not_needed()
             if stands != HIGH and danger != LOWER:
                 self._effects[LOWER].not_needed()
-        if danger and ph is not None and self._give(danger, ph):
+        # Without a setpoint nothing is given, also then: the tank may have been emptied
+        if danger and ph is not None and ph.low is not None and self._give(danger, ph):
             return
         if ec is not None and ec.stands == LOW and self._begin_round(now, ec):
             return
@@ -490,13 +506,16 @@ class RegulatePHEC(Function):
         most = int(o.effect_doses or 0)
         if its.stopped and not most:
             its.forget()
+            self._is_over(f"{STOPPED}_{effect}")
         if not its.stopped and its.is_missing(
             side.reading.value, float(getattr(o, f"{side.which}_effect") or 0.0), most
         ):
-            its.stop(
-                f"Stopped giving {name}: after {its.doses} doses, the {NAMES[side.which]} is still "
-                f"{self._in_words(side)}. Is the bottle empty?"
-            )
+            still = f"the {NAMES[side.which]} is still {self._in_words(side)}"
+            if its.failed:
+                why = f"after {its.doses} doses, {its.failed} of which failed, {still}. Is the pump working?"
+            else:
+                why = f"after {its.doses} doses, {still}. Is the bottle empty?"
+            its.stop(f"Stopped giving {name}: {why}")
             self.log.error("%s", its.stopped)
         if its.stopped:
             self._tell(f"{STOPPED}_{effect}", STOPPED, its.stopped, side)
@@ -514,8 +533,9 @@ class RegulatePHEC(Function):
         """Give a dose of acid or base. Returns whether it was tried."""
         if not self._may_give(key, [key] if key in self._solutions else [], side) or side.reading is None:
             return False
-        if self._dose(key) is not None:
-            self._effects[key].dosed(side.reading.value)
+        given = self._dose(key) is not None
+        if given or self._solutions[key].uncertain:
+            self._effects[key].dosed(side.reading.value, failed=not given)
         return True
 
     def _dose(self, key: str) -> float | None:
@@ -525,7 +545,7 @@ class RegulatePHEC(Function):
             self._wrong[key] = solution.problem
             self.log.warning("%s", solution.problem)
             return None
-        self._last = key
+        self._last, self._last_at = key, datetime.now()
         channel = list(SOLUTIONS).index(key) + (0 if solution.is_volume else TIMES_FROM)
         self.store({channel: solution.dose})
         return lasts
@@ -538,7 +558,8 @@ class RegulatePHEC(Function):
         # Those that weren't given last time come first, and only they, so that the ratio is right again
         self._catches_up = bool(self._owed)
         self._queue, self._owed = self._owed or keys, []
-        self._next, self._round_gave, self._round_value = now, False, ec.reading.value
+        self._next, self._round_gave, self._round_counted = now, False, False
+        self._round_value = ec.reading.value
         self._go_on(now)
         return True
 
@@ -547,13 +568,14 @@ class RegulatePHEC(Function):
         while self._queue and now >= self._next and not (self._last and self._solutions[self._last].busy):
             key = self._queue.pop(0)
             lasts = self._dose(key)
+            if not self._round_counted and (lasts is not None or self._solutions[key].uncertain):
+                self._round_counted = True
+                self._effects[EC].dosed(self._round_value, failed=lasts is None)
             if lasts is None:
                 self._owed.append(key)
                 continue
+            self._round_gave = True
             self._next = now + lasts + float(self.options.ec_wait or 0.0)
-            if not self._round_gave:
-                self._round_gave = True
-                self._effects[EC].dosed(self._round_value)
         if not self._queue and not self._round_gave and not self._catches_up:
             # None of them was given: the ratio is right, and all of them are tried again
             self._owed = []
@@ -582,7 +604,7 @@ class RegulatePHEC(Function):
             stored = self._context.stored_in(side.measurement)
             values |= {"value": side.reading.value, "unit": self.units.unit(stored).symbol if stored else ""}
         if self.run_actions(which, **values):
-            self.run_state[TOLD] = told | {about: dosing.moment()}
+            self.run_state[TOLD] = told | {about: dosing.moment(self.clock_right)}
 
     def _told(self) -> dict[str, Any]:
         told = self.run_state.get(TOLD)
@@ -626,9 +648,9 @@ class RegulatePHEC(Function):
             self.run_again(LOOKS_EVERY)
         else:
             said.append("Waits for a new measurement")
-        if self._last and (when := dosing.at(self.state.get(dosing.LAST))):
+        if self._last and self._last_at is not None:
             solution = self._solutions[self._last]
-            said.append(f"Last dose: {solution.in_words(solution.dose)} of {solution.name} at {when:%H:%M:%S}")
+            said.append(f"Last dose: {solution.in_words(solution.dose)} of {solution.name} at {self._last_at:%H:%M:%S}")
         said += [total for solution in self._solutions.values() if (total := solution.total())]
         self.show(". ".join(said), **details)
         stopped = [its.stopped for its in self._effects.values() if its.stopped]
@@ -656,8 +678,10 @@ class RegulatePHEC(Function):
         if not self.run_state.get(PAUSED):
             return "It wasn't paused"
         self.run_state.pop(PAUSED, None)
+        # As if it had given something itself: what was given by hand has to mix and to be measured first
+        self.state[dosing.LAST] = dosing.moment(self.clock_right) | {"lasts": 0.0}
         self.run_again(0)
-        return "It goes on"
+        return "It goes on, and waits for a period first: what you gave by hand has to mix"
 
     def reset_totals(self, solution: str) -> str:
         for key in SOLUTIONS if solution == ALL else [solution]:

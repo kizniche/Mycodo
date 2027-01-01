@@ -389,9 +389,107 @@ def test_paused_it_gives_nothing_and_leaves_the_pumps_to_the_user(tank):
     assert tank.given == [] and tank.context.stands_down == "Paused" and tank.context.shown == "Paused"
     tank.again().run(600)
     assert tank.given == []
-    assert tank.function.resume() == "It goes on"
-    tank.run(60)
+    # What was given by hand has to mix first, and to be measured
+    assert tank.function.resume().startswith("It goes on, and waits for a period first")
+    tank.run(240)
+    assert tank.given == []
+    tank.run(120)
     assert tank.dosed() == ["ph_lower"]
+
+
+def test_after_an_activation_only_what_is_measured_from_then_on_counts(tank):
+    tank.ph = 6.5
+    tank.measure()
+    tank.now += 30
+    # Something was given by hand, and then it's activated
+    tank.make().function.run()
+    assert tank.given == [] and "Waits for a new measurement" in tank.context.shown
+    tank.ph = 6.0
+    tank.run(900)
+    assert tank.given == []
+
+
+def test_without_a_setpoint_nothing_is_given_in_the_danger_range_either(tank):
+    tank.ph = 8.0
+    tank.make(ph_setpoint_source="schedule", ph_setpoint_method={"method": PH}, ph_setpoint=None)
+    tank.context.method = lambda option: MethodAnswer(Is.NOTHING)
+    tank.run(3600)
+    assert tank.given == [] and tank.context.lists_run == ["danger"]
+    # The EC has one, and is looked after
+    tank.ec = 850
+    tank.run(600)
+    assert set(tank.dosed()) == {"ec_a", "ec_b", "ec_c", "ec_d"}
+
+
+def test_the_rest_of_the_nutrients_is_not_given_once_the_setpoint_is_gone(tank):
+    tank.ec = 850
+    tank.make(ec_setpoint_source="schedule", ec_setpoint_method={"method": PH}, ec_setpoint=None)
+    tank.context.method = lambda option: MethodAnswer(Is.VALUE, 1000.0)
+    tank.run(10)
+    tank.context.method = lambda option: MethodAnswer(Is.NOTHING)
+    tank.run(3600)
+    assert tank.dosed() == ["ec_a"]
+
+
+def test_a_dose_that_failed_may_have_been_given_and_ends_it_all_the_same(tank):
+    tank.ph, tank.stuck = 6.4, {PH: 6.4}
+    tank.make(effect_doses=4)
+    tank.outputs.answers = {"ph_lower": Answer("failed", "It doesn't answer")}
+    tank.run(7200)
+    tried = [call for call in tank.outputs.calls if call[0] == "set"]
+    assert len(tried) == 4 and tank.context.stored == [] and "of acid in" not in tank.context.shown
+    said = "Stopped giving acid: after 4 doses, 4 of which failed, the pH is still 6.4. Is the pump working?"
+    assert tank.problem == said
+    # The nutrients, of which each is tried
+    tank.ph, tank.stuck, tank.ec = 5.8, {}, 500
+    tank.make(effect_doses=3, pumps=("ec_a", "ec_b"))
+    tank.outputs.answers = {key: Answer("failed", "It doesn't answer") for key in PUMPS}
+    tank.run(7200)
+    assert len([call for call in tank.outputs.calls if call[0] == "set"]) == 6
+    assert tank.problem.startswith("Stopped giving nutrients: after 3 doses, 3 of which failed")
+
+
+def test_a_dose_that_failed_counts_for_the_most_per_day(tank):
+    tank.ph = 9.0
+    tank.make(pumps=("ph_lower",), ph_lower_most_seconds=5)
+    tank.outputs.answers = {"ph_lower": Answer("failed", "It doesn't answer")}
+    tank.run(7200)
+    assert len([call for call in tank.outputs.calls if call[0] == "set"]) == 2
+    assert tank.problem == "No more acid today: that's the most per day"
+
+
+def test_an_overridden_pump_does_not_count_for_anything(tank):
+    tank.ph = 9.0
+    tank.make(pumps=("ph_lower",), ph_lower_most_seconds=5, effect_doses=3)
+    tank.outputs.answers = {"ph_lower": Answer("waiting", "kyle has overridden it")}
+    tank.run(7200)
+    assert tank.problem == "Acid wasn't given: kyle has overridden it"
+    tank.outputs.answers = {}
+    tank.run(900)
+    assert len(tank.given) == 2
+
+
+def test_a_time_by_a_clock_that_is_not_right_is_not_gone_by_later(tank):
+    tank.ph = 9.0
+    context = FakeContext()
+    context.clock_right = False
+    tank.clock_off = -30 * 86400
+    tank.make(context=context, pumps=("ph_lower",), ph_lower_most_seconds=5).run(600)
+    assert len(tank.given) == 2
+    # Started anew, and the clock has the time from the network by now
+    tank.boot, tank.clock_off = "two", 0.0
+    tank.again(pumps=("ph_lower",), ph_lower_most_seconds=5).run(3600)
+    assert tank.given == []
+
+
+def test_a_second_stop_is_told_of_after_it_was_turned_off_in_between(tank):
+    tank.ph, tank.stuck = 6.4, {PH: 6.4}
+    tank.make(effect_doses=2).run(1800)
+    assert tank.context.lists_run == ["stopped"]
+    tank.again(effect_doses=0).run(600)
+    assert tank.given != []
+    tank.again(effect_doses=2).run(1800)
+    assert tank.context.lists_run == ["stopped"]
 
 
 def test_the_setpoint_follows_a_schedule_and_nothing_is_done_where_it_has_none(tank):

@@ -8,7 +8,7 @@ It doesn't calculate how much is needed. It gives one small dose, waits for it t
 
 Only one thing is corrected at a time, in this order:
 
-1. __A pH in the danger range__, below 5.0 or above 7.0 unless you change that. Acid or base is given, and everything else waits.
+1. __A pH in the danger range__, below 5.0 or above 7.0 unless you change that. Acid or base is given, and everything else waits. Only if that can't be given, because there's no such pump or it was stopped, are the nutrients still looked after.
 2. __An EC that's too low.__ All nutrients are given, one after the other. They come before the pH because most of them change it.
 3. __A pH that's out of range.__
 
@@ -41,7 +41,7 @@ A new dose also waits for a measurement that was taken after the last one. If yo
 
 ## A setpoint that changes
 
-Seedlings need less than plants that are bearing fruit. Instead of a number, the setpoint can come from a [program](../methods/programs.md) with an EC of 800 µS/cm for the first week and 1600 by the fourth, or from a [schedule](../methods/schedules.md). Where the program has no setpoint, nothing is given.
+Seedlings need less than plants that are bearing fruit. Instead of a number, the setpoint can come from a [program](../methods/programs.md) with an EC of 800 µS/cm for the first week and 1600 by the fourth, or from a [schedule](../methods/schedules.md). Where the program has no setpoint, or once it's been stopped, nothing is given, not even in the danger range.
 
 ## When something goes wrong
 
@@ -51,12 +51,12 @@ Acid can't be taken out again, so this Function would rather do nothing than gue
 | --- | --- |
 | __Doses change nothing.__ A bottle is empty, a hose has slipped out, or the sensor is stuck. | After 10 doses it stops giving that solution and runs the Actions under **When a solution isn't given any more**. The others go on. Once you've fixed it, press **Dose Again**. |
 | __A sensor stops measuring.__ | Nothing is given for it. The other measurement is still regulated. |
-| __A pump doesn't respond__, or you've overridden it. | The dose doesn't count, and it tries again next time. If it's one of several nutrients, that one is given before any other, so that the ratio stays right. |
-| __Mycodo is restarted.__ | It waits until the period since the last dose is over, and for a new measurement. |
+| __A pump doesn't respond__, or you've overridden it. | It tries again next time. If the pump reported an error, it may have given something all the same, so that dose counts toward the 10 above and toward **Most per Day**, but not toward the total. If it's one of several nutrients, that one is given before any other, so that the ratio stays right. |
+| __Mycodo is restarted.__ | It waits until the period since the last dose is over, and for a new measurement. If this was in the middle of several nutrients, the rest of them aren't given, so their ratio is off that one time. The same happens if you change a setting right then that starts it anew, such as an output. |
 
 For a very large reservoir, ten doses may really change less than 0.1. Increase **Stop After Doses Without Effect**, or lower **Smallest Effect on the pH**.
 
-As a last safeguard, each solution has a **Most per Day** among its advanced settings. It isn't set unless you enter something. Think of how much would do harm to your plants, and enter less. When one of the nutrients has had that much, the others aren't given either.
+As a last safeguard, each solution has a **Most per Day** among its advanced settings. It isn't set unless you enter something. Think of how much would do harm to your plants, and enter less than half of that: the 24 hours begin with the first dose and then start over, so there can be one amount just before and another right after. When one of the nutrients has had that much, the others aren't given either.
 
 ## Seeing what was given
 
@@ -66,4 +66,4 @@ Every dose is recorded as a measurement. Add **Acid** to a graph next to the pH,
 
 ## Doing it by hand
 
-While this Function is active, the pumps are its own. To fill an empty hose or add something yourself, press **Pause** first. It stays paused until you press **Resume**, even after a restart.
+While this Function is active, the pumps are its own. To fill an empty hose or add something yourself, press **Pause** first. It stays paused until you press **Resume**, even after a restart. After that it waits for one period, so that what you added can mix, and for a new measurement.
