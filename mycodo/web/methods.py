@@ -1302,8 +1302,15 @@ def summary_of(info: MethodInfo) -> str:
     seconds = sum(
         (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
     )
-    longer = any(row.options.get("ends") == "user" or row.options.get("counts") == "near" for row in info.rows)
-    how = f"{count} step{'' if count == 1 else 's'}, {'at least ' if longer else ''}{lasts(seconds)}"
+    longer = any(
+        row.options.get("ends") == "user"
+        or row.options.get("counts") == "near"
+        or any(task.get("waits") for task in row.options.get("tasks") or ())
+        for row in info.rows
+    )
+    how = f"{count} step{'' if count == 1 else 's'}"
+    if seconds or not longer:
+        how += f", {'at least ' if longer else ''}{lasts(seconds)}"
     repeat = str(saved.get("repeat", "once"))
     more = {
         "times": f"{saved.get('times')} times",

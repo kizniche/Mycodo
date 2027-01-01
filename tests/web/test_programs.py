@@ -463,7 +463,7 @@ def test_a_step_says_its_other_values_and_what_else_ends_it(run, devices):
         ("", "", 'until "Kettle full" is on'),
         ("60 °C", "Hot water 75 °C", 'until "Hot water" is at 75 °C or more'),
         ("99 °C", "", "until it's reached"),
-        ("nothing", "", "10 min"),
+        ("all off", "", "10 min"),
         ("20 °C", "", 'until "Rinse the kettle" is done'),
     ]
     # It can be sooner once somebody is done, and later by all that's waited for

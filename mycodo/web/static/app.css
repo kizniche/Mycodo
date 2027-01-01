@@ -358,6 +358,7 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .behind-note { display: none; }
 [data-behind] .behind-note { display: block; }
 .tried-output { border-top: 1px solid var(--line); padding: 10px 0; }
+.bar + .tried-output { margin-top: 12px; }
 .tried-output:last-child { padding-bottom: 0; }
 .inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inline-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }

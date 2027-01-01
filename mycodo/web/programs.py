@@ -287,6 +287,8 @@ def _value(run: RunNow, index: int, values: Values) -> str:
     if step.value is None and any(value is not None for _, value in step.others):
         # Its others say what it does
         return ""
+    if step.value is None and run.program.others and not calc.is_line(run.program, index):
+        return "all off"
     if calc.is_line(run.program, index):
         goes_to = values.text(run.program.steps[index + 1].value)
         begins = values.text(step.value)
@@ -649,7 +651,8 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         by_date = program.repeat is Repeat.UNTIL and to_come.finishes == program.until
         rounds = program.repeat is not Repeat.ONCE
         still = program.steps if rounds else program.steps[index:]
-        found.about = not by_date and any(task.ends for step in still for task in step.tasks)
+        # A step without a length can't be over sooner than it's drawn
+        found.about = not by_date and any(task.ends for step in still if nominal(step) for task in step.tasks)
         found.earliest = not (by_date or found.about) and (bool(found.why) or any(_holds_up(step) for step in still))
     for one in _to_do_here(run):
         task = Task(

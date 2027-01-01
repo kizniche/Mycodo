@@ -287,8 +287,9 @@ def _rounds(method: Program, length: float) -> str:
     waits = sum(step.ends is Ends.USER for step in method.steps)
     near = sum(methods.counts_near(step) for step in method.steps)
     done = sum(any(task.ends for task in step.tasks) for step in method.steps)
-    long = f"at least {lasts(length)}" if waits or near else lasts(length)
-    said = f"It lasts {long}."
+    asks = sum(any(task.waits for task in step.tasks) for step in method.steps)
+    long = f"at least {lasts(length)}" if waits or near or asks else lasts(length)
+    said = f"It lasts {long}." if length or not (waits or near or asks) else "How long it lasts isn't known."
     if method.repeat is Repeat.TIMES and method.times > 1:
         said = f"One round lasts {long}. It runs {method.times} times."
     elif method.repeat is Repeat.FOR:
@@ -299,6 +300,8 @@ def _rounds(method: Program, length: float) -> str:
         said = f"One round lasts {long}. It repeats until it's stopped."
     if waits:
         said += f" {waits} of its steps {'waits' if waits == 1 else 'wait'} for you, which isn't drawn."
+    if asks:
+        said += f" {asks} of its steps {'waits' if asks == 1 else 'wait'} until something is done."
     if near:
         them = f"{near} of its steps {'waits' if near == 1 else 'wait'}"
         said += f" {them} for the measurement: it's drawn as if that were there at once."

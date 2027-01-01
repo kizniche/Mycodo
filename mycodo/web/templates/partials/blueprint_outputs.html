@@ -3,7 +3,7 @@
 {% macro posts(address) %} method="post" action="{{ address }}" hx-post="{{ address }}" hx-target="#outputs" hx-swap="innerHTML"{% endmacro %}
 {% if outputs_problem %}<p class="error" role="alert" data-refused>{{ outputs_problem }}</p>{% endif %}
 {% if outputs_note %}<p class="note" role="status">{{ outputs_note }}</p>{% endif %}
-{% if may_run and outputs|rejectattr("active")|list %}
+{% if may_run and outputs|rejectattr("active")|selectattr("added")|list %}
 <form class="bar"{{ posts(at ~ "/activate") }}>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit" class="primary">{{ _("Activate only the outputs") }}</button>
@@ -54,7 +54,7 @@
   {% endif %}
   {% if one.users %}<p class="muted small">{{ _("%(names)s is active and uses it. Deactivate that to try this.", names=one.users|join(", ")) }}</p>
   {% elif one.type not in ("on_off", "pwm") %}<p class="muted small">{{ _("It gives amounts: try it on its own page.") }}</p>
-  {% elif not one.active %}<p class="muted small">{{ _("Not active") }}</p>
+  {% elif not one.active %}<p class="muted small">{{ _("Not active") if one.added else _("Not active, and it was there before. You can activate it on its own page.") }}</p>
   {% elif may_run %}
   {% if one.before %}<p class="small">{{ one.before }}</p>{% endif %}
   <form class="inline-field"{{ posts(at ~ "/" ~ one.question ~ "/try") }}>

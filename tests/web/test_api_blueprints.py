@@ -28,7 +28,7 @@ def brewing(api):
 
 def test_the_blueprints_there_are(api):
     found = {one["id"]: one for one in api.get("/blueprints").json()}
-    assert set(found) == {"brewing", "keep_temperature", "system_measurements"}
+    assert set(found) == {"brew_day", "brewing", "keep_temperature", "system_measurements"}
     assert [part["id"] for part in found["brewing"]["parts"]] == ["boil", "ferment"]
     assert found["system_measurements"]["parts"] == [] and "every" in str(found["system_measurements"]["questions"])
     assert api.get("/blueprints/brewing").json() == found["brewing"]

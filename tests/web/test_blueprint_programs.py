@@ -127,7 +127,10 @@ def activate(client, database, channel_id):  # noqa: F811
 
 def test_an_output_is_switched_on_for_some_seconds_and_said_to_be_right(client, database, both, daemon):  # noqa: F811
     page = plain(client.get(both))
-    assert "Try the outputs" in page and "Switch it on" not in page and "Activate only the outputs" in page
+    assert "Try the outputs" in page and "Switch it on" not in page
+    # They were there before, so they're activated where they belong, and not along with this setup
+    assert "Activate only the outputs" not in page and "You can activate it on its own page." in page
+    assert page.index("Try the outputs") < page.index("Devices")
     activate(client, database, client.heater)
     assert "Not active" in plain(client.get(both))
     tried = send(client, f"{both}/outputs/heater/try", seconds="3")
@@ -139,6 +142,19 @@ def test_an_output_is_switched_on_for_some_seconds_and_said_to_be_right(client, 
     assert "<html" not in off.text
     right = send(client, f"{both}/outputs/heater/said", HTMX, what="right")
     assert "Tried: it's the right one" in plain(right) and plain(client.get(both)).count("Tried: it's") == 1
+
+
+def test_only_the_outputs_it_added_are_activated_to_try_them(client, api, heater, daemon):  # noqa: F811
+    answers = {"heater": {"new": "test_relays", "channel": 0}, "warm": 32}
+    begun = api.post("/setups", json={"blueprint": "drying", "name": "New", "answers": answers}).json()
+    added = api.post(f"/setups/{begun['id']}/add")
+    assert added.status_code == 200, added.text
+    at = f"/blueprints/setups/{begun['id']}"
+    assert "Activate only the outputs" in plain(client.get(at))
+    page = plain(send(client, f"{at}/outputs/activate", HTMX))
+    assert "Switch it on" in page and "Activate only the outputs" not in page
+    active = {one.kind for one in client.devices.all() if one.enabled}
+    assert active == {"output"}
 
 
 def test_another_one_came_on(client, database, both, daemon):  # noqa: F811

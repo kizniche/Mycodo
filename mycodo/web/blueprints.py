@@ -92,6 +92,8 @@ class OutputView:
     # What to see to before it's switched on
     before: str
     active: bool
+    # False for one that was there before: that it isn't active was decided by whoever set it up
+    added: bool
     # It was tried, and it's the right one
     right: bool
     # What's active and uses it: it isn't switched in between by someone who tries it
@@ -763,6 +765,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         every = {one.id: one for one in devices.all()}
         names, right, found = called(list(every.values())), setups.tried_outputs(info), []
         held = [one for one in setups.equipment(info) if "channel" in one.value and one.device is not None]
+        added = {piece.device_id for piece in info.pieces if piece.added}
         using = devices.others_using([one.value["channel"] for one in held])
         for one in held:
             channel_id, question = one.value["channel"], str(one.question["id"])
@@ -776,6 +779,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
                     next(each.type for each in one.device.channels if each.id == channel_id),
                     str(one.question.get(BEFORE_TRYING, "")),
                     one.device.enabled,
+                    one.device.id in added,
                     question in right,
                     [name for id, name in using.get(channel_id, ()) if every[id].enabled],
                 )
