@@ -102,24 +102,16 @@ def test_a_step_that_was_left_by_hand_and_one_that_passed_while_mycodo_was_off()
 
 
 def test_what_was_measured_is_of_all_of_the_step():
-    rows, _ = pages.steps_of(UNITS, run(), ENTRIES, after(90))
-    series = [
-        pages.Series(KETTLE, "Kettle", "°C", float),
-        pages.Series("5d0c8a3e-0a8b-4c53-8a53-0d1b7c1e4f11", "Other", "°C", float),
-    ]
+    series = [pages.Series(KETTLE, "Kettle", "°C", float), pages.Series(KETTLE[:-1] + "1", "Other", "°C", float)]
 
     async def look():
         kept = MemoryStore()
         values = [(0, 20.0), (10, 40.0), (19, 66.0), (20, 65.0), (60, 67.5)]
         await kept.write([Point(KETTLE, after(minutes), value) for minutes, value in values])
-        await pages.measure(kept, rows, series, after(90))
+        return [await pages.measure(kept, after(a), after(b), series) for a, b in ((0, 20), (20, 85), (85, 90), (5, 5))]
 
-    asyncio.run(look())
-    assert [row.measured for row in rows] == [
-        [("20 °C", "42 °C", "66 °C"), ()],
-        [("65 °C", "66.25 °C", "67.5 °C"), ()],
-        [(), ()],
-    ]
+    found = asyncio.run(look())
+    assert found == [[("20 °C", "42 °C", "66 °C"), ()], [("65 °C", "66.25 °C", "67.5 °C"), ()], [(), ()], [(), ()]]
 
 
 # The pages
@@ -188,15 +180,19 @@ def test_what_was_measured_is_shown(api, database, monkeypatch, store):
     asyncio.run(store.write([Point(probe.id, after(minutes), minutes / 1.0) for minutes in (1, 3, 8)]))
     where = f"/functions/{device.id}/runs/r1"
     log_in(api.browser, "kyle", "correct horse")
+    # The page opens without it, and asks for each step's as it comes in sight
     page = api.browser.get(where).text
-    assert "Kettle: Temperature" in page and re.findall(r"nowrap\">([^<]*)<", page) == ["1 °C", "4 °C", "8 °C"]
+    asked = re.findall(r'hx-get="([^"]*/measured[^"]*)"', page)
+    assert asked == [f"{where}/measured?step={index}" for index in range(3)] and "Lowest" not in page
+    first = api.browser.get(asked[0]).text
+    assert "Kettle: Temperature" in first and re.findall(r'nowrap">([^<]*)<', first) == ["1 °C", "4 °C", "8 °C"]
+    assert all("Lowest" not in api.browser.get(f"{where}/measured?step={step}").text for step in (1, 9, -1))
 
     async def broken(*args):
         raise StoreError("InfluxDB can't be reached")
 
-    monkeypatch.setattr(pages, "measure", broken)
-    page = api.browser.get(where).text
-    assert "couldn't be read" in page.replace("&#39;", "'") and "Lid off" in page
+    monkeypatch.setattr(store, "aggregate", broken)
+    assert "couldn't be read" in api.browser.get(asked[0]).text.replace("&#39;", "'")
 
 
 # The API

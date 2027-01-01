@@ -10,6 +10,7 @@
   {% if first and not more %}<ul class="happened">{% for one in first %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}</ul>{% endif %}
   <ol class="run-steps">
     {% for row in rows %}
+    {% set index = more + loop.index0 %}
     <li>
       <div class="run-step">
         <span><b>{{ row.number }}{% if row.name %}. {{ row.name }}{% endif %}</b>{% if row.value %} {{ row.value }}{% endif %}{% if row.round > 1 %} <span class="muted small">{{ _("round %(round)s", round=row.round) }}</span>{% endif %}</span>
@@ -20,12 +21,7 @@
         {% for one in row.happened %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}
         {% if row.ended %}<li><time datetime="{{ row.ended.isoformat() }}">{{ row.ended.isoformat()|clock }}</time> <span>{{ row.how }}</span></li>{% else %}<li><span class="tag running">{{ _("Now") }}</span></li>{% endif %}
       </ul>
-      {% if row.measured|select|list %}
-      <table class="run-measured">
-        <thead><tr><th>{{ _("Measured") }}</th><th>{{ _("Lowest") }}</th><th>{{ _("Average") }}</th><th>{{ _("Highest") }}</th></tr></thead>
-        <tbody>{% for found in row.measured %}{% if found %}<tr><td>{{ series[loop.index0].name }}</td>{% for value in found %}<td class="nowrap">{{ value }}</td>{% endfor %}</tr>{% endif %}{% endfor %}</tbody>
-      </table>
-      {% endif %}
+      {% if measured %}<div hx-get="{{ here }}/runs/{{ run.info.id }}/measured?step={{ index }}" hx-trigger="revealed" hx-swap="innerHTML"></div>{% endif %}
     </li>
     {% endfor %}
   </ol>

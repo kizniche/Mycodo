@@ -56,8 +56,6 @@ class StepRow:
     value: str = ""
     planned: str = ""
     lasted: str = ""
-    # Lowest, average and highest of each measurement of the run, in words, and nothing where it has no values
-    measured: list[tuple[str, ...]] = field(default_factory=list)
     happened: list[Happening] = field(default_factory=list)
 
 
@@ -214,28 +212,25 @@ def series_of(units: Units, run: RunInfo, devices: Sequence[DeviceInfo]) -> list
     return found
 
 
-async def measure(store: MeasurementStore, rows: Sequence[StepRow], series: Sequence[Series], now: datetime) -> None:
-    """Fill in what was measured in each step. Raises StoreError."""
+async def measure(
+    store: MeasurementStore, began: datetime, ended: datetime, series: Sequence[Series]
+) -> list[tuple[str, ...]]:
+    """Lowest, average and highest of each measurement in a time, in words, and nothing of one without values. Raises
+    StoreError."""
     room = asyncio.Semaphore(AT_ONCE)
 
-    async def one(row: StepRow, each: Series) -> tuple[str, ...]:
-        found = []
-        end = row.ended or now
-        if end <= row.began:
-            return ()
-        for function in (Function.MIN, Function.MEAN, Function.MAX):
-            async with room:
-                points = await store.aggregate(each.id, row.began, end, ALL_OF_IT, function)
-            value = each.convert(points[0].value) if points else None
-            if value is None:
-                return ()
-            found.append(f"{tidy(value)} {each.symbol}".rstrip())
-        return tuple(found)
+    async def one(each: Series, function: Function) -> str:
+        async with room:
+            points = await store.aggregate(each.id, began, ended, ALL_OF_IT, function)
+        value = each.convert(points[0].value) if points else None
+        return f"{tidy(value)} {each.symbol}".rstrip() if value is not None else ""
 
-    asked = [one(row, each) for row in rows for each in series]
+    if ended <= began:
+        return [()] * len(series)
+    asked = [one(each, function) for each in series for function in (Function.MIN, Function.MEAN, Function.MAX)]
     said = await asyncio.gather(*asked)
-    for index, row in enumerate(rows):
-        row.measured = list(said[index * len(series) : (index + 1) * len(series)])
+    found = [tuple(said[at : at + 3]) for at in range(0, len(said), 3)]
+    return [each if all(each) else () for each in found]
 
 
 def add_pages(app: FastAPI, site: Site, runs: RunLog, past_values: Callable[[], MeasurementStore | None]) -> None:
@@ -284,15 +279,9 @@ def add_pages(app: FastAPI, site: Site, runs: RunLog, past_values: Callable[[], 
         entries = await run_in_threadpool(runs.entries, run.id)
         rows, first = steps_of(units, run, entries, now)
         more, rows = max(len(rows) - STEPS_MOST, 0), rows[-STEPS_MOST:]
-        series, store, unread = series_of(units, run, await run_in_threadpool(site.devices.all)), past_values(), ""
-        if series and store is None:
-            series, unread = [], NO_STORE
-        elif series and store is not None:
-            try:
-                await measure(store, rows, series, now)
-            except StoreError as error:
-                series, unread = [], f"What was measured couldn't be read: {error}"
-        shown = {"rows": rows, "first": first, "more": more, "series": series, "unread": unread}
+        series, store = series_of(units, run, await run_in_threadpool(site.devices.all)), past_values()
+        unread = NO_STORE if series and store is None else ""
+        shown = {"rows": rows, "first": first, "more": more, "measured": series and not unread, "unread": unread}
         return site.page(
             request,
             "run.html",
@@ -327,6 +316,24 @@ def add_pages(app: FastAPI, site: Site, runs: RunLog, past_values: Callable[[], 
         login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
         device, run = await run_in_threadpool(find_run, device_id, run_id)
         return await run_page(request, login, device, run)
+
+    @app.get(base + "/{run_id}/measured", response_class=HTMLResponse)
+    async def measured(request: Request, device_id: str, run_id: str, step: int = 0) -> Response:
+        """What was measured in one of a run's steps, by its place among them. A page asks for each as it comes in
+        sight: of a step of weeks it can take a while."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        device, run = await run_in_threadpool(find_run, device_id, run_id)
+        now, store = datetime.now(UTC), past_values()
+        rows, _ = steps_of(units, run, await run_in_threadpool(runs.entries, run.id), now)
+        series, found, unread = series_of(units, run, await run_in_threadpool(site.devices.all)), [], ""
+        if 0 <= step < len(rows) and store is not None:
+            row = rows[step]
+            try:
+                found = await measure(store, row.began, row.ended or now, series)
+            except StoreError as error:
+                unread = f"What was measured couldn't be read: {error}"
+        more = {"series": series, "found": found, "unread": unread}
+        return site.page(request, "partials/run_measured.html", login, **context(login, device, **more))
 
     @app.post(base + "/{run_id}/note", response_class=HTMLResponse)
     async def write_note(request: Request, device_id: str, run_id: str) -> Response:
