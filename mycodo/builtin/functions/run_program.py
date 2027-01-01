@@ -14,7 +14,7 @@ from mycodo.methods.words import beyond, says, switched, time_left
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Option, Passed
 from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look
 
-# For the commands that leave a step: which one was meant
+# For the commands that leave a step or change something in it: which one was meant
 ONLY_IN: list[Option] = [
     {
         "id": "step",
@@ -57,7 +57,10 @@ MODULE: FunctionModule = {
         "other values.",
         "What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a "
         'dashboard when it comes, "Done" ticks it off, and Actions under "When there\'s something to do" can send you '
-        "a message.",
+        "a message. A sensor can tick it off as well, if the step says so.",
+        '"Stop" is for when something is wrong: all that goes by this is off at once, and so is what its Actions '
+        'switched. It keeps its place, and "Resume" goes on from there. "Freeze" only stops the time: a temperature is '
+        "held meanwhile.",
         "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
         "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "
         "you set, and an Action for the first step's beginning that's added later has missed it.",
@@ -101,8 +104,15 @@ MODULE: FunctionModule = {
         {
             "id": "stands",
             "label": "When it stops and waits for you",
-            "help": "After Mycodo was off, or since a step lasted the longest it can. It gives nothing then, so what "
-            'goes by it is off, until you press "Resume". {message} says why.',
+            "help": "After Mycodo was off, since a step lasted the longest it can, or since somebody pressed "
+            '"Stop". It gives nothing then, so what goes by it is off, until you press "Resume". What its other '
+            "Actions switched is off too. {message} says why.",
+        },
+        {
+            "id": "goes_on",
+            "label": "When it goes on after that",
+            "help": 'In the step it stood in, once somebody pressed "Resume". The Actions for the step\'s beginning '
+            "don't run again, so switch on here what they had switched on.",
         },
     ],
     "measurements": [
@@ -187,7 +197,7 @@ MODULE: FunctionModule = {
                 {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
             ],
             "help": "For a program with a step that waits for another value than its own, such as the hot water beside "
-            "the mash, or a switch.",
+            "the mash, or a switch. One that only another program has can stay, for when you pick that again.",
         },
         {
             "id": "max_age",
@@ -258,14 +268,22 @@ MODULE: FunctionModule = {
         {
             "id": "freeze",
             "label": "Freeze",
-            "help": "Stops its time. It stays at this step and day until it's resumed.",
+            "help": "Stops its time. It stays at this step and day until it's resumed, and what goes by it goes on: a "
+            "temperature is held. To switch it all off, use Stop.",
+        },
+        {
+            "id": "stop",
+            "label": "Stop",
+            "help": "Everything that goes by it is off at once, and so is what its Actions switched. It stays where it "
+            "is until it's resumed.",
         },
         {
             "id": "resume",
             "label": "Resume",
-            "help": "Lets its time go on after a freeze, after Mycodo was off, or after a step lasted the longest it "
-            "can, from where it stopped. A value that goes in a line goes on from what's measured by then, if the step "
-            "waits for the measurement.",
+            "help": "Lets it go on from where it stopped: after a freeze, after Stop, after Mycodo was off, or after a "
+            "step lasted the longest it can. A value that goes in a line goes on from what's measured by then, if the "
+            "step waits for the measurement.",
+            "confirm": "What goes by it can come on again. Go on?",
         },
         {
             "id": "more_time",
@@ -280,6 +298,50 @@ MODULE: FunctionModule = {
                     "required": True,
                     "help": "Less time with a minus: -5.",
                 }
+            ],
+        },
+        {
+            "id": "set_value",
+            "label": "Set a value",
+            "help": "Has one of the program's values be something else in this step, this time only. The program stays "
+            "as it is, and the next step has its own values.",
+            "advanced": True,
+            "fields": [
+                {
+                    "id": "value",
+                    "type": "text",
+                    "label": "Value of the program",
+                    "help": "Its name, for one of the program's other values. Without it, the program's own.",
+                },
+                {
+                    "id": "how",
+                    "type": "select",
+                    "label": "What it's to be",
+                    "choices": [
+                        {"value": "number", "label": "A number"},
+                        {"value": "on", "label": "On"},
+                        {"value": "off", "label": "Off"},
+                        {"value": "nothing", "label": "Nothing, so what goes by it is off"},
+                        {"value": "program", "label": "What the program says"},
+                    ],
+                    "default": "number",
+                    "required": True,
+                },
+                {
+                    "id": "number",
+                    "type": "number",
+                    "label": "Number",
+                    "show_if": {"option": "how", "equals": "number"},
+                    "help": "In the unit that Mycodo stores it in, such as °C for a temperature.",
+                },
+                {
+                    "id": "seconds",
+                    "type": "duration",
+                    "label": "For",
+                    "min": 0,
+                    "help": "Without a time, until the step is over.",
+                },
+                *ONLY_IN,
             ],
         },
         {
@@ -365,6 +427,14 @@ MODULE: FunctionModule = {
                 }
             ],
         },
+        {
+            "id": "begin",
+            "label": "Begin a program",
+            "help": "Picks another program and begins it now, at its first step. The one that runs ends, with what its "
+            "Actions switched. What goes by this run with the same program gets the new one too.",
+            "confirm": "End the one that runs, and begin this one?",
+            "fields": [{"id": "program", "type": "method", "kinds": ["program"], "label": "Program", "required": True}],
+        },
     ],
 }
 
@@ -433,8 +503,57 @@ class RunProgram(Function):
     def freeze(self) -> str:
         return self._changed(lambda run: run.freeze())
 
+    def stop(self) -> str:
+        # What its Actions are at, now and not once a list has had its turn
+        self.end_actions()
+        look = self._look()
+        self._follow(look)
+        if look.answer.stands is not None and look.answer.stands.finished:
+            # Also those that ran because it's finished
+            self.end_actions()
+            return "It's finished already, and what its Actions were at was ended"
+        return self._changed(lambda run: run.stop())
+
     def resume(self) -> str:
         return self._changed(lambda run: run.resume())
+
+    def set_value(
+        self,
+        value: str = "",
+        how: str = "number",
+        number: Any = None,
+        seconds: Any = None,
+        step: int | None = None,
+        round: int | None = None,
+    ) -> str:
+        named = (value or "").strip()
+        if how == "program":
+            return self._changed(lambda run: run.as_it_says(named, step, round))
+        if how == "number" and number is None:
+            raise ModuleError("Say which number it's to be")
+        to = {"on": True, "off": False, "nothing": None}.get(how, number)
+        return self._changed(lambda run: run.set_value(named, to, seconds or None, step, round))
+
+    def begin(self, program: Any) -> str:
+        look = self._look()
+        stands = look.answer.stands
+        # What goes by it gets the other program a moment later: until then it gives nothing
+        stops = stands is not None and not (stands.finished or stands.frozen or stands.cut)
+        if stops:
+            self.program(self.options.program).stop()
+        try:
+            self.save_options(program=program)
+        except ModuleError:
+            if stops:
+                self.program(self.options.program).resume()
+            # It goes on as if nothing was: with what a step that ended just now has to run
+            self._follow(look)
+            raise
+        self.end_actions()
+        self.program(self.options.program).start_over()
+        look = self._look()
+        self._follow(look, again=True, elsewhere=True)
+        return says(look.answer, self._goal(look))
 
     def more_time(self, minutes: float) -> str:
         return self._changed(lambda run: run.more_time(minutes * 60))
@@ -512,7 +631,10 @@ class RunProgram(Function):
     # What it does as it goes
 
     def _follow(self, look: Look, again: bool = False, elsewhere: bool = False) -> None:
+        stood = self.run_state.get(STANDS)
         lists = self._lists(look, again, elsewhere)
+        if self.run_state.get(STANDS) and not stood:
+            self.end_actions()
         self.show(says(look.answer, self._goal(look)))
         self._record(look.answer)
         if lists:
@@ -560,6 +682,8 @@ class RunProgram(Function):
             self.run_state[AT] = now
             for each in (REACHED, LATE, TOLD):
                 self._seen_to(each, None)
+        elif self.run_state.get(STANDS) and not stands.cut:
+            lists.append(("goes_on", self._values(answer, "goes_on")))
         due = [(one.task, one.text) for one in stands.to_do if one.due and not one.done]
         return [*lists, *self._of_the_measurement(look), *self._tell_of(answer, due)]
 
@@ -596,13 +720,11 @@ class RunProgram(Function):
             self._unknown_since = None
             self._seen_to(STANDS, None)
             return lists
-        if stands.off is None and not stands.too_long and self._unknown_since is None:
+        # Since Mycodo was off, and it isn't known for how long
+        unknown = stands.off is None and not (stands.too_long or stands.stopped)
+        if unknown and self._unknown_since is None:
             self._unknown_since = time.monotonic()
-        waits = (
-            stands.off is None
-            and not stands.too_long
-            and time.monotonic() - (self._unknown_since or 0.0) < CLOCK_COMES_WITHIN
-        )
+        waits = unknown and time.monotonic() - (self._unknown_since or 0.0) < CLOCK_COMES_WITHIN
         if not waits and self._seen_to(STANDS, True):
             lists.append(("stands", self._values(answer, "stands")))
         return lists
@@ -648,11 +770,14 @@ class RunProgram(Function):
         said = {
             "reached": f"{what} is {state or 'at its value'}" if passed is None else f"{step} got what it waited for",
             "late": f"{what} isn't {state} yet" if state and not stands.line else f"{step} takes too long",
+            "goes_on": f"{step} goes on",
         }.get(about, f"{step} {about}")
         if passed is not None and about == "late":
             said = f"{step} took too long, and the next one begins"
         if about == "stands" and stands.too_long:
             said = f'{step} took longer than it can. "Resume" gives it that time once more'
+        elif about == "stands" and stands.stopped:
+            said = f'it was stopped. "Resume" goes on with step {number}{f", {name}" if name else ""}'
         elif about == "stands":
             off = f" for {time_left(stands.off)}" if stands.off else ""
             said = f'mycodo was off{off}. "Resume" goes on with step {number}{f", {name}" if name else ""}'

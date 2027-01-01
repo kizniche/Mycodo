@@ -838,6 +838,16 @@ def get_path(values: Mapping[str, Any], path: str) -> Any:
     return current
 
 
+def by_its_place(values: Mapping[str, Any], path: str) -> str:
+    """The path of an option as ``set_path()`` takes it, from one that names an item of a list by its ID, as
+    ``methods_chosen()`` does."""
+    parts = path.split(".")
+    if len(parts) == 3:
+        ids = [str(item.get(ITEM_ID) or index) for index, item in enumerate(values[parts[0]])]
+        parts[1] = str(ids.index(parts[1]))
+    return ".".join(parts)
+
+
 def set_path(values: dict[str, Any], path: str, value: Any) -> None:
     """Set the value at a path, in place."""
     parts = path.split(".")

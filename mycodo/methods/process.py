@@ -25,8 +25,10 @@ from collections.abc import Mapping
 
 from mycodo.methods.program import (
     MOST_WALKED,
+    as_set,
     close_enough,
     counts_near,
+    done,
     has_come,
     is_line,
     left_of_it,
@@ -37,10 +39,12 @@ from mycodo.methods.program import (
     waits_by,
 )
 from mycodo.methods.soak import NOT_YET, PLACED, Soak
-from mycodo.methods.types import Away, Is, Place, Program, Record, Side
+from mycodo.methods.types import Away, Is, Place, Program, Record, Side, Task
 
 # Seconds it has to be away for its time to start over: one wrong reading in 55 minutes isn't that
 AWAY_FOR = 60.0
+# A switch is measured as 1 or 0
+ON_ABOVE = 0.5
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -70,20 +74,55 @@ def told(
         ones by the ID of the program's value that each is for, its own under ""
     :param passed: seconds since it was told last, by a clock that never jumps. None: it wasn't, since Mycodo started
     """
-    found = place(program, record, at, day_begins, most=most)
+    found = _ticked(program, place(program, record, at, day_begins, most=most), at, measured, day_begins)
     if found.what is not Is.VALUE or found.frozen or found.waiting or found.cut or found.behind:
         return found
-    index = found.index
+    index, as_it_is = found.index, program
     if not counts_near(program.steps[index]):
         return found
+    program = as_set(program, found.record, at.astimezone(datetime.UTC))
     by = program.steps[index].by
     its = measured.get(by) if isinstance(measured, Mapping) else measured if not by else None
     moved = _told(program, found.record, index, its, max(passed or 0.0, 0.0))
     # It stands at what it has until it's told again. When it's over by that, it's over now, and the next begins now.
     assert moved.counting_since is not None
     moved = dataclasses.replace(moved, counting_since=max(at.astimezone(datetime.UTC), moved.counting_since))
-    after = place(program, moved, at, day_begins, most=most)
+    after = place(as_it_is, moved, at, day_begins, most=most)
     return dataclasses.replace(after, passed=(*found.passed, *after.passed))
+
+
+def _ticked(
+    program: Program,
+    found: Place,
+    at: datetime.datetime,
+    measured: Measured | Mapping[str, Measured] | None,
+    day_begins: datetime.time | None,
+) -> Place:
+    """The place with what's to do ticked off that what's measured says is done. Only what has come: a switch that was
+    on before that says nothing of it."""
+    if found.what is not Is.VALUE or found.frozen or found.cut or found.behind:
+        return found
+    newest = measured if isinstance(measured, Mapping) else {"": measured} if measured is not None else {}
+    due = {one.task for one in found.to_do if one.due and not one.done}
+    here = found.record.step, found.record.round
+    for task in program.steps[found.index].tasks:
+        its = newest.get(task.by) if task.by is not None else None
+        if task.id not in due or its is None or not _says_done(task, its.value):
+            continue
+        after = done(program, found.record, task.id, at, day_begins)
+        found = dataclasses.replace(after, passed=(*found.passed, *after.passed))
+        # In a program that repeats, the same step can begin again by that
+        if found.what is not Is.VALUE or (found.record.step, found.record.round) != here:
+            break
+    return found
+
+
+def _says_done(task: Task, value: float) -> bool:
+    if isinstance(task.to, bool):
+        return (value > ON_ABOVE) is task.to
+    if task.to is None:
+        return False
+    return value >= task.to if task.side is Side.ABOVE else value <= task.to
 
 
 def _told(program: Program, record: Record, index: int, measured: Measured | None, passed: float) -> Record:
@@ -93,7 +132,8 @@ def _told(program: Program, record: Record, index: int, measured: Measured | Non
         # it has had stays, and so do what was added to it, and what was to do in it and was done. None of the time
         # since the last telling is this one's.
         came = _came(program, record, index)
-        soak = Soak(of=reach, by=by, added=soak.added, longer=soak.longer, stood=soak.stood, done=soak.done, came=came)
+        had = {name: getattr(soak, name) for name in ("added", "longer", "stood", "done", "own")}
+        soak = Soak(of=reach, by=by, came=came, **had)
         passed = 0.0
     if measured is None:
         # What was away isn't known to be so any more

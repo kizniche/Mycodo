@@ -486,6 +486,16 @@ def test_a_runs_page_lists_whats_to_do_and_ticks_it_off(client, daemon, database
     assert client.post(f"{at}/run/done", data=form).headers["location"] == at
     daemon.refuse = DaemonRefused('There\'s no "x" to do now')
     assert "There&#39;s no" in client.post(f"{at}/run/done", data=form, headers=HTMX).text
+    # A value for the step it's in. The command itself, whose fields are in the stored unit, isn't there too
+    page = client.get(at).text
+    assert "Set a value" in page and "/commands/stop" in page and "/commands/set_value" not in page
+    values = {"csrf": form["csrf"], "set": "number:", "number.": "70", "symbol.": "°C", "step": "1", "round": "1"}
+    assert client.post(f"{at}/run/set", data=values, headers=HTMX).status_code == 200
+    assert daemon.asked_for[-1][2:4] == (
+        "set_value",
+        {"value": "", "how": "number", "number": 70.0, "step": 1, "round": 1},
+    )
+    assert client.post(f"{at}/run/else", data=values).status_code == 404
     # Only a run has it, and only for who may run devices
     other = devices.add("function", "lamp", name="Lamp")
     assert client.post(f"/functions/{other.id}/run/done", data=form).status_code == 404

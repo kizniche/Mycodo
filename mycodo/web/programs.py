@@ -39,6 +39,7 @@ from mycodo.services.places import RunNow
 from mycodo.text import lasts, named
 from mycodo.units import UnitError, Units
 from mycodo.web import graphs
+from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 from mycodo.web.drawing import TOO_MUCH, Values
 from mycodo.web.methods import OtherValue, Shown, goal_of, others_of
 from mycodo.widgets import SECONDS, SPAN_MOST
@@ -81,6 +82,8 @@ class Task:
     waits: bool = False
     # The step is over once it's done
     ends: bool = False
+    # What ticks it off by itself, in words
+    once: str = ""
     # The step it's in: its number from 1, and what it's called. And the round, from 1.
     number: int = 0
     step: str = ""
@@ -106,6 +109,24 @@ class StepLine:
     left: str = ""
     # How much of it is over, in percent
     part: int | None = None
+
+
+@dataclass(frozen=True)
+class Settable:
+    """One of the program's values, which a user can have be something else in the step it's in."""
+
+    # Its ID, nothing for the program's own, and what it's called
+    id: str
+    name: str
+    on_off: bool
+    symbol: str = ""
+    # What it's at now, in words, and as its field has it
+    at: str = ""
+    number: str = ""
+    on: bool = False
+    # A user set it, until when in words
+    by_hand: bool = False
+    until: str = ""
 
 
 @dataclass(frozen=True)
@@ -165,6 +186,21 @@ class ShownProgram:
     missed: list[Task] = field(default_factory=list)
     # Its steps have something to do, or had
     has_tasks: bool = False
+    # What a user can set in this step, and why the program's own value isn't among it
+    settable: list[Settable] = field(default_factory=list)
+    not_settable: str = ""
+    # What "Resume" goes on with, in words. Something comes on then, so it's asked first.
+    goes_on: str = ""
+    comes_on: bool = False
+    # The program's ID, which what's set in it is meant for
+    method_id: str = ""
+
+    @property
+    def by_hand(self) -> str:
+        """What a user set in this step, in words."""
+        return ", ".join(
+            f"{one.name} {one.at}{one.until and f' for {one.until} more'}" for one in self.settable if one.by_hand
+        )
 
 
 def _named(program: Program, index: int) -> str:
@@ -194,20 +230,26 @@ def _lasts(step: Step, others: Sequence[OtherValue]) -> str:
     return f"until {named([task.text for task in waits])} is done" if waits else ""
 
 
-def _others(step: Step, others: Sequence[OtherValue], given: Mapping[str, Any] | None = None) -> str:
+def _others(
+    step: Step,
+    others: Sequence[OtherValue],
+    given: Mapping[str, Any] | None = None,
+    by_hand: Mapping[str, str] | None = None,
+) -> str:
     """What a step has of the program's other values, in words: "Hot water 75 °C, Pump on". Not a switch it waits
     for: that's said with what it waits for.
 
     :param given: what the program gives now, for the step it's in. It's less than the step has while it stands, or
         while it's frozen where somebody should be there.
+    :param by_hand: what to say after a value that a user set, by its ID
     """
     waited, said = step.by if calc.counts_near(step) else None, []
     has = {which: value for which, value in step.others if which != waited or not isinstance(value, bool)}
     for one in others:
-        value = has.get(one.id)
-        if value is not None:
-            off = given is not None and given.get(one.id) is None
-            said.append(f"{one.name} {'off' if off else one.shown.values.text(value)}")
+        value, note = has.get(one.id), (by_hand or {}).get(one.id, "")
+        if value is not None or note:
+            off = value is None or (given is not None and given.get(one.id) is None)
+            said.append(f"{one.name} {'off' if off else one.shown.values.text(value)}{note}")
     return ", ".join(said)
 
 
@@ -241,7 +283,8 @@ def _unheld(run: RunNow, place: Place) -> tuple[Program, Record]:
     step, soak = run.program.steps[place.index], Soak.of_more(record.more)
     now = run.now.astimezone(UTC)
     if place.frozen or place.cut:
-        record = calc.resume(program, record, run.now, run.day_begins).record
+        # With what it waits for: without it, it would pass steps here that nobody lists
+        record = calc.resume(run.program, record, run.now, run.day_begins).record
         soak = Soak.of_more(record.more)
     if record.waiting:
         # It's at its end, and goes on from now
@@ -378,13 +421,139 @@ def _to_do_here(run: RunNow) -> list[ToDo]:
     return found
 
 
+def _once(program: Program, task: ToDo, step: Step, units: Units, info: MethodInfo) -> str:
+    """What ticks off something to do by itself, in words: "Kettle full" is on."""
+    by = next((one for one in step.tasks if one.id == task.task), None)
+    if by is None or by.by is None:
+        return ""
+    other = next((one for one in others_of(units, info) if one.id == by.by), None)
+    about, name = (other.shown, f'"{other.name}"') if other is not None else (Shown.of_method(units, info), "it")
+    if isinstance(by.to, bool):
+        return f"{name} is {words.switched(by.to)}"
+    return f"{name} is at {words.beyond(about.values.text(by.to), by.side)}"
+
+
+def _settable(units: Units, info: MethodInfo, run: RunNow, answer: calc.Answer) -> tuple[list[Settable], str]:
+    """What a user can have be something else in the step a run is in, and why its own value can't be."""
+    place, program = run.place, run.program
+    if place is None or place.cut:
+        return [], ""
+    set_now = {one.id: one for one in calc.set_by_hand(place.record, run.now)}
+    step, has = program.steps[place.index], calc.others_of(program, program.steps[place.index])
+
+    def one(id: str, name: str, shown: Shown, wants: calc.Value, gives: calc.Value) -> Settable:
+        by_hand = set_now.get(id)
+        until = by_hand.until - run.now.timestamp() if by_hand is not None and by_hand.until is not None else None
+        return Settable(
+            id,
+            name,
+            shown.on_off,
+            shown.symbol,
+            shown.values.text(gives) if gives is not None else "off",
+            shown.text(wants),
+            gives is True,
+            by_hand is not None,
+            words.time_left(until) if until is not None else "",
+        )
+
+    found, why = [], ""
+    if step.does is Does.STAY:
+        shown = Shown.of_method(units, info)
+        gives = answer.value if answer.what is Is.VALUE else None
+        found.append(one("", shown.kind_name if shown.kind else "Value", shown, step.value, gives))
+    else:
+        why = "changes in a line" if step.does is Does.LINE else "follows a schedule"
+    # A switch that steps wait for says what is so: nothing goes by what the program has of it
+    sensors = {each.by for each in program.steps} | {task.by for each in program.steps for task in each.tasks}
+    found += [
+        one(other.id, other.name, other.shown, has[other.id], answer.others.get(other.id))
+        for other in others_of(units, info)
+        if not (other.shown.on_off and other.id in sensors)
+    ]
+    return found, f"The value of this step {why}, so it can't be set to another one." if why else ""
+
+
+def _goes_on(units: Units, info: MethodInfo, run: RunNow) -> str:
+    """What a run that's frozen or stands goes on with, in words: Boil: 98 °C, Pump on. 40 min left."""
+    assert run.place is not None
+    going = calc.resume(run.program, run.place.record, run.now, run.day_begins)
+    if going.what is not Is.VALUE:
+        return "Then the program is over."
+    then = dataclasses.replace(run, program=calc.as_set(run.program, going.record, run.now))
+    step = then.program.steps[going.index]
+    gives = [_value(then, going.index, Shown.of_method(units, info).values), _others(step, others_of(units, info))]
+    stands = calc.value(run.program, run.now, place=going, methods=run.held).stands
+    left = f". {words.time_left(stands.left)} left" if stands is not None and stands.left else ""
+    has = ", ".join(one for one in gives if one)
+    return f"It goes on with {_named(run.program, going.index)}{f': {has}' if has else ''}{left}."
+
+
+async def set_by_form(
+    daemon: DaemonClient, units: Units, info: MethodInfo, run_id: str, form: Mapping[str, Any], by: str
+) -> str:
+    """Have values of the step a run is in be something else, as its form has them. Gives what's wrong.
+
+    :param form: ``set`` is the button: what's to be done, and the ID of the value. Without a value it's every number
+        that was typed.
+    """
+    others = {one.id: one for one in others_of(units, info)}
+
+    def about(which: str) -> tuple[Shown, str] | None:
+        if not which:
+            return Shown.of_method(units, info), "The value"
+        return (others[which].shown, f'"{others[which].name}"') if which in others else None
+
+    def typed(name: str) -> str:
+        value = form.get(name)
+        return value.strip() if isinstance(value, str) else ""
+
+    if typed("method") and typed("method") != info.id:
+        return "Another program was begun meanwhile: look at it again"
+    do, colon, which = typed("set").partition(":")
+    ids = [which]
+    if do == "number" and not colon:
+        ids = [one for one in ("", *others) if typed(f"number.{one}") != typed(f"was.{one}")]
+        if not ids:
+            return "No other number was typed"
+    asked = []
+    for one in ids:
+        found = about(one)
+        if found is None or do not in ("on", "off", "nothing", "program", "number"):
+            return "The program was changed meanwhile: look at it again"
+        given: dict[str, Any] = {"value": one, "how": do}
+        shown, name = found
+        if do == "number":
+            if typed(f"symbol.{one}") != shown.symbol:
+                return "It's shown in another unit now: look at it again"
+            number = shown.typed_number(typed(f"number.{one}"))
+            if number is None:
+                return f"{name} needs a number"
+            given["number"] = number
+        given |= {part: int(typed(part)) for part in ("step", "round") if typed(part).isdecimal()}
+        if typed("for").isdecimal() and do != "program":
+            given["seconds"] = float(typed("for"))
+        asked.append(given)
+    try:
+        for given in asked:
+            await daemon.command(run_id, "set_value", given, by=by)
+    except DaemonDown:
+        return "The daemon isn't running, so nothing can be set."
+    except DaemonRefused as error:
+        return str(error)
+    return ""
+
+
 def _in(moment: datetime, now: datetime) -> str:
     return words.time_left(max((moment - now).total_seconds(), 0.0))
 
 
 def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
     """A run as its widgets show it."""
-    values, program, others = Shown.of_method(units, info).values, run.program, others_of(units, info)
+    values, others = Shown.of_method(units, info).values, others_of(units, info)
+    # Its steps as they are now, with what a user set in the one it's in
+    if run.place is not None and run.place.record.step:
+        run = dataclasses.replace(run, program=calc.as_set(run.program, run.place.record, run.now))
+    program = run.program
     listed = [
         StepLine(
             index + 1,
@@ -396,7 +565,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         )
         for index, step in enumerate(program.steps)
     ]
-    found = ShownProgram(info.name, "inactive", steps=listed, of=len(listed))
+    found = ShownProgram(info.name, "inactive", steps=listed, of=len(listed), method_id=info.id)
     standing, place = run.standing, run.place
     if standing is None:
         return found
@@ -417,7 +586,10 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         return found
     index = stands.number - 1
     found.state, found.step, found.value = "running", _named(program, index), listed[index].value
-    found.others = _others(program.steps[index], others, answer.others)
+    found.settable, found.not_settable = _settable(units, info, run, answer)
+    notes = {one.id: f" (by hand{one.until and f', {one.until} more'})" for one in found.settable if one.by_hand}
+    found.value = f"{found.value or 'off'}{notes['']}" if "" in notes else found.value
+    found.others = _others(program.steps[index], others, answer.others, notes)
     listed[index] = dataclasses.replace(listed[index], others=found.others)
     # Not for a step that only takes its time: it's over before that
     if stands.longest_left is not None and _holds_up(program.steps[index]) and not (stands.cut or stands.frozen):
@@ -425,6 +597,9 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
     found.day, found.days = stands.day, stands.days
     found.frozen, found.cut, found.late = stands.frozen, stands.cut, stands.late and not stands.reached
     found.waits_for_you = stands.waiting and not stands.waits_for
+    if found.frozen or found.cut:
+        found.goes_on = _goes_on(units, info, run)
+        found.comes_on = found.cut or bool(answer.off)
     found.why = words.waits(stands, goal)
     had = place.step_time
     if stands.left is not None:
@@ -468,6 +643,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
             done=one.done,
             waits=one.waits,
             ends=one.ends,
+            once=_once(program, one, program.steps[index], units, info),
             number=stands.number,
             step=found.step,
             round=stands.round,

@@ -156,11 +156,13 @@ Three widgets show a [program](methods.md#programs) that's run by [Run a Program
 
 Above the drawing are the step, the time that's left, what it's waiting for, and when the program ends. If a step to come can take longer than planned, it says "at the earliest", since nobody can know how long your kettle takes to heat up. If one can also be over sooner, because it ends when you press **Done**, it says "Ends about". The program's [other values](methods.md#several-values-in-one-program), such as a pump, are listed below the step, but not drawn. The part that's still to come is drawn as if everything goes on without waiting, and moves along for as long as it does wait.
 
-The buttons freeze and resume the program, go back or ahead a step, and add 5 minutes. Before a step is left, you're asked whether you mean it, which you can turn off with **Ask before a step is left**. A program that lasts for months is hard to read in one drawing: set **The drawing shows** to **The step it's in** or **Some time before and after now**.
+The buttons are for [taking over](methods.md#taking-over-while-it-runs): they freeze the program or stop it, go back or ahead a step, add 5 minutes, set one of its values for the rest of the step, and begin another program. A value that you've set has "by hand" beside it. Before a step is left, you're asked whether you mean it, which you can turn off with **Ask before a step is left**. If the display is somewhere others can reach it, **Values can be set** and **Another program can be picked** take those two buttons away.
+
+A program that lasts for months is hard to read in one drawing: set **The drawing shows** to **The step it's in** or **Some time before and after now**.
 
 **Steps** lists all steps, with a check mark for those that are over, how much of the current one is left, and how long the others last.
 
-**To Do** lists what [you have to do yourself](methods.md#steps-with-something-for-you-to-do): what's due now with the button **Done**, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.
+**To Do** lists what [you have to do yourself](methods.md#steps-with-something-for-you-to-do): what's due now with the button **Done**, and whether a sensor can tick it off, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.
 
 ## Device
 

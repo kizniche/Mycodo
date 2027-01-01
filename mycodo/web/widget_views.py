@@ -188,6 +188,9 @@ class ShownWidget:
     pid: ShownPID | None = None
     # A program that runs. None: its Function has none, or it can't be read
     program: programs.ShownProgram | None = None
+    # The programs that can be picked for it, by ID and name, and which it has
+    programs: Sequence[tuple[str, str]] = ()
+    program_id: str = ""
     # The page of the device it's of
     href: str = ""
 
@@ -316,6 +319,8 @@ class Views:
         self.live: Mapping[str, Mapping[str, Any]] = {}
         # By the device's ID
         self.programs: dict[str, programs.ShownProgram] = {}
+        # Those that can be picked, by ID and name
+        self.pickable: list[tuple[str, str]] = []
         # By the widget's ID, for those that were asked for: by the item's place, what's known of it
         self.histories: dict[str, dict[int, histories.History]] = {}
         # By the widget's ID, what was read for its small drawing
@@ -345,6 +350,8 @@ class Views:
 
     def _read_programs(self, runs: Iterable[str], kept: Mapping[str, Mapping[str, Any]]) -> None:
         methods = {one.id: one for one in self.methods.all()}
+        every = [(one.id, one.name) for one in methods.values() if one.type == "program" and one.rows and not one.fault]
+        self.pickable = sorted(every, key=lambda one: one[1].casefold())
         for run in runs:
             now = self.places.run_now(run, kept.get(run))
             if now is not None and now.program.id in methods:
@@ -601,6 +608,7 @@ class Views:
         found.program = self.programs.get(device.id)
         if found.info.kind != "program":
             return
+        found.programs, found.program_id = self.pickable, chosen(device.options, "method", "program")
         # What's drawn over it has news of its own
         for item in (found.options, device.options):
             one = self.measured.get(chosen(item))

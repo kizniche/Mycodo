@@ -47,6 +47,8 @@ def waits(stands: Stands, goal: str = "") -> str:
     """
     if stands.finished:
         return ""
+    if stands.stopped:
+        return "stands since it was stopped"
     if stands.too_long:
         return "stands since it lasted the longest it can"
     if stands.cut:

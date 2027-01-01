@@ -142,6 +142,31 @@ async def command(
     return problem, said or "Done.", {labels.get(name.split(".")[0], name): why for name, why in wrong.items()}
 
 
+async def begin(daemon: DaemonClient, devices: DeviceService, run: DeviceInfo, program_id: str, by: str) -> str:
+    """Have a run begin a program, another one or its own again: what's wrong. One that isn't active is activated."""
+    if not program_id:
+        return "Choose a program first"
+    program = {"method": program_id}
+    if run.enabled:
+        try:
+            await daemon.command(run.id, "begin", {"program": program}, by=by)
+        except DaemonDown:
+            return "The daemon isn't running, so nothing can begin."
+        except DaemonRefused as error:
+            return str(error)
+        return ""
+    # It begins now: with a date that's past it would be at a later day of the program at once
+    options = {**run.options, "program": program, "starts_on": None}
+    try:
+        await run_in_threadpool(lambda: devices.update(run.id, options=options, enabled=True))
+    except Incomplete:
+        return "Not begun: something isn't set yet that it needs. Set it on its own page first."
+    except (ServiceError, InvalidOptions) as error:
+        return f"Not begun. {error}"
+    await daemon.reload(run.id)
+    return ""
+
+
 async def activate(
     daemon: DaemonClient, devices: DeviceService, device_id: str, active: bool
 ) -> tuple[str, dict[str, str]]:

@@ -362,6 +362,8 @@ def test_it_stands_since_mycodo_was_off(monkeypatch):
     assert ran(context) == [("stands", 1)]
     assert context.shown.endswith('Germinate, stands since Mycodo was off for 3 h, waits for "Resume"')
     assert goes(function, context, stands(10_800.0)) == []
+    # In the same step: its beginning isn't one again
+    assert goes(function, context, waits()) == [("goes_on", 1)]
     assert goes(function, context, waits()) == []
     # It isn't known how long it was: that can come with the right time, and it goes on by itself
     now = 1000.0
@@ -525,6 +527,34 @@ def test_a_value_that_nothing_measures():
     assert context.problems[-1] == ""
 
 
+def test_stopped_by_a_user(grow):
+    function, context = grow
+    function.run()
+    ran(context)
+    stopped = MethodAnswer(Is.NOTHING, stands=replace(at(1).stands, cut=True, stopped=True))
+    context.method_values[GROW] = stopped
+    assert function.stop() == 'Day 1 of 91, Germinate, day 1 of 3, stands since it was stopped, waits for "Resume"'
+    assert context.program_asked[-1][0] == "stop" and context.actions_ended
+    assert context.actions_run[-1]["message"] == 'It was stopped. "Resume" goes on with step 1, Germinate'
+    assert ran(context) == [("stands", 1)]
+    # It goes on with the next one: that begins, and nothing went on
+    assert goes(function, context, at(2), left(1)) == [("ends", 1), ("begins", 2)]
+
+
+def test_a_value_is_set(grow):
+    function, context = grow
+    function.set_value("Pump", "on", seconds=5.0)
+    assert context.program_asked[-1] == ("set_value", {"value": "Pump", "to": True, "seconds": 5.0})
+    function.set_value(number=22.5)
+    assert context.program_asked[-1] == ("set_value", {"value": "", "to": 22.5})
+    function.set_value("Pump", "nothing")
+    assert context.program_asked[-1] == ("set_value", {"value": "Pump"})
+    function.set_value("Pump", "program")
+    assert context.program_asked[-1] == ("set_value", {"value": "Pump", "back": True})
+    with pytest.raises(ModuleError, match="Say which number"):
+        function.set_value("Power")
+
+
 def test_a_step_that_lasts_too_long():
     function, context = made(at(1))
     function.run()
@@ -543,5 +573,6 @@ def test_a_step_that_lasts_too_long():
     [told] = context.actions_run
     assert told["message"] == 'Step 2, Vegetative, took longer than it can. "Resume" gives it that time once more'
     assert ran(context) == [("stands", 2)]
-    assert goes(function, context, at(2)) == []
+    assert context.actions_ended == 1
+    assert goes(function, context, at(2)) == [("goes_on", 2)]
     assert goes(function, context, MethodAnswer(Is.NOTHING, stands=stands)) == [("stands", 2)]

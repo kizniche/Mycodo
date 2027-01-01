@@ -633,6 +633,11 @@ class Lists:
                 one.look = None
         self.stop_runs()
 
+    @property
+    def are_ending(self) -> bool:
+        """Whether runs that were ended still go on."""
+        return bool(self._ending)
+
     async def ended(self) -> None:
         """Wait until what was ended has ended."""
         if self._ending:

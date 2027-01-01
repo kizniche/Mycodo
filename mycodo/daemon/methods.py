@@ -75,6 +75,7 @@ CHANGES: dict[str, Callable[[Program, Record, datetime, time_of_day | None], Pla
     "resume": calc.resume,
     "next_step": calc.next_step,
     "previous_step": calc.previous_step,
+    "stop": calc.stop,
 }
 
 
@@ -483,8 +484,8 @@ class DeviceMethods:
         try:
             gone = _gone_on(old, new, kept, now)
         except MethodError as error:
-            # Refused as it was saved, unless the programs were changed since
-            self._log.warning("The program that's picked begins from its start: %s", error)
+            # Refused as a user saved it, unless the programs were changed since. A module begins it from its start.
+            self._log.info("The program that's picked begins from its start: %s", error)
             return kept
         if gone is not None:
             kept = gone.kept(kept, new.id, _steps(new.method))
@@ -672,15 +673,17 @@ class DeviceMethods:
         return Ran.now(self._methods.run, self._now(), self._right).plain()
 
     def waits_for(self, option: Any) -> dict[str, str]:
-        """What steps of the program in an option wait for: the kind of measurement of each such value, or nothing for
-        one that has none, by the value's ID. The program's own is under ""."""
+        """What steps of the program in an option wait for, and what ticks off something to do in them: the kind of
+        measurement of each such value, or nothing for one that has none, by the value's ID. The program's own is under
+        ""."""
         with self._lock:
             path = self.option_of(option) if option else None
             method = self._picked[path].method if path is not None else None
         if not isinstance(method, Program):
             return {}
         found = {}
-        for value in {step.by for step in method.steps if calc.counts_near(step)}:
+        ticks = {task.by for step in method.steps for task in step.tasks if task.by is not None}
+        for value in ticks | {step.by for step in method.steps if calc.counts_near(step)}:
             other = calc.other_of(method, value) if value else method
             if other is not None:
                 found[value] = other.kind
@@ -735,7 +738,7 @@ class DeviceMethods:
             if method is None or kept is None:
                 raise ModuleError(one.fault or "It hasn't started")
             if do == "look":
-                if calc.can_stand(method):
+                if calc.can_stand(method) or calc.is_told(method):
                     tells = self._tell_it(path, method, one, given)
                     kept = self._kept(path) or kept
                 looked = self._look(path, method, kept)
@@ -816,6 +819,8 @@ class DeviceMethods:
                 done = calc.more_time(program, record, float(given.get("seconds") or 0.0), now, begins)
             elif do == "done":
                 done = calc.done(program, record, str(given.get("task") or ""), now, begins)
+            elif do == "set_value":
+                done = self._set_value(program, record, now, begins, given)
             elif do in CHANGES:
                 done = CHANGES[do](program, record, now, begins)
             else:
@@ -826,9 +831,24 @@ class DeviceMethods:
             # Its place was written with the right clock, and this wasn't
             before = found.record
             changed = {name for name in calc.MOMENTS if getattr(done.record, name) != getattr(before, name)}
+            changed |= {calc.OWN} if do == "set_value" else set()
             kept = {**kept, "wrong": sorted(changed | set(kept.get("wrong") or ()))}
         self._put(option, program, kept, done)
         return said
+
+    @staticmethod
+    def _set_value(
+        program: Program, record: Record, now: datetime, begins: time_of_day | None, given: Mapping[str, Any]
+    ) -> Place:
+        """One of the program's values as a user wants it in this step: found by its ID or its name."""
+        named, value, seconds = str(given.get("value") or "").strip(), given.get("to"), given.get("seconds")
+        same = [one.id for one in program.others if named in (one.id, one.name) or named.lower() == one.name.lower()]
+        if named and not same:
+            raise MethodError(f'The program has no value called "{named[:60]}"')
+        to = value if isinstance(value, bool) else float(value) if isinstance(value, int | float) else None
+        seconds = float(seconds) if seconds is not None else None
+        which, back = same[0] if named else "", given.get("back") is True
+        return calc.set_value(program, record, which, to, now, begins, seconds=seconds, back=back)
 
     @staticmethod
     def _by_this_clock(record: Record, now: datetime) -> Record:

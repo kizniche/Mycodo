@@ -101,6 +101,7 @@
         </div>
         {% endif %}
         {% set step = loop.index %}
+        {% set done_by = page.done_by(shown, others) %}
         {% for number, task in page.tasks(row) %}
         {% set its = at ~ "task" ~ number ~ "_" %}
         <div class="step-value step-task">
@@ -110,6 +111,17 @@
           {{ choices(its ~ "after_unit", [("seconds", _("seconds")), ("minutes", _("minutes")), ("hours", _("hours")), ("days", _("days"))], task.after_unit, _("Unit")) }}</span>
           {{ choices(its ~ "of", [("begin", _("after the step's beginning")), ("end", _("before the step's end"))], task.of, _("Counted from")) }}
           {{ choices(its ~ "waits", [("go", _("the step goes on without it")), ("wait", _("the step waits until it's done")), ("end", _("the step is over once it's done"))], task.waits, _("If it isn't done")) }}
+          {% if done_by %}
+          <span class="step-value">
+            <select name="{{ its }}by" id="done-by-{{ i }}-{{ number }}" aria-label="{{ _('Who says that it is done') }}"{% if may_edit %} hx-post="{{ here }}" hx-trigger="change consume" hx-vals='{"do": "again"}'{% endif %}><option value="hand">{{ _("you say when it's done") }}</option>{% for value, name in done_by %}<option value="{{ value }}"{% if value == task.by %} selected{% endif %}>{{ _("done once %(name)s is", name=name if value else _(name)) }}</option>{% endfor %}</select>
+            {% if task.by != "hand" %}
+            {% set about = page.waited(task, shown, others)[0] %}
+            {% if about.on_off %}{{ choices(its ~ "to", [("on", _("On")), ("off", _("Off"))], task.to, _("On or off")) }}
+            {% else %}{{ choices(its ~ "side", [("above", _("at least")), ("below", _("at most"))], task.side, _("On which side")) }}
+            <span class="with-unit"><input class="short" name="{{ its }}to" value="{{ task.to if task.to not in ("on", "off") else "" }}" inputmode="decimal" aria-label="{{ _('Done at') }}" autocomplete="off">{% if about.symbol %} <span class="muted">{{ about.symbol }}</span>{% endif %}</span>{% endif %}
+            {% endif %}
+          </span>
+          {% endif %}
           {% if may_edit %}{{ act("untask." ~ i ~ "." ~ number, "✕", _("Take this away from step %(number)s", number=step)) }}{% endif %}
         </div>
         {% endfor %}

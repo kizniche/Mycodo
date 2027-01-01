@@ -30,7 +30,7 @@ import math
 from collections.abc import Collection
 
 from mycodo.methods import schedule as by_itself
-from mycodo.methods.soak import PLACED, Soak
+from mycodo.methods.soak import PLACED, Own, Soak
 from mycodo.methods.types import (
     LONGEST,
     MOST_OTHERS,
@@ -106,6 +106,11 @@ def can_stand(program: Program) -> bool:
     return stops or by_measurement(program) or needs_somebody(program)
 
 
+def is_told(program: Program) -> bool:
+    """Whether what's measured changes anything of a program: a step waits for it, or it ticks off something to do."""
+    return by_measurement(program) or any(task.by is not None for step in program.steps for task in step.tasks)
+
+
 def attended_since(
     program: Program,
     record: Record,
@@ -129,6 +134,30 @@ def attended_since(
 def other_of(program: Program, id: str) -> Other | None:
     """One of the values that a program has beside its own."""
     return next((one for one in program.others if one.id == id), None)
+
+
+def set_by_hand(record: Record, now: datetime.datetime) -> tuple[Own, ...]:
+    """The values a user set for the step a record is in, this time only: those that count at a moment. One that's set
+    for some time comes after what was set for the rest of the step, and counts before it."""
+    if record.finished is not None:
+        return ()
+    own, at = Soak.of_more(record.more).own, now.timestamp()
+    return tuple(one for one in own if one.until is None or at < one.until)
+
+
+def as_set(program: Program, record: Record, now: datetime.datetime) -> Program:
+    """The program with the values that a user set in the step a record is in."""
+    own = {one.id: one.value for one in set_by_hand(record, now)}
+    if not own:
+        return program
+
+    def with_them(step: Step) -> Step:
+        others = dict(step.others) | {id: value for id, value in own.items() if id and other_of(program, id)}
+        value = own[""] if "" in own and step.does is Does.STAY else step.value
+        return dataclasses.replace(step, others=tuple(others.items()), value=value)
+
+    steps = tuple(with_them(step) if step.id == record.step else step for step in program.steps)
+    return dataclasses.replace(program, steps=steps)
 
 
 def waited_value(step: Step) -> Value:
@@ -260,7 +289,7 @@ def check(program: Program) -> None:
             raise MethodError(f"Step {row} lasts more than 100 years", row)
         if step.counted is Counted.DAYS and (step.length < 1 or step.length != int(step.length)):
             raise MethodError(f"Step {row} is counted in days, so it lasts a whole number of them, at least 1", row)
-        _check_tasks(step, row, tasks)
+        _check_tasks(program, step, row, tasks)
         _check_its_others(program, step, row)
         if not (math.isfinite(step.longest) and 0 <= step.longest <= LONGEST):
             raise MethodError(f"Step {row}: the longest it can last is from 0 to 100 years", row)
@@ -351,7 +380,21 @@ def _check_its_others(program: Program, step: Step, row: int) -> None:
         by_itself.check_value(other, value, f'Step {row}, "{other.name}"', row)
 
 
-def _check_tasks(step: Step, row: int, ids: set[str]) -> None:
+def _check_ticked_by(program: Program, task: Task, which: str, row: int) -> None:
+    """What can tick something off by itself: a value that can be measured, at a value it can have."""
+    about: Program | Other | None = other_of(program, task.by) if task.by else program
+    if about is None:
+        raise MethodError(f"{which}: what it's done by isn't one of the program's values", row)
+    if not (about.on_off or about.kind):
+        raise MethodError(f'{which}: "{about.name}" is a plain number, which nothing measures', row)
+    if task.to is None:
+        raise MethodError(f'{which}: say what "{about.name or "the measurement"}" is once it\'s done', row)
+    if task.side is Side.NEAR:
+        raise MethodError(f"{which}: it's done at a value or beyond it, not near it", row)
+    by_itself.check_value(about, task.to, which, row)
+
+
+def _check_tasks(program: Program, step: Step, row: int, ids: set[str]) -> None:
     """
     :param ids: those of the tasks of the steps before it, to which this one's are added
     """
@@ -369,6 +412,8 @@ def _check_tasks(step: Step, row: int, ids: set[str]) -> None:
         if task.after > nominal(step):
             side = "after the step's end" if task.of is Of.BEGIN else "before the step's beginning"
             raise MethodError(f"{which} would come {side}: the step lasts {lasts(nominal(step))}", row)
+        if task.by is not None:
+            _check_ticked_by(program, task, which, row)
         if task.waits and task.ends:
             raise MethodError(f"{which}: the step waits for it, or ends with it, and not both", row)
         if not nominal(step) and step.ends is Ends.TIME and not counts_near(step) and not task.waits:
@@ -731,7 +776,8 @@ def _over_at(record: Record, last: Step, at: datetime.datetime) -> Record:
 
 def _standing_no_more(record: Record) -> Soak:
     """What's kept of the step without that it stands since Mycodo was off, or since that lasted too long."""
-    return dataclasses.replace(Soak.of_more(record.more), cut=False, off=None, asks=False, too_long=False, spent=None)
+    soak = Soak.of_more(record.more)
+    return dataclasses.replace(soak, cut=False, off=None, asks=False, too_long=False, stopped=False, spent=None)
 
 
 def _rounds_to_skip(program: Program, record: Record, now: datetime.datetime) -> int:
@@ -767,19 +813,26 @@ def begin(at: datetime.datetime, *, now: bool = True, clock_right: bool = True) 
 
 # The moments in a record
 MOMENTS = ("began", "entered", "counting_since", "frozen_since", "finished")
+# And until when the values count that a user set for some time
+OWN = "own"
 
 
-def moved(record: Record, seconds: float, only: Collection[str] = MOMENTS) -> Record:
+def moved(record: Record, seconds: float, only: Collection[str] = (*MOMENTS, OWN)) -> Record:
     """The record after the system's clock was set by so many seconds: every moment in it that was "now" as
     it was written is moved along. A beginning that's a date someone set isn't.
 
-    :param only: which of its moments (``MOMENTS``)
+    :param only: which of its moments (``MOMENTS`` and ``OWN``)
     """
     along = datetime.timedelta(seconds=seconds)
     there = {name: getattr(record, name) for name in MOMENTS if name in only}
     if not record.began_now:
         there.pop("began", None)
-    return dataclasses.replace(record, **{name: when + along for name, when in there.items() if when is not None})
+    soak, more = Soak.of_more(record.more), record.more
+    if OWN in only and any(one.until is not None for one in soak.own):
+        own = [one if one.until is None else dataclasses.replace(one, until=one.until + seconds) for one in soak.own]
+        more = dataclasses.replace(soak, own=tuple(own)).more()
+    changed = {name: when + along for name, when in there.items() if when is not None}
+    return dataclasses.replace(record, more=more, **changed)
 
 
 def place(
@@ -999,6 +1052,7 @@ def _to_do(
 
 def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: datetime.datetime, days: _Days) -> Place:
     """The place a record that's walked forward says."""
+    program = as_set(program, record, now)
     steps = program.steps
     index = min(record.number, len(steps) - 1)
     step = steps[index]
@@ -1067,6 +1121,8 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         cut=soak.cut and runs,
         off=soak.off if runs else None,
         too_long=soak.cut and soak.too_long and runs,
+        stopped=soak.cut and soak.stopped and runs,
+        own=tuple(dict.fromkeys(one.id for one in set_by_hand(record, now))),
         longest_at=longest_at,
         longest_left=None if longest is None else max(longest - spent(record, now), 0.0),
         attended=step.attended and runs,
@@ -1121,7 +1177,11 @@ def freeze(program: Program, record: Record, at: datetime.datetime, day_begins: 
         # With what it had up to now written down: from here on only this moment counts
         frozen = _settled(program.steps[found.index], frozen, now, _days_of(frozen, at, day_begins))
     assert frozen.counting_since is not None
-    frozen = dataclasses.replace(frozen, frozen_since=max(now, frozen.counting_since))
+    # What a user set before that is off like the rest, where somebody should be there
+    soak = Soak.of_more(frozen.more)
+    own = tuple(dataclasses.replace(one, anyway=False) for one in soak.own)
+    more = dataclasses.replace(soak, own=own).more()
+    frozen = dataclasses.replace(frozen, frozen_since=max(now, frozen.counting_since), more=more)
     return _then(found.passed, program, frozen, at, day_begins)
 
 
@@ -1176,6 +1236,86 @@ def cut(
         stands = _settled(program.steps[found.index], stands, since.astimezone(UTC), days)
     more = dataclasses.replace(Soak.of_more(stands.more), cut=True, off=off, asks=asks, spent=had).more()
     return _then(found.passed, program, dataclasses.replace(stands, more=more), since, day_begins)
+
+
+def stop(program: Program, record: Record, at: datetime.datetime, day_begins: datetime.time | None = None) -> Place:
+    """The place of a program that a user stopped: it stands, and gives nothing, until ``resume()`` or a command that
+    puts it elsewhere. One that's frozen or waits stands too, and so does one that stood already.
+
+    Raises MethodError for one that isn't running.
+    """
+    found = _to_go_on(program, record, at, day_begins)
+    soak = Soak.of_more(found.record.more)
+    if not found.cut:
+        cut_now = cut(program, found.record, at, None, day_begins)
+        found = dataclasses.replace(cut_now, passed=(*found.passed, *cut_now.passed))
+    elif not soak.asks:
+        return found
+    # One that would have gone on by itself once it's known for how long Mycodo was off doesn't
+    more = dataclasses.replace(Soak.of_more(found.record.more), stopped=True, asks=False).more()
+    return _then(found.passed, program, dataclasses.replace(found.record, more=more), at, day_begins)
+
+
+def set_value(
+    program: Program,
+    record: Record,
+    id: str,
+    value: Value,
+    at: datetime.datetime,
+    day_begins: datetime.time | None = None,
+    *,
+    seconds: float | None = None,
+    back: bool = False,
+) -> Place:
+    """The place with one of the program's values as a user wants it in this step, this time only. The program stays as
+    it is, and the next step has its own again.
+
+    :param id: the value's, or nothing for the program's own
+    :param value: None: it gives nothing, so what goes by it is off
+    :param seconds: for how long. None: until the step is over
+    :param back: as the program says again
+    Raises MethodError, in words, for what can't be done.
+    """
+    found = _to_go_on(program, record, at, day_begins)
+    if found.cut:
+        raise MethodError('It stands, and gives nothing: press "Resume" first')
+    step, now = program.steps[found.index], at.astimezone(UTC)
+    about: Program | Other | None = other_of(program, id) if id else program
+    if about is None:
+        raise MethodError("The program has no such value")
+    name = f'"{about.name}"' if id else "It"
+    soak = Soak.of_more(found.record.more)
+    kept = tuple(one for one in soak.own if one.until is None or now.timestamp() < one.until)
+    # One for some time is over then, and what was set for the rest of the step counts again
+    lasts = not back and seconds is not None
+    kept = tuple(one for one in kept if one.id != id or (lasts and one.until is None))
+    if not back:
+        if not id and step.does is not Does.STAY:
+            how = "changes in a line" if step.does is Does.LINE else "follows a schedule"
+            raise MethodError(f"The value of this step {how}, so it can't be set to another one")
+        if value is None and counts_near(step) and step.by == id:
+            raise MethodError(f"{name} can't be off: the step waits for it")
+        if value is not None:
+            _within_its_limits(about, value, name)
+            by_itself.check_value(about, value, name, None)
+        if seconds is not None and not (math.isfinite(seconds) and 0 < seconds <= LONGEST):
+            raise MethodError("Say for how long: more than 0 seconds, and 100 years at most")
+        until = None if seconds is None else now.timestamp() + seconds
+        kept = (*kept, Own(id, value, until, anyway=found.frozen))
+    if counts_near(step) and step.by == id:
+        # What it waits for is another value now: that's to be measured first
+        soak = dataclasses.replace(soak, fits=False, on=False)
+    more = dataclasses.replace(soak, own=kept).more()
+    return _then(found.passed, program, dataclasses.replace(found.record, more=more), at, day_begins)
+
+
+def _within_its_limits(about: Program | Other, value: Value, name: str) -> None:
+    if isinstance(value, bool) or value is None:
+        return
+    if about.lowest is not None and value < about.lowest:
+        raise MethodError(f"{name} is below the program's lowest")
+    if about.highest is not None and value > about.highest:
+        raise MethodError(f"{name} is above the program's highest")
 
 
 def go_on(record: Record) -> Record:

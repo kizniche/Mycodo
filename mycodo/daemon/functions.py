@@ -100,6 +100,8 @@ class FunctionOutputs:
         self._last: dict[str, int] = {}
         # Its requests ended as it failed: until a run has worked, what's asked for is noted here
         self.failing = False
+        # Its Actions were ended, and some haven't yet: they ask for nothing any more
+        self.ending = False
         self._noted: list[tuple[str, str | None, float | None, float | None, float | None]] = []
         # What a run switched, for the line in the device's log, and how much more than fits in one
         self._done: list[str] = []
@@ -173,6 +175,8 @@ class FunctionOutputs:
         if of is not None and of.failing:
             # It would be a request of a Function that has none, with nothing to end it
             raise ModuleError(f"{of.name} is failing: its Actions switch nothing until it works again")
+        if of is not None and of.ending:
+            raise ModuleError(f"{of.name} ended its Actions")
 
     def _not_its_own(self, channel_id: str) -> None:
         """Raises ModuleError for an Action that asks for a channel its Function controls: there it would be
@@ -398,6 +402,10 @@ class FunctionOutputs:
             self.kept_off.clear()
         self._sharing.leave(self._id, failed)
 
+    def end_actions(self) -> None:
+        """All that its Actions ask for ends."""
+        self._sharing.end_actions(self._id)
+
     def rename(self, name: str) -> None:
         if name != self.name:
             self.name = name
@@ -483,7 +491,12 @@ class FunctionRunner(Runner):
         self.lists: Lists | None = None
         self._lists_noted: dict[str, dict[str, Any]] = {}
         self._line_noted: list[tuple[str, Mapping[str, Any]]] = []
+        # And those that wait until the Actions it ended have ended, however often it's run until then: alone, or in
+        # a line
+        self._after_ending: list[tuple[bool, list[tuple[str, Mapping[str, Any]]]]] = []
         context.on_actions, context.on_actions_in_order = self.run_actions, self.run_actions_in_order
+        context.on_end_actions = self.end_actions
+        self._ending: asyncio.Task[None] | None = None
         self._watch()
 
     @property
@@ -500,6 +513,9 @@ class FunctionRunner(Runner):
         if self._outputs.failing:
             self._lists_noted[which] = dict(values)
             return True
+        if self._outputs.ending:
+            self._after_ending.append((False, [(which, dict(values))]))
+            return True
         return lists.run(which, values)
 
     def run_actions_in_order(self, runs: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
@@ -509,8 +525,31 @@ class FunctionRunner(Runner):
             lists.check(which)
         if self._outputs.failing:
             self._line_noted += runs
+        elif self._outputs.ending:
+            self._after_ending.append((True, list(runs)))
         else:
             lists.run_in_order(runs)
+
+    def end_actions(self) -> None:
+        """End the runs of its Actions, and what they asked of outputs. Lists that are started after that wait until
+        each Action has ended."""
+        lists = self._its_lists()
+        self._forget_noted()
+        self._after_ending.clear()
+        self._outputs.ending = True
+        lists.stop_runs()
+        self._outputs.end_actions()
+        if not lists.are_ending:
+            self._outputs.ending = False
+        elif self._ending is None or self._ending.done():
+            self._ending = asyncio.create_task(self._until_ended(lists), name=f"end-actions-{self.device.id}")
+
+    async def _until_ended(self, lists: "Lists") -> None:
+        while lists.are_ending:
+            await lists.ended()
+        self._outputs.ending = False
+        if not self._outputs.failing:
+            self._start_noted()
 
     def _its_lists(self) -> "Lists":
         if self._stopped or self.lists is None:
@@ -522,12 +561,20 @@ class FunctionRunner(Runner):
         return self.lists
 
     def _start_noted(self) -> None:
-        noted, line = dict(self._lists_noted), list(self._line_noted)
+        noted: list[tuple[bool, list[tuple[str, Mapping[str, Any]]]]] = []
+        noted += [(False, [one]) for one in self._lists_noted.items()]
+        self._after_ending += noted
+        self._after_ending.append((True, list(self._line_noted)))
         self._forget_noted()
+        if self._outputs.ending:
+            return
+        waiting, self._after_ending = self._after_ending, []
         if self.lists is not None and not self.lists.closed:
-            for which, values in noted.items():
-                self.lists.run(which, values)
-            self.lists.run_in_order(line)
+            for in_order, runs in waiting:
+                if in_order:
+                    self.lists.run_in_order(runs)
+                else:
+                    self.lists.run(*runs[0])
 
     def _forget_noted(self) -> None:
         self._lists_noted.clear()
@@ -746,6 +793,7 @@ class FunctionRunner(Runner):
         """
         self._outputs.closed = f"{self.device.name} was stopped: it can't switch anything any more"
         self._forget_noted()
+        self._after_ending.clear()
         if self.lists is not None:
             self.lists.close(f"{self.device.name} was stopped: its Actions aren't run any more")
         if ended:

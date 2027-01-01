@@ -61,7 +61,7 @@ READY = ("lines", "values", "lights", "things")
 # The commands that a kind of widget has buttons for
 COMMANDS = {
     "pid": ("hold", "pause", "resume", "set_setpoint", "by_hand", "more_time", "start_time_over"),
-    "program": ("freeze", "resume", "previous_step", "next_step", "more_time"),
+    "program": ("freeze", "stop", "resume", "previous_step", "next_step", "more_time"),
     "to_do": ("done",),
 }
 NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
@@ -523,6 +523,30 @@ def add_pages(
         )
         why = " ".join(f"{name}: {text}." for name, text in wrong.items())
         return await answer(request, login, info, f"{problem} {why}".strip())
+
+    @app.post(PATH + "/widgets/{widget_id}/set", response_class=HTMLResponse)
+    async def operate_values(request: Request, widget_id: str) -> Response:
+        """The program's values in the step a run is in, as a user wants them."""
+        login, form, info = await operated(request, widget_id, "program")
+        if not info.options.get("set_values", True):
+            raise site.refused("This widget has no such button", 404)
+        device = await device_of(info)
+        methods = await run_in_threadpool(site.methods.all)
+        program = next((one for one in methods if one.id == chosen(device.options, "method", "program")), None)
+        if program is None or not device.enabled:
+            raise site.refused("It has no program that runs", 409)
+        by = f"the user {login.user.name}"
+        problem = await programs.set_by_form(site.daemon, units, program, device.id, form, by)
+        return await answer(request, login, info, problem)
+
+    @app.post(PATH + "/widgets/{widget_id}/begin", response_class=HTMLResponse)
+    async def operate_begin(request: Request, widget_id: str) -> Response:
+        login, form, info = await operated(request, widget_id, "program")
+        if not info.options.get("pick_program", True):
+            raise site.refused("This widget has no such button", 404)
+        device, by = await device_of(info), f"the user {login.user.name}"
+        problem = await operate.begin(site.daemon, site.devices, device, _text(form, "program"), by)
+        return await answer(request, login, info, problem)
 
     @app.get(PATH + "/widgets/{widget_id}/values")
     async def widget_values(

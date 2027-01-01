@@ -579,6 +579,12 @@ class Sharing:
         share.demand.uncontrol(function)
         self._look_at(share)
 
+    def end_actions(self, function: str) -> None:
+        """End what a Function's Actions asked for. What it asks for itself stays."""
+        for share in self._shares.values():
+            share.demand.end_actions(function)
+            self._look_at(share)
+
     def lapse(self, function: str, after: float) -> None:
         """End all a Function asks for after some seconds, unless it asks again before."""
         for share in self._shares.values():

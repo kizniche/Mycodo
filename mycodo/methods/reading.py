@@ -66,6 +66,7 @@ NEAR = datetime.timedelta(microseconds=1)
 TOLD_AFTER = 1.0
 STANDS = "It stands since Mycodo was off"
 TOO_LONG = "It stands since its step lasted the longest it can"
+STOPPED = "It stands since it was stopped"
 # The kinds that say how much an output gives, and not what's measured and held
 DRIVEN = {"duty_cycle", "brightness", "position_open"}
 
@@ -113,21 +114,25 @@ def value(
     leads = by or place
     if leads is not None and leads.cut and found.what is not Is.NO_VALUE:
         # A schedule that's read by the run too: what it switches is off until somebody says that it goes on
-        why, others = TOO_LONG if leads.too_long else STANDS, dict.fromkeys(found.others)
+        why = STOPPED if leads.stopped else TOO_LONG if leads.too_long else STANDS
+        others = dict.fromkeys(found.others)
         return Answer(Is.NOTHING, why=why, stands=found.stands, others=others)
     if leads is not None and leads.frozen and leads.attended:
-        return _frozen(method, found)
+        # What was set while it's frozen is wanted now: somebody is there
+        set_since = {one.id for one in programs.set_by_hand(leads.record, at) if one.anyway} if place else set()
+        return _frozen(method, found, set_since)
     return found
 
 
-def _frozen(method: Method, found: Answer) -> Answer:
+def _frozen(method: Method, found: Answer, anyway: set[str]) -> Answer:
     """What's given in a frozen step where somebody should be there: a temperature is held, and what's on or driven by
     a percentage is off. A pump that fills a vessel would go on filling it. ``off`` has what the step gives a value
     for otherwise: what's held at a temperature with a power of 75 % isn't to heat with all it has instead."""
     held = {one.id for one in method.others if _held(one.kind)} if isinstance(method, Program) else set()
+    held |= anyway
     others = {id: value if id in held else None for id, value in found.others.items()}
     off = tuple(id for id, value in found.others.items() if value is not None and id not in held)
-    if found.what is not Is.VALUE or _held(method.kind):
+    if found.what is not Is.VALUE or _held(method.kind) or "" in anyway:
         return dataclasses.replace(found, others=others, off=off)
     return Answer(
         Is.NOTHING,
@@ -275,6 +280,8 @@ class _Reading:
         if id == self.top and self.place is not None:
             # Its own place
             stands = self.place
+            now = self.at.astimezone(UTC)
+            steps = programs.as_set(program, stands.record, now).steps
             if stands.what in (Is.NO_VALUE, Is.NOT_STARTED):
                 began = stands.record.began if stands.what is Is.NOT_STARTED else None
                 return Answer(stands.what, why=stands.why, next_change=began)
@@ -287,7 +294,9 @@ class _Reading:
             frozen, waiting = stands.frozen, stands.waiting
             day, to_do, longest = stands.day, stands.to_do, stands.longest_left
             # Something to do comes sooner than its end, or its longest time does
-            comes = [one for one in (*(each.at for each in to_do), stands.longest_at) if one is not None]
+            own = programs.set_by_hand(stands.record, now)
+            back = [datetime.datetime.fromtimestamp(one.until, UTC) for one in own if one.until is not None]
+            comes = [one for one in (*(each.at for each in to_do), stands.longest_at, *back) if one is not None]
             change = min([*comes, *([change] if change is not None else [])], default=None)
         else:
             if self.lost:
@@ -368,6 +377,8 @@ class _Reading:
             to_do=to_do,
             waits_for=self.leads.waits_for if self.leads is not None else (),
             too_long=self.leads is not None and self.leads.too_long,
+            stopped=self.leads is not None and self.leads.stopped,
+            own=self.place.own if id == self.top and self.place is not None else (),
             by=other.id if other is not None else "",
             by_name=other.name if other is not None else "",
             to=programs.waited_value(step) if near and not finished else None,

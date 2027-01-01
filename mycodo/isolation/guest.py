@@ -412,6 +412,9 @@ class GuestContext:
     def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         self._guest.ask("run_actions_in_order", [[str(which), dict(values)] for which, values in lists])
 
+    def end_actions(self) -> None:
+        self._guest.ask("end_actions")
+
 
 class GuestState(MutableMapping[str, Any]):
     """``self.state`` and ``self.run_state``: kept here, and saved by the daemon when a value is assigned."""

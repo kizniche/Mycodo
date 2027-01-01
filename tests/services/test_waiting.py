@@ -135,11 +135,15 @@ def test_a_controller_has_to_hold_it_closer_than_the_step_allows(devices, method
     with pytest.raises(InvalidMethod, match="Heater: "):
         methods.set_rows(mash.id, [STEPS[0] | {"near": 0.2}, STEPS[1]])
     assert methods.get(mash.id).rows[0].options["near"] is None
-    # A run that's given the program of what goes by it already
+    # What goes by a run gets another program with it, so it has to hold that close enough too
     other = methods.copy(mash.id, "Other")
     methods.change(other.id, settings={"near": 0.5})
+    with pytest.raises(InvalidOptions, match="Heater goes by this run, and can't go by that program. \"Hysteresis"):
+        devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
+    assert devices.get(run.id).options["program"] == {"method": mash.id}
+    devices.update(heater.id, options=heats(mash, kettle, run, below=0.4))
     devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
-    devices.update(heater.id, options=heats(other, kettle, run, below=0.4))
+    assert devices.get(heater.id).options["setpoint_method"] == {"method": other.id}
     # It holds another program of its own: how close that comes is no matter of the run's steps
     devices.update(heater.id, options=heats(mash, kettle, run, below=3.0))
 
@@ -486,6 +490,128 @@ def test_it_stands_at_its_beginning_when_that_came_meanwhile(boot):
         assert looked["record"] == was["record"] and looked["ran"]["run"] == "now"
     # One without such a step begins, however long Mycodo was off
     assert not stands_in(attended(near=True), was, midnight + timedelta(minutes=10)).cut
+
+
+ITS = """
+from mycodo.module import Function, tracking
+
+MODULE = {
+    "kind": "function", "id": "its_NUMBER", "name": "Its NUMBER", "period": 60, "clock": "setpoint_wait_for_clock",
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+        *tracking.options("setpoint", of="measurement"),
+    ],
+}
+
+
+class Its(Function):
+    @classmethod
+    def validate(cls, options):
+        pass
+
+    def run(self):
+        pass
+"""
+
+
+def test_all_that_goes_by_a_run_goes_along_with_another_program(database, registry, write_module, methods, kettle):
+    """Also when users' modules look at each one's options themselves, in a process of their own."""
+    looked = []
+
+    class Checks:
+        def validate(self, module, options):
+            looked.append(module.name)
+
+    first, second = plain(methods, "First"), plain(methods, "Second")
+    devices = DeviceService(database, registry, checks=Checks())
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    readers = []
+    for number in "123":
+        registry.add_file(write_module(ITS.replace("NUMBER", number), f"its_{number}.py"), "builtin")
+        # As one that isn't Mycodo's own
+        object.__setattr__(registry.find("function", f"its_{number}"), "cls", None)
+        options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
+        readers.append(devices.add("function", f"its_{number}", options=options | {"setpoint_run": {"device": run.id}}))
+    for change, to in ((devices.update, second), (devices.change_options, first)):
+        looked.clear()
+        if change == devices.update:
+            change(run.id, options={"program": {"method": to.id}})
+        else:
+            change(run.id, {"program": {"method": to.id}})
+        assert [devices.get(one.id).options["setpoint_method"] for one in readers] == [{"method": to.id}] * 3
+        assert sorted(looked) == ["Its 1", "Its 2", "Its 3"]
+
+
+def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, methods, kettle):
+    def made(name, *values):
+        others = [{"name": value, "kind": "temperature"} for value in values]
+        found = methods.add("program", name, {"kind": "temperature", "others": others})
+        return methods.set_rows(found.id, [{"name": "Mash", "length": 3600, "value": 66}])
+
+    # One that was renamed still has the ID of its first name
+    first, second = made("First", "Hot water"), made("Second", "HLT")
+    others = [dict(one) | {"name": "Hot water"} for one in second.settings["others"]]
+    second = methods.change(second.id, settings={"others": others})
+    assert second.settings["others"][0]["id"] == "hlt"
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
+    options |= {"setpoint_run": {"device": run.id}, "setpoint_value": "hot_water", "below": 0.5}
+    control = devices.add("function", "bang_bang", options=options)
+    for to, value in ((second, "hlt"), (first, "hot_water")):
+        devices.update(run.id, options={"program": {"method": to.id}})
+        has = devices.get(control.id).options
+        assert (has["setpoint_method"], has["setpoint_value"]) == ({"method": to.id}, value)
+
+
+def test_whats_measured_for_a_value_that_another_program_lacks_stays(devices, methods, kettle):
+    made = brew(methods)
+    clean = methods.set_rows(methods.add("program", "Clean", {"kind": "temperature"}).id, [STEPS[1]])
+    listed = [{"value": id, "measurement": kettle[0]} for id in ("hot_water", "kettle_full")]
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "others": listed})
+
+    def now():
+        return [one["value"] for one in devices.get(run.id).options["others"]]
+
+    devices.change_options(run.id, {"program": {"method": clean.id}})
+    assert now() == ["hot_water", "kettle_full"]
+    # It can be saved as it is, with one that nothing has it's refused
+    options = devices.get(run.id).options
+    devices.update(run.id, options=options)
+    added = options | {"others": [*options["others"], listed[0] | {"value": "gone"}]}
+    with pytest.raises(InvalidOptions) as error:
+        devices.update(run.id, options=added)
+    assert error.value.errors == {"others.2.value": waiting.NO_SUCH_VALUE}
+    # And the one that needs them can be picked again
+    devices.change_options(run.id, {"program": {"method": made.id}})
+    assert now() == ["hot_water", "kettle_full"]
+    # One with the same name and another ID is measured by the same
+    first = [one | {"name": f"First {one['name']}"} for one in BREW["others"]]
+    other = methods.add("program", "Renamed", BREW | {"others": first})
+    renamed = [dict(one) | {"name": one["name"].removeprefix("First ")} for one in other.settings["others"]]
+    other = methods.change(other.id, settings={"others": renamed})
+    methods.set_rows(other.id, [HEATS | {"by": "first_hot_water", "others": {"first_hot_water": 78}}])
+    devices.change_options(run.id, {"program": {"method": other.id}})
+    assert now() == ["first_hot_water", "first_kettle_full"]
+
+
+def test_whats_measured_goes_by_the_name_and_what_was_chosen_by_what_it_is(devices, methods, kettle):
+    made = brew(methods)
+    named = {"hot_water": "Sparge", "hlt": "Hot water", "kettle_full": "Kettle full"}
+    first = [{"name": "HLT", "kind": "temperature"}, *BREW["others"]]
+    other = methods.add("program", "Renamed", BREW | {"others": first})
+    renamed = [dict(one) | {"name": named[one["id"]]} for one in other.settings["others"]]
+    other = methods.change(other.id, settings={"others": renamed})
+    other = methods.set_rows(other.id, [HEATS])
+    listed = [{"value": id, "measurement": kettle[0]} for id in ("kettle_full", "hot_water")]
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "others": listed})
+    # The sensor of the hot water isn't that of the sparge, which has the ID the hot water had: that one has none
+    with pytest.raises(InvalidOptions, match="steps that wait for") as error:
+        devices.change_options(run.id, {"program": {"method": other.id}})
+    assert '"Sparge"' in error.value.errors["others"]
+    # Unless a user says so
+    chosen = [*listed, {"value": "hlt", "measurement": kettle[0]}]
+    devices.update(run.id, options={"program": {"method": other.id}, "others": chosen})
+    assert [one["value"] for one in devices.get(run.id).options["others"]] == ["kettle_full", "hot_water", "hlt"]
 
 
 def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):

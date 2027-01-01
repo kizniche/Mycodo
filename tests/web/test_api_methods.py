@@ -249,6 +249,9 @@ def test_whats_to_do_in_a_step(api):  # noqa: F811
         "of": "begin",
         "waits": True,
         "ends": False,
+        "by": None,
+        "to": None,
+        "side": "above",
     }
     assert task["id"]
     # Sent back it stays the same one
@@ -256,6 +259,16 @@ def test_whats_to_do_in_a_step(api):  # noqa: F811
     assert again["tasks"] == [task]
     for wrong, why in (({"text": ""}, "say what"), ({"text": "A", "when": 5}, "isn't one of"), ("A", "tasks.0")):
         refused = api.ask("PUT", rows, json=[{"length": 60, "value": 1, "tasks": [wrong]}])
+        assert refused.status_code == 400 and why in refused.json()["error"], refused.json()
+    # Ticked off by what's measured, here by the program's own value
+    warm = {"text": "It's warm", "by": "", "to": 60, "side": "above"}
+    [row] = api.ask("PUT", rows, json=[{"length": 60, "value": 66, "tasks": [warm]}]).json()["rows"]
+    assert {name: row["tasks"][0][name] for name in warm} == warm
+    for wrong, why in (
+        ({"by": "pump", "to": True}, "isn't one of the program's values"),
+        ({"by": ""}, "once it's done"),
+    ):
+        refused = api.ask("PUT", rows, json=[{"length": 60, "value": 1, "tasks": [{"text": "A", **wrong}]}])
         assert refused.status_code == 400 and why in refused.json()["error"], refused.json()
 
 

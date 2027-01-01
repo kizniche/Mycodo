@@ -601,7 +601,7 @@ STEPS = [
 @pytest.fixture
 def brew(client, database, daemon):
     """A program that runs, its three widgets on a dashboard, and a way to put it somewhere."""
-    methods = MethodService(database, client.registry)
+    methods = client.methods = MethodService(database, client.registry)
     made = methods.set_rows(methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius"}).id, STEPS)
     run = client.devices.add("function", "run_program", name="Brewing <1>")
     run = client.devices.update(run.id, options={"program": {"method": made.id}}, enabled=True)
@@ -669,7 +669,8 @@ def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon)
     brew.put(1, 60)
     at = f"/widgets/{made['program'].id}/command"
     for command, fields in (
-        ("freeze", {}), ("resume", {}), ("next_step", {"sure": "1", **HERE}), ("previous_step", {"sure": "1", **HERE}),
+        ("freeze", {}), ("resume", {"sure": "1"}),
+        ("next_step", {"sure": "1", **HERE}), ("previous_step", {"sure": "1", **HERE}),
         ("more_time", {"shown.minutes": "1", "option.minutes": "5"}),
     ):  # fmt: skip
         assert send(client, f"{at}/{command}", **fields).status_code in (200, 303), command
@@ -693,6 +694,88 @@ def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon)
         headers={"HX-Request": "true"},
     )
     assert "There's nothing to do now" in seen(said)
+
+
+def test_a_program_is_stopped_and_says_what_comes_on(client, board, brew, daemon):
+    made = widgets_of(client, board, brew.device)
+    brew.put(1, 60)
+    at, part = f"/widgets/{made['program'].id}", f"/dashboards/widgets/{made['program'].id}/part"
+    assert "Stop" in seen(client.get(part)) and send(client, f"{at}/command/stop").status_code in (200, 303)
+    assert daemon.asked_for[-1][2] == "stop"
+    program, _ = client.methods.built(brew.method.id)
+    kept = daemon.kept_runs[brew.device.id]
+    record = calc.stop(program, calc.Record.from_plain(kept["record"]), datetime.now(UTC)).record
+    daemon.kept_runs[brew.device.id] = kept | {"record": record.plain()}
+    said = seen(client.get(part))
+    assert "Stands since it was stopped" in said and "It goes on with Mash: 66 °C. 59 min left. Yes, go on" in said
+    assert "Freeze" not in said and "Stop" not in said and "Set a value" not in said
+
+
+def test_a_value_is_set_for_the_step(client, board, brew, daemon):
+    made = widgets_of(client, board, brew.device)
+    client.methods.change(brew.method.id, settings={"unit": "fahrenheit"})
+    brew.put(1, 60)
+    at, part = f"/widgets/{made['program'].id}/set", f"/dashboards/widgets/{made['program'].id}/part"
+    assert 'name="number." value="150.8"' in client.get(part).text
+    assert f'name="method" value="{brew.method.id}"' in client.get(part).text
+    form = {"method": brew.method.id, "step": "2", "round": "1", "was.": "150.8", "symbol.": "°F", "for": "300"}
+    assert send(client, at, **form, **{"set": "number:", "number.": "158"}).status_code in (200, 303)
+    what = {"value": "", "how": "number", "number": pytest.approx(70), "step": 2, "round": 1, "seconds": 300.0}
+    assert daemon.asked_for[-1][1:4] == (brew.device.id, "set_value", what)
+    # Enter in a field, without a time
+    send(client, at, **(form | {"set": "number", "number.": "167", "for": ""}))
+    assert daemon.asked_for[-1][3]["number"] == pytest.approx(75) and "seconds" not in daemon.asked_for[-1][3]
+    send(client, at, **form, set="nothing:")
+    assert daemon.asked_for[-1][3]["how"] == "nothing"
+    send(client, at, **form, set="program:")
+    assert daemon.asked_for[-1][3] == {"value": "", "how": "program", "step": 2, "round": 1}
+    asked = len(daemon.asked_for)
+    headers = {"HX-Request": "true"}
+    for wrong, why in (
+        ({"set": "number", "number.": "150.8"}, "No other number was typed"),
+        ({"set": "number:", "number.": "hot"}, "The value needs a number"),
+        ({"set": "number:", "number.": "70", "symbol.": "°C"}, "It's shown in another unit now"),
+        ({"set": "on:pump"}, "The program was changed meanwhile"),
+        ({"set": "explode:"}, "The program was changed meanwhile"),
+        ({"set": "nothing:", "method": "another"}, "Another program was begun meanwhile"),
+    ):
+        answer = client.post(f"/dashboards{at}", data={"csrf": client.csrf, **form, **wrong}, headers=headers)
+        assert why in seen(answer), wrong
+    assert len(daemon.asked_for) == asked
+    client.boards.update_widget(made["program"].id, options=made["program"].options | {"set_values": False})
+    assert "Set a value" not in seen(client.get(part)) and send(client, at, **form, set="nothing:").status_code == 404
+
+
+def test_another_program_is_picked_there(client, board, brew, daemon):
+    made = widgets_of(client, board, brew.device)
+    clean = client.methods.copy(brew.method.id, "Clean")
+    client.methods.add("program", "Without steps", {"kind": "temperature"})
+    client.methods.add("schedule", "Days", {"cycle": "day"})
+    brew.put(1, 60)
+    at, part = f"/widgets/{made['program'].id}/begin", f"/dashboards/widgets/{made['program'].id}/part"
+    page = client.get(part)
+    assert "Brew ends, with what its Actions switched" in seen(page) and "Choose a program" in seen(page)
+    listed = page.text[page.text.index('name="program"') :]
+    assert "Clean" in listed and "Days" not in listed and "Without steps" not in listed
+    assert send(client, at, program=clean.id).status_code in (200, 303)
+    assert daemon.asked_for[-1][1:4] == (brew.device.id, "begin", {"program": {"method": clean.id}})
+    # One that isn't active is activated with it
+    dated = {**client.devices.get(brew.device.id).options, "starts_on": "2026-01-01"}
+    client.devices.update(brew.device.id, options=dated, enabled=False)
+    assert "Pick a program" in seen(client.get(part)) and "Begin" in seen(client.get(part))
+    daemon.reloaded.clear()
+    assert send(client, at, program=clean.id).status_code in (200, 303)
+    device = client.devices.get(brew.device.id)
+    assert device.enabled and device.options["program"] == {"method": clean.id} and daemon.reloaded == [device.id]
+    assert not device.options["starts_on"], "it begins now, and not at the day it would be at since that date"
+    headers = {"HX-Request": "true"}
+    answer = client.post(f"/dashboards{at}", data={"csrf": client.csrf, "program": ""}, headers=headers)
+    assert "Choose a program first" in seen(answer)
+    client.devices.update(brew.device.id, enabled=False)
+    answer = client.post(f"/dashboards{at}", data={"csrf": client.csrf, "program": "x"}, headers=headers)
+    assert "Not begun" in seen(answer) and not client.devices.get(brew.device.id).enabled
+    as_role(client, "kiosk")
+    assert send(client, at, program=clean.id).status_code == 403
 
 
 def tick(task):

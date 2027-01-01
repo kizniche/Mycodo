@@ -1,0 +1,28 @@
+{# Having the program's values be something else in the step it's in.
+   Needs run (a ShownProgram), set_at (where it's sent) and set_target (what the answer takes the place of) #}
+<form class="set-values" method="post" action="{{ set_at }}" hx-post="{{ set_at }}" hx-target="{{ set_target }}" hx-swap="innerHTML">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="method" value="{{ run.method_id }}"><input type="hidden" name="step" value="{{ run.number }}"><input type="hidden" name="round" value="{{ run.round }}">
+  {# What Enter in a field does: every number that was typed #}
+  <button type="submit" class="unseen" name="set" value="number" tabindex="-1" aria-hidden="true">{{ _("Set") }}</button>
+  {% if run.not_settable %}<p class="muted small">{{ run.not_settable }}</p>{% endif %}
+  {% for one in run.settable %}
+  <div class="set-value">
+    <span class="set-name">{{ one.name }}</span>
+    <span class="set-how">
+    {% if one.on_off %}
+    <button type="submit" name="set" value="on:{{ one.id }}" aria-pressed="{{ 'true' if one.on else 'false' }}" aria-label="{{ _('%(name)s on', name=one.name) }}">{{ _("On") }}</button>
+    <button type="submit" name="set" value="off:{{ one.id }}" aria-pressed="{{ 'false' if one.on else 'true' }}" aria-label="{{ _('%(name)s off', name=one.name) }}">{{ _("Off") }}</button>
+    {% else %}
+    <input type="hidden" name="was.{{ one.id }}" value="{{ one.number }}"><input type="hidden" name="symbol.{{ one.id }}" value="{{ one.symbol }}">
+    <span class="with-unit"><input class="short" name="number.{{ one.id }}" value="{{ one.number }}" inputmode="decimal" autocomplete="off" aria-label="{{ one.name }}">{% if one.symbol %} <span class="muted">{{ one.symbol }}</span>{% endif %}</span>
+    <button type="submit" name="set" value="number:{{ one.id }}" aria-label="{{ _('Set %(name)s', name=one.name) }}">{{ _("Set") }}</button>
+    <button type="submit" name="set" value="nothing:{{ one.id }}" aria-label="{{ _('%(name)s off', name=one.name) }}">{{ _("Off") }}</button>
+    {% endif %}
+    {% if one.by_hand %}<button type="submit" name="set" value="program:{{ one.id }}" aria-label="{{ _('%(name)s as the program says', name=one.name) }}">{{ _("As the program says") }}</button>{% endif %}
+    </span>
+  </div>
+  {% endfor %}
+  {% if run.settable %}
+  <label class="set-for">{{ _("For") }} <select name="for">{% for seconds, text in [("", _("the rest of this step")), ("5", _("5 seconds")), ("30", _("30 seconds")), ("60", _("1 minute")), ("300", _("5 minutes")), ("900", _("15 minutes"))] %}<option value="{{ seconds }}">{{ text }}</option>{% endfor %}</select></label>
+  {% endif %}
+</form>

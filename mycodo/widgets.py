@@ -787,7 +787,22 @@ _PROGRAM: list[dict[str, Any]] = [
     | _AROUND,
     _shown("show_step", "Show the step", "Which one it's in, what's left of it, and what it waits for."),
     _shown("show_next", "Show what comes next", "The step after this one, and when the program ends."),
-    _shown("controls", "Enable Controls", f"Freeze, Resume, Previous step, Next step and more time. {_ONLY_FOR_SOME}"),
+    _shown(
+        "controls", "Enable Controls", f"Freeze, Stop, Resume, Previous step, Next step and more time. {_ONLY_FOR_SOME}"
+    ),
+    _shown(
+        "set_values",
+        "Values can be set",
+        "A button to have one of the program's values be something else for the rest of the step, or for some seconds.",
+    )
+    | {"show_if": {"option": "controls", "equals": True}},
+    _shown(
+        "pick_program",
+        "Another program can be picked",
+        "A button that picks one of your programs and begins it. What goes by the run with the same program gets the "
+        "new one too.",
+    )
+    | {"show_if": {"option": "controls", "equals": True}},
     {
         "id": "add_minutes",
         "type": "number",

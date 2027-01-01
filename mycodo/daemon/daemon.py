@@ -115,6 +115,8 @@ READING_TIMEOUT = 30.0
 FIND_TIMEOUT = 15.0
 
 Event = dict[str, Any]
+# Seconds a run that picks another program waits at most until what goes by it has that too
+READERS_WAIT = 2.0
 T = TypeVar("T")
 
 
@@ -670,10 +672,26 @@ class Daemon:
                 self._note_end(channel_id)
             if device_id in self.methods.runs:
                 await self._look_at_runs((device_id,))
+                await self._take_up_readers(device_id)
             self._tell_linked(device_id)
             # Also when that failed: for a parent that's deactivated nothing else stops its Actions
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
+
+    async def _take_up_readers(self, run_id: str, wait: float = 0.0) -> None:
+        """What goes by a run got another program with it: those that are saved another way than they run are taken up.
+
+        :param wait: how long to wait until they have it, in seconds at most
+        """
+        reading = [one for one in self._functions() if any(each.chosen.by == run_id for each in one.picked.values())]
+        begun = []
+        for runner in reading:
+            with contextlib.suppress(NotFound):
+                saved = await self._in_database(self.devices.get, runner.device.id)
+                if saved.updated_at != self._changed_at.get(saved.id):
+                    begun.append(self._reload_soon(saved.id))
+        if begun and wait:
+            await asyncio.wait(begun, timeout=wait)
 
     async def method_changed(self, method_id: str) -> None:
         """A method was added, changed or deleted: what follows it, or one that holds it, all the way up, has it
@@ -1054,10 +1072,11 @@ class Daemon:
         self._reload_soon(device_id)
         return True
 
-    def _reload_soon(self, device_id: str) -> None:
+    def _reload_soon(self, device_id: str) -> "asyncio.Task[Any]":
         taking_up = asyncio.create_task(self.reload(device_id), name=f"asked-{device_id}")
         self._taking_up.add(taking_up)
         taking_up.add_done_callback(self._taken_up)
+        return taking_up
 
     def _taken_up(self, task: "asyncio.Task[Any]") -> None:
         self._taking_up.discard(task)
@@ -1126,6 +1145,8 @@ class Daemon:
                 runner.log.info("%s: %s, was %s", option["label"], now, was)
         runner.take_up_now(latest, picked)
         self._changed_at[device_id] = latest.updated_at
+        if device_id in self.methods.runs:
+            await self._take_up_readers(device_id, READERS_WAIT)
 
     async def _reload(self, device_id: str) -> Status | None:
         lock = self._locks.get(device_id)
