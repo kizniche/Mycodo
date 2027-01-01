@@ -18,7 +18,7 @@
         <link rel="prev" href="../blueprints/">
       
       
-        <link rel="next" href="../notifications/">
+        <link rel="next" href="../brew-day/">
       
       
         
@@ -534,6 +534,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -878,6 +880,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What it adds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#only-if" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only if
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#programs-and-schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs and schedules
+      
+    </span>
+  </a>
+  
 </li>
       
         <li class="md-nav__item">
@@ -917,6 +947,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brew-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A brew day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1504,6 +1562,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What it adds">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#only-if" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only if
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#programs-and-schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Programs and schedules
+      
+    </span>
+  </a>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1683,10 +1769,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>The types that ask for equipment are what makes a Blueprint work with whatever someone owns:</p>
 <ul>
 <li><code>measurement</code> asks what measures something. <code>kinds</code> says what it has to measure, such as <code>["temperature"]</code>. The list shows what's there already, followed by every Input that could be added for it.</li>
-<li><code>channel</code> asks for a channel of an Output. <code>types</code> says what it has to be able to do: <code>on_off</code>, <code>pwm</code>, or <code>amount</code>.</li>
+<li><code>channel</code> asks for a channel of an Output. <code>types</code> says what it has to be able to do: <code>on_off</code>, <code>pwm</code>, or <code>amount</code>. With <code>before_trying</code> you can name something to see to before someone <a href="../blueprints/#trying-the-outputs">tries that output</a>, such as <code>"Fill the tank first, or the pump runs dry."</code></li>
 <li><code>measurement_value</code> asks for a value of the measurement chosen in the question named by <code>of</code>. It's typed in the unit the person uses, while the <code>default</code> in the file is in the unit the measurement is stored in. Add <code>"difference": True</code> if it's a distance between two values, such as "how far off it may be", since 1 °C apart is 1.8 °F and not 33.8 °F.</li>
 </ul>
-<p>The others are <code>text</code>, <code>multiline_text</code>, <code>integer</code>, <code>number</code>, <code>boolean</code>, <code>select</code>, <code>multi_select</code>, <code>duration</code>, <code>time_of_day</code>, <code>date</code>, and <code>color</code>.</p>
+<p>The others are <code>text</code>, <code>multiline_text</code>, <code>integer</code>, <code>number</code>, <code>boolean</code>, <code>select</code>, <code>multi_select</code>, <code>duration</code>, <code>time_of_day</code>, <code>date</code>, and <code>color</code>. A <code>duration</code> is in seconds. With <code>"typed_in": "min"</code> or <code>"h"</code> it's typed in minutes or hours on the page, while the file still gives its <code>default</code>, <code>min</code>, and <code>max</code> in seconds.</p>
 <p>There's no type for a pin, an address, or a password. Those differ on every computer, so they're set on the device itself before it's added, and an address in a file is refused.</p>
 <h2 id="what-it-adds">What it adds<a class="headerlink" href="#what-it-adds" title="Permanent link">&para;</a></h2>
 <p>Each entry of <code>add</code> is a device. <code>as</code> is what it's called within the file, and <code>input</code>, <code>output</code>, <code>function</code>, or <code>action</code> names its module. The IDs of modules, and of their options, are on the pages of the reference.</p>
@@ -1724,7 +1810,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td><code>if</code></td>
-<td>Adds it only after a certain answer: <code>{"answer": "how", "equals": "pid"}</code>, or <code>{"answer": "how", "in": ["pid", "both"]}</code>.</td>
+<td>Adds it only after a certain answer: see <a href="#only-if">Only if</a>.</td>
 </tr>
 <tr>
 <td><code>in</code>, <code>list</code></td>
@@ -1758,11 +1844,57 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>A measurement of a device of this file</td>
 </tr>
 <tr>
+<td><code>{"method": "drying"}</code></td>
+<td>A program or schedule of this file</td>
+</tr>
+<tr>
+<td><code>{"sum": [{"answer": "warm"}, 5]}</code></td>
+<td>Numbers and answers, added up. An answer that's a number has to be given then, so make the question <code>required</code> or give it a <code>default</code>.</td>
+</tr>
+<tr>
 <td><code>{"state": "humidifier"}</code></td>
 <td>The recording of what an output did. This is for a graph, and names either a question that asks for a channel, or a channel such as <code>relays.0</code>.</td>
 </tr>
 </tbody>
 </table>
+<h3 id="only-if">Only if<a class="headerlink" href="#only-if" title="Permanent link">&para;</a></h3>
+<p>Not everyone has the same equipment or wants the same thing. With an <code>if</code>, something is only added after a certain answer:</p>
+<ul>
+<li><code>{"answer": "how", "equals": "pid"}</code>, or <code>{"answer": "how", "in": ["pid", "both"]}</code> for several.</li>
+<li><code>{"answer": "fan", "given": True}</code> if the question was answered at all, and <code>False</code> if it wasn't. For a question that isn't <code>required</code>, this is how you find out whether someone has a fan.</li>
+<li>A list of these if all of them have to be met.</li>
+</ul>
+<p>An <code>if</code> can be put on a device, on a program or a schedule, and on any entry of a list in their settings: a line of a graph, a step of a program, or something there is to do in a step.</p>
+<h2 id="programs-and-schedules">Programs and schedules<a class="headerlink" href="#programs-and-schedules" title="Permanent link">&para;</a></h2>
+<p>A <a href="../methods/">program or schedule</a> is an entry of <code>add</code> too. Instead of a module it has <code>method</code>, which is <code>program</code> or <code>schedule</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+    <span class="s2">"as"</span><span class="p">:</span> <span class="s2">"drying"</span><span class="p">,</span>
+    <span class="s2">"method"</span><span class="p">:</span> <span class="s2">"program"</span><span class="p">,</span>
+    <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Drying"</span><span class="p">,</span>
+    <span class="s2">"about"</span><span class="p">:</span> <span class="s2">"Gentle first, then warmer."</span><span class="p">,</span>
+    <span class="s2">"options"</span><span class="p">:</span> <span class="p">{</span>
+        <span class="s2">"kind"</span><span class="p">:</span> <span class="s2">"temperature"</span><span class="p">,</span>
+        <span class="s2">"others"</span><span class="p">:</span> <span class="p">[</span>
+            <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="s2">"fan"</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Fan"</span><span class="p">,</span> <span class="s2">"on_off"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span> <span class="s2">"if"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"answer"</span><span class="p">:</span> <span class="s2">"fan"</span><span class="p">,</span> <span class="s2">"given"</span><span class="p">:</span> <span class="kc">True</span><span class="p">}},</span>
+        <span class="p">],</span>
+    <span class="p">},</span>
+    <span class="s2">"steps"</span><span class="p">:</span> <span class="p">[</span>
+        <span class="p">{</span>
+            <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Fill it"</span><span class="p">,</span>
+            <span class="s2">"value"</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span>
+            <span class="s2">"tasks"</span><span class="p">:</span> <span class="p">[</span>
+                <span class="p">{</span><span class="s2">"text"</span><span class="p">:</span> <span class="s2">"Put the herbs in"</span><span class="p">,</span> <span class="s2">"waits"</span><span class="p">:</span> <span class="kc">True</span><span class="p">},</span>
+                <span class="p">{</span><span class="s2">"text"</span><span class="p">:</span> <span class="s2">"Open the flap"</span><span class="p">,</span> <span class="s2">"waits"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span> <span class="s2">"if"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"answer"</span><span class="p">:</span> <span class="s2">"fan"</span><span class="p">,</span> <span class="s2">"given"</span><span class="p">:</span> <span class="kc">False</span><span class="p">}},</span>
+            <span class="p">],</span>
+        <span class="p">},</span>
+        <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Gentle"</span><span class="p">,</span> <span class="s2">"length"</span><span class="p">:</span> <span class="mi">7200</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"answer"</span><span class="p">:</span> <span class="s2">"warm"</span><span class="p">},</span> <span class="s2">"others"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"fan"</span><span class="p">:</span> <span class="kc">True</span><span class="p">}},</span>
+        <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Warmer"</span><span class="p">,</span> <span class="s2">"length"</span><span class="p">:</span> <span class="mi">1800</span><span class="p">,</span> <span class="s2">"value"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"sum"</span><span class="p">:</span> <span class="p">[{</span><span class="s2">"answer"</span><span class="p">:</span> <span class="s2">"warm"</span><span class="p">},</span> <span class="mi">5</span><span class="p">]}},</span>
+    <span class="p">],</span>
+<span class="p">},</span>
+</code></pre></div>
+<p>Someone without a fan gets a program that has no value for one and asks them to open the flap. A step can go on giving a value that was left out, as <code>others</code> does here: it's taken out of every step for you.</p>
+<p><code>options</code> are the settings of the method, a program has <code>steps</code>, and a schedule has <code>points</code>. Times are in seconds, and values are in the unit they're stored in, so a temperature is in °C. I wouldn't write a long one by hand. Make it on its own page, where you can see it, and let <a href="../blueprints/#saving-your-own-setup">Save as a Blueprint</a> write it down.</p>
+<p>To have something go by it, name it where an option asks for a method, such as <code>{"program": {"method": "drying"}}</code> for the Function Run a Program. Set up, it's a method like any other, with a page of its own under <strong>Methods</strong>.</p>
 <h2 id="dashboards">Dashboards<a class="headerlink" href="#dashboards" title="Permanent link">&para;</a></h2>
 <p>A dashboard is made of <code>rows</code>. Each has a <code>height</code>, and its widgets share the width between them. A widget that should be wider than the others gets a <code>width</code>, such as 3 next to two others of 1. If a widget has nothing to show, because what it's for was left out, the others close the gap.</p>
 <p>If you need every widget in one exact spot, leave out <code>rows</code> and give the dashboard a list of <code>widgets</code>, each with a <code>place</code>: its column, its row, its width, and its height, on a grid of 24 columns. If one of them is left out, a widget of the same width above or below it takes its room, or otherwise one of the same height beside it. Rows that are left empty are closed.</p>
@@ -1770,7 +1902,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="parts">Parts<a class="headerlink" href="#parts" title="Permanent link">&para;</a></h2>
 <p>For something larger, replace <code>add</code> and <code>dashboard</code> with <code>parts</code>. Each has an <code>id</code>, a <code>name</code>, its own <code>questions</code>, <code>add</code>, and <code>dashboard</code>, and can be set up without the others. Questions and devices that several parts need go above the parts, where they're asked and added once. <code>"chosen": False</code> leaves a part unticked until someone wants it.</p>
 <h2 id="giving-it-to-others">Giving it to others<a class="headerlink" href="#giving-it-to-others" title="Permanent link">&para;</a></h2>
-<p>The file is all there is, so you can send it to a friend or put it anywhere on the web. Read it once more before you do: names you've given to devices and widgets are in it, and they may say more about your home than you'd like. If you change a file that others already use, raise its <code>version</code>. It doesn't change what they've set up, but they can see which one they have.</p>
+<p>The file is all there is, so you can send it to a friend or put it anywhere on the web. Read it once more before you do: names you've given to devices and widgets are in it, and they may say more about your home than you'd like. If you change a file that others already use, raise its <code>version</code>. It doesn't change what they've set up, and if they set up the new one too, its version is part of the name, so they can <a href="../blueprints/#a-newer-version">tell the two apart</a>.</p>
 
 
 
@@ -1823,13 +1955,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="../notifications/" class="md-footer__link md-footer__link--next" aria-label="Next: Notifications">
+          <a href="../brew-day/" class="md-footer__link md-footer__link--next" aria-label="Next: A brew day">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Notifications
+                A brew day
               </div>
             </div>
             <div class="md-footer__button md-icon">

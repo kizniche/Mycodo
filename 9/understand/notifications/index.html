@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/understand/notifications/">
       
       
-        <link rel="prev" href="../blueprint-file/">
+        <link rel="prev" href="../brew-day/">
       
       
         <link rel="next" href="../updating/">
@@ -534,6 +534,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -785,6 +787,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Writing a Blueprint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brew-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A brew day
   
 
     
@@ -1565,7 +1595,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>If you know that a device is going to fail, such as a sensor that's unplugged for the winter, deactivate it. If it should remain active without you hearing about it, turn on <strong>Leave this one out of notifications</strong> on its page, under <strong>More</strong>.</p>
 <h2 id="a-message-from-a-function">A message from a Function<a class="headerlink" href="#a-message-from-a-function" title="Permanent link">&para;</a></h2>
 <p>The Action <strong>Send a message</strong> sends any text you like. Add it to a Timer to be reminded to refill the reservoir every Sunday, or to a program under <strong>When a step begins</strong> to be told that the lights have switched to flowering. The text can contain values in curly braces, which are filled in when it's sent: <code>{name}</code> is the name of the Function and <code>{message}</code> is what it says about this run. <a href="../../reference/actions/message/">All its settings</a> are in the reference.</p>
-<p>Added to an Input, it runs with every measurement that's stored. It can't yet be limited to measurements above or below a certain value, so for "tell me when the freezer is warmer than -10 °C" you currently need <a href="../modules/">a module of your own</a>, in which a message is sent with <code>self.send_message("The freezer is too warm")</code>.</p>
+<p>To be told when something happens, such as a freezer getting warmer than -10 °C, add it to the Function Rule. <a href="../rules/#a-freezer-thats-been-left-open">Rules</a> has this very example. Added to an Input instead, it runs with every measurement that's stored. In <a href="../modules/">a module of your own</a>, a message is sent with <code>self.send_message("The freezer is too warm")</code>.</p>
 <p>Two limits prevent a mistake from turning into hundreds of messages. <strong>Shortest time between two messages</strong> applies to each Action, and is 5 minutes by default. The maximum number per hour applies to all messages from Actions and modules together. When that number is reached, further ones aren't sent, and the log of the device says so. They're counted separately from messages about problems, so a chatty Function can't prevent you from hearing about a broken heater.</p>
 <p>What there is to do in a <a href="../methods/#being-told-in-time">program</a> is an exception to both. You asked to be told in time, so these messages don't wait for the 5 minutes, and have a limit of their own: 60 in an hour. After 40 of them, nothing is repeated any more, which leaves room for what comes up for the first time.</p>
 <p>With <strong>Address of this Mycodo</strong> filled in, tapping a message in ntfy opens the page of the device it's about, and an email contains the link. Enter it the way you open Mycodo in your browser, such as <code>https://192.168.1.20</code>. An address like that only works while your phone is on the same network. It's part of the message, so the servers the message passes through can see it.</p>
@@ -1610,7 +1640,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../blueprint-file/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Writing a Blueprint">
+          <a href="../brew-day/" class="md-footer__link md-footer__link--prev" aria-label="Previous: A brew day">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1620,7 +1650,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
                 Previous
               </span>
               <div class="md-ellipsis">
-                Writing a Blueprint
+                A brew day
               </div>
             </div>
           </a>

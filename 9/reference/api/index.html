@@ -532,6 +532,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -783,6 +785,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Writing a Blueprint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../understand/brew-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A brew day
   
 
     
@@ -2355,6 +2385,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#post-setupssetup_idexchange" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /setups/{setup_id}/exchange
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#post-setupssetup_idparts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3484,6 +3525,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         POST /setups/{setup_id}/equipment
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-setupssetup_idexchange" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /setups/{setup_id}/exchange
       
     </span>
   </a>
@@ -9221,6 +9273,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>The ids of its dashboards</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="post-setups">POST /setups<a class="headerlink" href="#post-setups" title="Permanent link">&para;</a></h3>
@@ -9328,6 +9385,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>The ids of its dashboards</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="get-setupssetup_id">GET /setups/{setup_id}<a class="headerlink" href="#get-setupssetup_id" title="Permanent link">&para;</a></h3>
@@ -9413,6 +9475,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>dashboards</code> (needed)</td>
 <td>list of string</td>
 <td>The ids of its dashboards</td>
+</tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
 </tr>
 </tbody>
 </table>
@@ -9537,6 +9604,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>The ids of its dashboards</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="delete-setupssetup_id">DELETE /setups/{setup_id}<a class="headerlink" href="#delete-setupssetup_id" title="Permanent link">&para;</a></h3>
@@ -9594,6 +9666,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>Those of its devices that stay: another part uses them, or they were there before</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>list of string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>methods_staying</code> (needed)</td>
+<td>list of string</td>
+<td>Those of its methods that stay, as something else goes by them</td>
+</tr>
 </tbody>
 </table>
 <h3 id="get-setupssetup_idplan">GET /setups/{setup_id}/plan<a class="headerlink" href="#get-setupssetup_idplan" title="Permanent link">&para;</a></h3>
@@ -9648,6 +9730,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>devices</code> (needed)</td>
 <td>list of PlannedOut</td>
+<td></td>
+</tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>list of PlannedMethodOut</td>
 <td></td>
 </tr>
 <tr>
@@ -9841,6 +9928,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>The ids of its dashboards</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="post-setupssetup_idactivate">POST /setups/{setup_id}/activate<a class="headerlink" href="#post-setupssetup_idactivate" title="Permanent link">&para;</a></h3>
@@ -9982,6 +10074,125 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of string</td>
 <td>The ids of its dashboards</td>
 </tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-setupssetup_idexchange">POST /setups/{setup_id}/exchange<a class="headerlink" href="#post-setupssetup_idexchange" title="Permanent link">&para;</a></h3>
+<p>Exchange two of its outputs.</p>
+<p>Everything of the setup that uses the one uses the other. To see what an output is, switch it on for some seconds with /channels/{channel_id}/set.</p>
+<p>In the address:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>setup_id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Takes: ExchangeIn</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>questions</code> (needed)</td>
+<td>list of anything</td>
+<td>Two outputs of the setup's `equipment`, by their questions</td>
+</tr>
+<tr>
+<td><code>connected</code></td>
+<td>boolean</td>
+<td>What's connected to the two is the other way around: their names, limits and what they're never on together with are exchanged too</td>
+</tr>
+</tbody>
+</table>
+<p>Gives: SetupOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>blueprint</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>blueprint_version</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>name</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>added_at</code> (needed)</td>
+<td>date-time or null</td>
+<td>null: nothing of it is there yet</td>
+</tr>
+<tr>
+<td><code>parts</code> (needed)</td>
+<td>list of string</td>
+<td>The parts that are there</td>
+</tr>
+<tr>
+<td><code>being_set_up</code> (needed)</td>
+<td>list of string or null</td>
+<td>The parts whose questions are being answered. null: it has been added</td>
+</tr>
+<tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
+</tr>
+<tr>
+<td><code>devices</code> (needed)</td>
+<td>object</td>
+<td>The ids of its devices, by their names in the Blueprint</td>
+</tr>
+<tr>
+<td><code>dashboards</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of its dashboards</td>
+</tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
+</tr>
 </tbody>
 </table>
 <h3 id="post-setupssetup_idparts">POST /setups/{setup_id}/parts<a class="headerlink" href="#post-setupssetup_idparts" title="Permanent link">&para;</a></h3>
@@ -10084,6 +10295,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>dashboards</code> (needed)</td>
 <td>list of string</td>
 <td>The ids of its dashboards</td>
+</tr>
+<tr>
+<td><code>methods</code> (needed)</td>
+<td>object</td>
+<td>The ids of its programs and schedules, by their names there</td>
 </tr>
 </tbody>
 </table>

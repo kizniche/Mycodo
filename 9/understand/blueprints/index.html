@@ -534,6 +534,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -831,10 +833,32 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#brew-day" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Brew Day
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#before-anything-is-added" class="md-nav__link">
     <span class="md-ellipsis">
       
         Before anything is added
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trying-the-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trying the outputs
       
     </span>
   </a>
@@ -917,6 +941,23 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Changing and removing it">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-newer-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A newer version
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -943,6 +984,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Writing a Blueprint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brew-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A brew day
   
 
     
@@ -1519,10 +1588,32 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#brew-day" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Brew Day
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#before-anything-is-added" class="md-nav__link">
     <span class="md-ellipsis">
       
         Before anything is added
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trying-the-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trying the outputs
       
     </span>
   </a>
@@ -1605,6 +1696,23 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Changing and removing it">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-newer-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A newer version
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -1645,6 +1753,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>This is a small one for something you'd actually build: a terrarium, a fermenter, a germination mat, a fridge. You tell it what measures the temperature, what heats or cools, and which temperature you want, and it adds the Function that connects them and a dashboard.</p>
 <p>It asks how closely the temperature should be held. A thermostat switches when it's too far off, needs no tuning, and is the right choice for most things. A PID gets closer, but you'll have to tune it. <a href="../holding/">Holding a setpoint</a> explains the difference.</p>
 <p>If you're cooling with a compressor, open the page of that Output afterwards and set <strong>Shortest time off</strong> to a few minutes, because a compressor doesn't like to be switched on again right after it stopped.</p>
+<h2 id="brew-day">Brew Day<a class="headerlink" href="#brew-day" title="Permanent link">&para;</a></h2>
+<p>This is the big one: a whole day of brewing beer, with up to three vessels, their heaters, and pumps, run by a program that calls you when it needs you. It has <a href="../brew-day/">a page of its own</a>, which is worth a look even if you don't brew, because it shows how the parts of Mycodo work together on something that takes a day and can't simply be left alone.</p>
 <h2 id="before-anything-is-added">Before anything is added<a class="headerlink" href="#before-anything-is-added" title="Permanent link">&para;</a></h2>
 <p>The page that lists what a Blueprint would add is where you make it fit your setup:</p>
 <ul>
@@ -1655,6 +1765,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </ul>
 <p>If a device needs a setting that only you know, the page names it. You can also do that later on the page of the device, since a device that's missing a setting is added but can't be activated.</p>
 <p>Then it's all or nothing: either everything on the page is added, or nothing is and you're told what's in the way. You can leave at any point and come back. A setup you haven't finished is listed at the top of <strong>Blueprints</strong>, where <strong>Go on</strong> takes you back to it and <strong>Discard</strong> forgets it.</p>
+<p>If a Blueprint adds a <a href="../methods/">program</a>, its steps are on this page as well, under <strong>Its steps</strong>. What's in them can depend on your answers: without a pump, for example, a step may ask you to open a valve. If an output you chose is switched by something else already, the page names both, because two Functions that don't know about each other can both want it. It also tells you if you chose the same output for more than one thing.</p>
+<h2 id="trying-the-outputs">Trying the outputs<a class="headerlink" href="#trying-the-outputs" title="Permanent link">&para;</a></h2>
+<p>With a board of eight relays and eight wires, it's easy to get two of them mixed up, and you'd rather find out before something is left to run by itself. Once a setup has been added, its page has <strong>Try the outputs</strong>:</p>
+<ol>
+<li><strong>Activate only the outputs</strong>. The Functions that would switch them stay inactive.</li>
+<li>Press <strong>Switch it on</strong> at the first one. It's on for 5 seconds, or as long as you say, and goes off by itself. <strong>Off now</strong> ends it sooner.</li>
+<li>Say what happened. If it was the right one, it's marked and you go on with the next.</li>
+</ol>
+<p>If <strong>another one came on</strong>, choose which. Mycodo then exchanges the two in everything that belongs to the setup, so you don't have to move a wire or look for every place where the output is used. It asks why, since that decides what happens with their names:</p>
+<ul>
+<li><strong>I chose the wrong one for each</strong>: the outputs are called what they are, and only your answers were mixed up. Nothing of the outputs changes.</li>
+<li><strong>They're connected the other way around</strong>: the output that's called "Pump" switches the lamp. Their names are exchanged, together with their limits and what they're never on together with, because those belong to the pump and the lamp and not to the relay. The pins stay as they are.</li>
+</ul>
+<p>If it went off instead of on, or if nothing happened, the page tells you where to look.</p>
+<p>An output can't be tried while something active uses it. Deactivate that first.</p>
 <h2 id="your-own-hardware">Your own hardware<a class="headerlink" href="#your-own-hardware" title="Permanent link">&para;</a></h2>
 <p>A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds. A sensor or an output with several channels can answer more than one question, so a board with four relays only has to be added once.</p>
 <h3 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h3>
@@ -1673,11 +1798,15 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h3 id="saving-your-own-setup">Saving your own setup<a class="headerlink" href="#saving-your-own-setup" title="Permanent link">&para;</a></h3>
 <p>If you've built something that works well, others may want it too, or you may want a second one. <strong>Save as a Blueprint</strong> makes a file from devices and dashboards you have. You'll find it on <strong>Blueprints</strong>, and next to each group under <strong>Arrange</strong>, where the devices of that group are already ticked.</p>
 <p>For every sensor and output, you choose whether the file should ask for it or add the same one again. Asking is usually best: whoever uses the file may not have your sensor, but they'll have one that measures the same.</p>
+<p>The programs and schedules that your Functions go by are put in the file as well, with every step.</p>
 <p>The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. <a href="../blueprint-file/">Writing a Blueprint</a> explains the format.</p>
 <h2 id="changing-and-removing-it">Changing and removing it<a class="headerlink" href="#changing-and-removing-it" title="Permanent link">&para;</a></h2>
 <p>Everything you set up is listed under <strong>Blueprints</strong>. Select one to see its devices and how each is doing.</p>
 <p><strong>Remove…</strong> shows what would be deleted before anything is. A device that was there before the Blueprint stays, and so does one that another part still uses. If something else of yours uses one of these devices, such as a graph on another dashboard, it's listed too, so you can decide with that in mind. As always, measurements that have been recorded remain stored.</p>
 <p>Mycodo doesn't change a setup after it's been added, not even if a later version comes with a newer edition of the Blueprint. From then on it's yours.</p>
+<h3 id="a-newer-version">A newer version<a class="headerlink" href="#a-newer-version" title="Permanent link">&para;</a></h3>
+<p>A newer version of a Blueprint may do something that yours doesn't. To get it, set it up beside the one you have. Its page tells you which version you've set up and under which name, and the new one gets its version as part of its own name, such as "Keep a Temperature 1.1". Its group, its dashboards, and its programs are named after it too, so you can always tell which is which. The list under <strong>Blueprints</strong> shows the version of each.</p>
+<p>The two know nothing of each other. You can use the same sensor for both without a second thought, but not the same heater: have only one of them active at a time, and remove the old one once you're happy with the new.</p>
 
 
 
