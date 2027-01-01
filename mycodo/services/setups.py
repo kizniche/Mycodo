@@ -374,8 +374,7 @@ class SetupService:
     def used_already(self, info: SetupInfo, plan: Plan) -> list[tuple[str, list[str]]]:
         """The outputs that were chosen and that Functions switch already which aren't of this setup, each with their
         names."""
-        chosen = [plan.answers.get(str(one["id"])) for one in plan.questions if one["type"] == "channel"]
-        ids = [str(one["channel"]) for one in chosen if isinstance(one, Mapping) and set(one) == {"channel"}]
+        ids = list(self._outputs_chosen(plan))
         own = {one.device_id for one in info.pieces}
         found = []
         for channel_id, others in self._devices.others_using(ids).items():
@@ -392,12 +391,19 @@ class SetupService:
     def chosen_twice(plan: Plan) -> list[list[str]]:
         """What's asked for, where the same output was chosen for more than one of them. One that's yet to be added
         can't be."""
+        return [labels for labels in SetupService._outputs_chosen(plan).values() if len(labels) > 1]
+
+    @staticmethod
+    def _outputs_chosen(plan: Plan) -> dict[str, list[str]]:
+        """The outputs that are there and were chosen, each with what for. What was answered to a question that isn't
+        asked any more doesn't count."""
         found: dict[str, list[str]] = {}
+        shown = option_tools.shown_options(plan.questions, plan.answers)
         for question in plan.questions:
-            chosen = plan.answers.get(str(question["id"]))
+            chosen = plan.answers.get(str(question["id"])) if question["id"] in shown else None
             if question["type"] == "channel" and isinstance(chosen, Mapping) and set(chosen) == {"channel"}:
                 found.setdefault(str(chosen["channel"]), []).append(str(question.get("label", question["id"])))
-        return [labels for labels in found.values() if len(labels) > 1]
+        return found
 
     # Answering
 

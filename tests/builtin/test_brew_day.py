@@ -213,16 +213,21 @@ class Simulated:
         self.steps, self.held, self.boiled, self.most = [], [], 0.0, 0.0
         # Nobody is there any more
         self.dry, self.overflow, self.alone = [], 0.0, False
+        # The vessel whose sensor slipped out of the water
+        self.out = ""
         # The steps in which a pump had nothing to move, each time
         self.pumped_dry = []
 
     def _measured(self):
         at = self.now.timestamp()
-        told = {"": self.heat["kettle"], "hot": self.heat["hot"], "mash": self.heat["mash"]}
+        told = {"": self._seen("kettle"), "hot": self._seen("hot"), "mash": self._seen("mash")}
         told |= {"mash_full": self.litres["mash"] >= 18, "covered": self.litres["kettle"] >= 6}
         told |= {"kettle_full": self.litres["kettle"] >= 27}
         known = {"", "hot", "mash"} | self.switches
         return {id: calc.Measured(float(one), at) for id, one in told.items() if id in known - self.broken}
+
+    def _seen(self, vessel):
+        return 22.0 if self.out == vessel else self.heat[vessel]
 
     def _power(self, which, setpoint, power):
         if power is not None:
@@ -232,7 +237,7 @@ class Simulated:
             return 0.0
         settings = control.Settings(control.Gains(20, 0.5), self.TICK, raising=control.Reach())
         at = self.now.timestamp()
-        found = control.step(settings, self.states[which], at, setpoint, control.Value(self.heat[which], at, at))
+        found = control.step(settings, self.states[which], at, setpoint, control.Value(self._seen(which), at, at))
         self.states[which] = found.state
         return found.raising
 
@@ -341,7 +346,7 @@ class Simulated:
                 return False
             if found.cut:
                 assert own is None and not any(given.values()), step.name
-                if self.alone:
+                if self.alone or self.out:
                     return False
                 key = ("stands", step.name)
                 if (self.now.timestamp() - self.asked_at.setdefault(key, self.now.timestamp())) >= self.late:
@@ -487,6 +492,32 @@ def test_nobody_comes_any_more(simulated, vessels, has):
         left.alone = True
         left.run(hours=9)
         assert left.dry == [] and (left.overflow < 29 or "kettle_full" not in has), (step.name, left.steps, left.litres)
+
+
+@pytest.mark.parametrize("alone", [True, False], ids=["nobody there", "somebody there"])
+@pytest.mark.parametrize(
+    ("vessels", "out"), [("three", "hot"), ("three", "mash"), ("three", "kettle"), ("one", "kettle")]
+)
+def test_a_sensor_that_slips_out_of_the_water(simulated, vessels, out, alone):
+    """It always reads cold, so it's heated without end: until the longest time of the step is over."""
+    day = simulated(vessels, PUMPS if vessels == "three" else ("wort_pump", "cooling"))
+    for step in day.program.steps:
+        day.run(to=step.name)
+        left = copy.deepcopy(day)
+        left.out, left.alone = out, alone
+        left.run(hours=24)
+        assert left.dry == [], (step.name, left.steps, left.litres)
+
+
+@pytest.mark.parametrize("vessels", ["three", "one"])
+def test_no_step_heats_without_an_end(brewery, vessels):
+    for has in ((), PUMPS, EVERYTHING):
+        for name in ("brew_day", "trial"):
+            for row in steps(brewery, brewery(vessels, has, stand=True), name):
+                power = row["others"].get("power")
+                heats = power or row["others"].get("hot") is not None or (row["value"] is not None and power != 0)
+                waits = row["counts"] == "near" or not row["length"] or any(one["waits"] for one in row["tasks"])
+                assert row["longest"] or not (heats and waits), (name, row["name"])
 
 
 @pytest.mark.parametrize("has", [(), EVERYTHING], ids=["by hand", "everything"])

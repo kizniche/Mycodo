@@ -422,6 +422,9 @@ BLUEPRINT = {
                     "counts": "near",
                     "by": "hot",
                     "near": 1,
+                    "within": 7200,
+                    # No step that heats goes on forever. A sensor that slipped out of the water always reads cold
+                    "longest": 14400,
                     "tasks": [{"text": "Be there: next the water goes to the mash", "waits": True}],
                 },
                 {
@@ -430,6 +433,8 @@ BLUEPRINT = {
                     "value": {"answer": "strike"},
                     "counts": "near",
                     "near": 1,
+                    "within": 7200,
+                    "longest": 14400,
                 },
                 {
                     "name": "Water to the mash",
@@ -490,6 +495,7 @@ BLUEPRINT = {
                     "name": "Add the grain",
                     "if": {"answer": "vessels", "equals": "one"},
                     "value": {"answer": "mash"},
+                    "longest": 14400,
                     "tasks": [{"text": "Add the grain and stir it in", "waits": True, "again": 300}],
                 },
                 {
@@ -506,6 +512,8 @@ BLUEPRINT = {
                     "by": "hot",
                     "side": "above",
                     "near": 1,
+                    "within": 7200,
+                    "longest": 14400,
                 },
                 {
                     "name": "Let it settle",
@@ -523,6 +531,7 @@ BLUEPRINT = {
                     "length": {"answer": "mash_time"},
                     "value": None,
                     "others": {"hot": {"answer": "mash_out"}},
+                    "longest": {"sum": [{"answer": "mash_time"}, 7200]},
                     "tasks": [
                         {
                             "text": "Be there: next the wort goes to the kettle",
@@ -551,6 +560,7 @@ BLUEPRINT = {
                     "by": "mash",
                     "near": 1.5,
                     "within": 2700,
+                    "longest": {"sum": [{"answer": "mash_time"}, 7200]},
                 },
                 {
                     "name": "Mash",
@@ -561,6 +571,7 @@ BLUEPRINT = {
                     "counts": "near",
                     "near": 1,
                     "within": 2700,
+                    "longest": {"sum": [{"answer": "mash_time"}, 7200]},
                 },
                 {
                     "name": "Mash out",
@@ -579,6 +590,7 @@ BLUEPRINT = {
                     "by": "mash",
                     "near": 1.5,
                     "within": 2700,
+                    "longest": {"sum": [{"answer": "mash_out_time"}, 7200]},
                     "tasks": [
                         {
                             "text": "Be there: next the wort goes to the kettle",
@@ -599,6 +611,7 @@ BLUEPRINT = {
                     "counts": "near",
                     "near": 1,
                     "within": 2700,
+                    "longest": {"sum": [{"answer": "mash_out_time"}, 7200]},
                 },
                 {
                     "name": "Change the hose",
@@ -608,12 +621,14 @@ BLUEPRINT = {
                     ],
                     "value": None,
                     "others": {"hot": {"sum": [{"answer": "mash_out"}, {"answer": "warmer"}]}},
+                    "longest": 14400,
                     "tasks": [{"text": "Lead the wort from the mash to the kettle", "waits": True, "again": 300}],
                 },
                 {
                     "name": "Lift the grain out",
                     "if": {"answer": "vessels", "equals": "one"},
                     "value": {"answer": "mash_out"},
+                    "longest": 14400,
                     "tasks": [{"text": "Lift the grain out and let it drain", "waits": True, "again": 300}],
                 },
                 {
@@ -779,6 +794,7 @@ BLUEPRINT = {
                     "counts": "near",
                     "side": "below",
                     "near": 1,
+                    "longest": 14400,
                 },
                 {
                     "name": "Hop stand",

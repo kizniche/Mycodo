@@ -310,7 +310,11 @@ def test_an_output_that_something_else_switches_is_named(make, devices, heater, 
     first = setups.add(begun(setups, heater=heater, fan=fan).id)
     more = begun(setups, heater=heater, fan=fan)
     assert setups.used_already(more, setups.look(more.id)) == [("Fan", ["Fan by the program"])]
-    assert setups.chosen_twice(setups.look(more.id)) == []
+    plan = setups.look(more.id)
+    assert setups.chosen_twice(plan) == []
+    # What was answered to a question that isn't asked any more doesn't count
+    plan.questions = [one | {"show_if": {"option": "nothing", "equals": 1}} for one in plan.questions]
+    assert setups.used_already(more, plan) == []
     # Not by what's of the setup itself
     assert setups.used_already(first, setups.look(more.id)) == []
 
