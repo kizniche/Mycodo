@@ -509,6 +509,8 @@ class Views:
                 return convert(float(fixed)) if fixed is not None else None
             if device.id not in found.devices:
                 found.devices.append(device.id)
+            if self._state(device.id) != "running":
+                return None
             if self._is_run(device.id):
                 program, its = self.programs.get(device.id), one.measurement.id
                 measured = {str(item.get("value")): chosen(item) for item in items(device.options, "others")}
@@ -519,7 +521,7 @@ class Views:
                 value, kind = program.gives[which]
                 return self.units.convert(value, self.units.values_in(kind), unit)
             own = next((each for each in device.measurements if each.channel == 0), None)
-            if own is None or self._state(device.id) != "running":
+            if own is None:
                 return None
             shown = self.value({}, {}, graphs.Measured(device, own))
             if shown.number is None or not shown.text or shown.old:

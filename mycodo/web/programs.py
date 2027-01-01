@@ -690,6 +690,9 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         found.later.append(ahead_of if soon or at is None else dataclasses.replace(ahead_of, left=_in(at, run.now)))
     if not (found.cut or found.frozen):
         found.needed = _needed(run, found, to_come)
+        if found.needed is None or found.needed.task not in stands.waits_for:
+            # Something else is to do as well: both are said then
+            found.waits_on = ""
         # In the rounds to come it's as in this one
         found.not_needed = found.needed is None and (
             program.repeat is Repeat.ONCE or not any(_needs_somebody(step) for step in program.steps)
