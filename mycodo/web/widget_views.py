@@ -120,6 +120,10 @@ def _close_enough(options: Mapping[str, Any]) -> tuple[float, float]:
     return float(options.get("below") or band), float(options.get("above") or band)
 
 
+# Where the method is that the setpoint comes from, by where it's from
+BY_METHOD = {"schedule": "setpoint_method", "program": "setpoint_program"}
+
+
 def _step_of(options: Mapping[str, Any], one: graphs.Measured | None) -> str:
     """What − and + change a setpoint by."""
     if options.get("step"):
@@ -343,7 +347,7 @@ class Views:
         if not self.names:
             self.states, self.live = nameless(self.states), nameless(self.live)
         controls = [self.devices.get(chosen(one.options, "device")) for one in widgets if one.kind == "pid"]
-        if any(one is not None and one.options.get("setpoint_source") == "method" for one in controls):
+        if any(one is not None and one.options.get("setpoint_source") in BY_METHOD for one in controls):
             self.method_names = {one.id: one.name for one in await run_in_threadpool(self.methods.all)}
         runs = {chosen(one.options, "device") for one in widgets if one.kind in OF_A_RUN}
         runs |= {
@@ -707,8 +711,8 @@ class Views:
 
     def _sets_the_setpoint(self, device: DeviceInfo) -> str:
         options, found = device.options, ""
-        if options.get("setpoint_source") == "method":
-            picked = options.get("setpoint_method")
+        if options.get("setpoint_source") in BY_METHOD:
+            picked = options.get(BY_METHOD[options["setpoint_source"]])
             wanted = str(picked.get("method") or "") if isinstance(picked, Mapping) else ""
             found = self.method_names.get(wanted, "")
         elif options.get("setpoint_source") == "measurement":

@@ -21,7 +21,6 @@ from mycodo.units.shown import in_unit
 NO_SUCH_VALUE = "The program has no such value: choose another"
 NOBODY_MEASURES = "This program has steps that wait for a measurement, which nothing here tells it of."
 NOBODY_GOES_ON = 'This program has a step where it can stop until somebody presses "Resume", and here is none.'
-RUN_IT = 'Add a "Run a Program" Function for it, and choose that under "Goes by the run"'
 CHOOSE_IT = "The program has steps that wait for a measurement: choose which one"
 
 # A method by its ID, as it is or as it's about to be saved. None: it isn't there, or can't be read
@@ -65,7 +64,7 @@ def problems(
         measured_by, others_by = declared.get("measured_by"), declared.get("others_by")
         if not measured_by or (waits_for - {""} and not others_by):
             why = NOBODY_MEASURES if waits_for else NOBODY_GOES_ON
-            found[path] = f"{why} {RUN_IT}" if declared.get("by") else why
+            found[path] = why
             continue
         if "" in waits_for:
             if not chosen.measured_by:

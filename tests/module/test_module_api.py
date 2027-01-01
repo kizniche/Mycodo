@@ -234,17 +234,20 @@ def test_a_method_is_played_in_a_test(write_module):
     assert module.method(None).why == "No method is picked"
 
 
-def test_a_setpoint_thats_tracked_is_one_of_three(write_module):
+def test_a_setpoint_thats_tracked_is_one_of_four(write_module):
     context = FakeContext(latest={OTHER: 18.0}, methods={"setpoint_method": 21.0})
     assert tracks(write_module, context, setpoint=20).run().value == 20.0
     assert tracks(write_module, context).run().what is Is.NO_VALUE
-    method = {"setpoint_source": "method", "setpoint_method": {"method": METHOD}}
+    method = {"setpoint_source": "schedule", "setpoint_method": {"method": METHOD}}
     assert tracks(write_module, context, **method).run().value == 21.0
-    assert tracks(write_module, context, setpoint_source="method").run().why == "No method is picked"
+    assert tracks(write_module, context, setpoint_source="schedule").run().why == "No method is picked"
     context.method_values["setpoint_method"] = True
     assert "on and off" in tracks(write_module, context, **method).run().why
     context.method_values["setpoint_method"] = MethodAnswer(Is.FINISHED)
     assert tracks(write_module, context, **method).run().what is Is.FINISHED
+    context.method_values["setpoint_program"] = 25.0
+    program = {"setpoint_source": "program", "setpoint_program": {"method": METHOD}, "setpoint_run": {"device": OTHER}}
+    assert tracks(write_module, context, **program, setpoint_offset=1).run().value == 26.0
     follows = {"setpoint_source": "measurement", "setpoint_measurement": {"measurement": OTHER}}
     assert tracks(write_module, context, **follows, setpoint_offset=-1.5).run().value == 16.5
     context.latest_values.clear()

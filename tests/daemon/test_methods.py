@@ -655,7 +655,7 @@ async def test_a_setpoint_is_a_number_a_method_or_a_measurement(
         await eventually(lambda: len(tracks.answers) > before)
         return tracks.answers[-1]
 
-    answer = await with_options(setpoint_source="method", setpoint_method=by(day))
+    answer = await with_options(setpoint_source="schedule", setpoint_method=by(day))
     assert (answer.value, answer.next_change) == (20.0, BEGAN + timedelta(hours=8))
     follows = {"setpoint_source": "measurement", "setpoint_measurement": temperature(other), "setpoint_offset": -2}
     assert (await with_options(**follows)).what is Is.NO_VALUE
@@ -675,7 +675,7 @@ async def test_what_a_method_gives_is_converted_to_what_its_for(daemon, devices,
     device = devices.add(
         "function",
         "tracks",
-        options={"measurement": humidity(probe), "setpoint_source": "method", "setpoint_method": by(made)},
+        options={"measurement": humidity(probe), "setpoint_source": "schedule", "setpoint_method": by(made)},
     )
     devices.update(device.id, enabled=True)
     await daemon.start()
@@ -689,7 +689,7 @@ async def test_what_isnt_a_setpoint_is_refused_as_it_is_saved(devices, tracks, s
             devices.add("function", "tracks", options={"measurement": temperature(probe), **options})
         assert list(error.value.errors) == [option] and says in error.value.errors[option]
 
-    method = {"setpoint_source": "method"}
+    method = {"setpoint_source": "schedule"}
     lights = service.add("schedule", "Lights", {"on_off": True})
     shift = service.add("schedule", "Shift", {"kind": "temperature", "difference": True})
     wet = service.add("schedule", "Wet", {"kind": "humidity"})
@@ -955,7 +955,7 @@ class Two(Function):
 async def test_two_tracked_values_wait_with_one_option(unset, devices, registry, write_module, probe, day, clock):
     two = registry.add_file(write_module(TWO, "two.py"), "builtin").cls
     assert registry.problems == {}
-    night = {"night_source": "method", "night_method": by(day)}
+    night = {"night_source": "schedule", "night_method": by(day)}
     waits, anyway = (
         devices.add("function", "two", options={"measurement": temperature(probe), "day": 25, "wait": wait, **night})
         for wait in (True, False)

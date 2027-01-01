@@ -930,8 +930,7 @@ BLUEPRINT = {
             "if": {"answer": "vessels", "equals": "three"},
             "options": {
                 "measurement": {"answer": "hot_probe"},
-                "setpoint_source": "method",
-                "setpoint_method": {"method": "recipe"},
+                "setpoint_source": "program",
                 "setpoint_run": {"device": "run"},
                 "setpoint_value": "hot",
                 "raise_output": {"answer": "hot_heater"},
@@ -948,8 +947,7 @@ BLUEPRINT = {
             "optional": False,
             "options": {
                 "measurement": {"answer": "kettle_probe"},
-                "setpoint_source": "method",
-                "setpoint_method": {"method": "recipe"},
+                "setpoint_source": "program",
                 "setpoint_run": {"device": "run"},
                 "power_value": "power",
                 "raise_output": {"answer": "kettle_heater"},
@@ -964,7 +962,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "water_pump", "given": True},
             "options": {
-                "method": {"method": "recipe"},
+                "source": "program",
                 "run": {"device": "run"},
                 "value": "water_pump",
                 "output": {"answer": "water_pump"},
@@ -977,7 +975,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "wort_pump", "given": True},
             "options": {
-                "method": {"method": "recipe"},
+                "source": "program",
                 "run": {"device": "run"},
                 "value": "wort_pump",
                 "output": {"answer": "wort_pump"},
@@ -990,7 +988,7 @@ BLUEPRINT = {
             "about": "Leads the wort to the kettle in the steps that say so, and back to the mash in all others.",
             "if": {"answer": "valve", "given": True},
             "options": {
-                "method": {"method": "recipe"},
+                "source": "program",
                 "run": {"device": "run"},
                 "value": "valve",
                 "output": {"answer": "valve"},
@@ -1003,7 +1001,7 @@ BLUEPRINT = {
             "about": "Runs in the steps that say so.",
             "if": {"answer": "cooling", "given": True},
             "options": {
-                "method": {"method": "recipe"},
+                "source": "program",
                 "run": {"device": "run"},
                 "value": "cooling",
                 "output": {"answer": "cooling"},

@@ -56,9 +56,8 @@ MODULE: FunctionModule = {
         "Kp that gives about a quarter of the output for the largest distance you'd accept, and a Ki of a "
         "twentieth of that.",
         "To set it up: choose the measurement, the setpoint and the output, save, and activate it. The setpoint can be "
-        "a number, or follow a schedule or a program that you make under Methods, or another measurement. With "
-        "\"Goes by the run\" it's at the same step and day as a Run a Program Function. Pausing this doesn't stop a "
-        "program that it follows by itself: its time goes on.",
+        "a number, or come from a schedule that you make under Methods, from another measurement, or from a program "
+        "that a Run a Program Function runs. Pausing this doesn't stop that program: its time goes on.",
         "If the output is on or off, a relay or a compressor, set its shortest time on and off on the output's page. "
         "This takes them into account and makes up for it in later periods. With an output for each direction, use a "
         "band: it does nothing within that distance of the setpoint, so heating and cooling don't take turns.",
@@ -108,7 +107,7 @@ MODULE: FunctionModule = {
             "type": "measurement_value",
             "of": "measurement",
             "difference": True,
-            "holds_within": "setpoint_method",
+            "holds_within": "setpoint_program",
             "min": 0,
             "default": 0,
             "live": True,

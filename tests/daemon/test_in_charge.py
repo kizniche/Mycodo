@@ -257,8 +257,8 @@ async def test_another_program_is_begun(daemon, devices, builtin, valves, notes,
     await eventually(lambda: 50.0 in [answer.value for answer in tracks.answers])
     assert devices.get(device.id).options["program"] == {"method": clean.id}
     # What went by the run's program has the new one, and what has one of its own keeps that
-    assert devices.get(reader.id).options["setpoint_method"] == {"method": clean.id}
-    assert devices.get(apart.id).options["setpoint_method"] == {"method": other.id}
+    assert devices.get(reader.id).options["setpoint_program"] == {"method": clean.id}
+    assert devices.get(apart.id).options["setpoint_program"] == {"method": other.id}
     # The value of a step of the one before, at the place of this one, was never given
     assert {answer.value for answer in tracks.answers} <= {50.0, 5.0, 98.0, None}
     await on(daemon, device, clock, minutes=11)

@@ -396,9 +396,9 @@ def test_a_control_says_what_sets_its_setpoint(client, board, heat, tank, daemon
     methods = MethodService(database, client.registry)
     mash = methods.add("program", "Mash <day>", {"kind": "temperature", "unit": "celsius"})
     methods.set_rows(mash.id, [{"name": "Rest", "length": 60, "value": 66}])
-    client.devices.update(
-        heat.id, options=heat.options | {"setpoint_source": "method", "setpoint_method": {"method": mash.id}}
-    )
+    run = client.devices.add("function", "run_program", options={"program": {"method": mash.id}})
+    by_run = {"setpoint_source": "program", "setpoint_run": {"device": run.id}}
+    client.devices.update(heat.id, options=heat.options | by_run)
     daemon.states = says(heat, mode="auto", step="Rest")
     shown = part(client, widget)
     assert "Mash &lt;day&gt;: Rest" in shown and "option.to" not in shown

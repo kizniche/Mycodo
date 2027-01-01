@@ -111,8 +111,11 @@ class Option(TypedDict, total=False):
     starts_on: str
     # For a method: another program that's picked goes on at the step and the day the one before was at
     keeps_place: bool
-    # For a method: the ID of the option of type device with the run it's read by, where one is picked
+    # For a method: the ID of the option of type device with the Run a Program Function that runs it. Mycodo fills it in
+    # with the program of that, and asks for it only where that has others in step with it. In a Run a Program itself,
+    # ``in_step`` marks those others.
     by: str
+    in_step: bool
     # For a method, for a program with steps that wait for the measurement ("66 °C, and then 60 minutes"): the ID
     # of the option of type measurement with the one they wait for. Without this, such a program isn't accepted:
     # nobody would measure. The module tells its program what's measured with program().look(). And the ID of the

@@ -23,7 +23,7 @@ MODULE = {
     "options": [
         {"id": "plan", "type": "method", "label": "Follows", "by": "plan_run"},
         {"id": "plan_run", "type": "device", "kinds": ["function"], "modules": ["run_program"], "reads": True,
-         "label": "Goes by the run"},
+         "label": "Run by"},
     ],
 }
 
@@ -59,6 +59,9 @@ def begun(client, database, devices, grow):
 def reader(devices, method, run, name="Side tent"):
     lamp = devices.add("function", "lamp", name=name)
     options = {"plan": {"method": method.id}, "plan_run": {"device": run.id}}
+    has = devices.get(run.id).options
+    if has["program"] != {"method": method.id}:
+        devices.update(run.id, options=has | {"in_step": [{"program": {"method": method.id}}]})
     return devices.update(lamp.id, options=options, enabled=True)
 
 
@@ -86,7 +89,7 @@ def test_a_programs_page_says_where_each_run_of_it_stands(client, devices, grow,
 
 
 def test_a_schedules_page_has_no_place_to_say(client, devices, day, begun):
-    reader(devices, day, begun(3))
+    begun(3)
     page = client.get(f"/methods/{day.id}")
     assert page.status_code == 200 and "Where it stands" not in page.text
 
@@ -159,14 +162,13 @@ def test_a_run_in_a_later_round_finishes_it_when_the_program_runs_once(client, m
     assert client.post(f"/methods/{grow.id}", data=settings(client, grow) | {"repeat": "once"}).status_code == 303
 
 
-def test_a_runs_page_shows_its_place_and_what_goes_by_it(client, methods, devices, grow, day, begun):
+def test_a_runs_page_shows_its_place_and_what_goes_by_it(client, methods, devices, grow, begun):
     run = begun(11)
     side = methods.add("program", "Side", {"kind": "temperature"})
     steps = [("Seedling", 5, 20), ("Vegetative", 30, 22)]
     methods.set_rows(side.id, [{"name": n, "length": d, "counted": "days", "value": v} for n, d, v in steps])
     reader(devices, side, run)
     reader(devices, grow, run, "Same program")
-    reader(devices, day, run, "By a schedule")
 
     for page in (client.get(f"/functions/{run.id}"), client.get(f"/functions/{run.id}/run")):
         assert page.status_code == 200
@@ -176,8 +178,7 @@ def test_a_runs_page_shows_its_place_and_what_goes_by_it(client, methods, device
         # Behind or ahead of the run: said, as its steps have other lengths
         assert "Vegetative, day 7 of 30" in rows["Side tent"] and "Not where this run is" in rows["Side tent"]
         assert "Seedling, day 12 of 14" in rows["Same program"] and "Not where" not in rows["Same program"]
-        assert "Day" not in re.sub(r"Day and night", "", rows["By a schedule"])
-        assert all('class="drawing small"' in rows[name] for name in ("Side tent", "Same program", "By a schedule"))
+        assert all('class="drawing small"' in rows[name] for name in ("Side tent", "Same program"))
     # The program's own page marks the same one
     assert "Not where Grow run is" in said(client.get(f"/methods/{side.id}"))
 
@@ -208,6 +209,8 @@ def test_a_change_that_moves_what_reads_another_program_by_a_run_is_asked_about(
     # Now one whose run stays in its step, and only the reader is somewhere else
     devices.update(run.id, enabled=False)
     late = begun(20, "Late run")
+    beside = {"in_step": [{"program": {"method": side.id}}]}
+    devices.update(late.id, options=devices.get(late.id).options | beside)
     devices.update(tent.id, options={"plan": {"method": side.id}, "plan_run": {"device": late.id}})
     asked = client.post(f"/methods/{grow.id}/rows", data=table(client, grow) | {"row.0.length": "4"})
     text = " ".join(said(asked).split())
@@ -257,8 +260,8 @@ def test_a_runs_page_says_what_its_lists_do(client, begun):
     assert "They end, and those that are due now run" in page and "is left out, which its log says" in page
 
 
-def test_only_a_run_has_the_part_and_it_needs_the_right_to_look(client, devices, day, begun, daemon):
-    lamp = reader(devices, day, begun(1))
+def test_only_a_run_has_the_part_and_it_needs_the_right_to_look(client, devices, grow, begun, daemon):
+    lamp = reader(devices, grow, begun(1))
     assert 'id="run-place"' not in client.get(f"/functions/{lamp.id}").text
     answer = client.get(f"/functions/{lamp.id}/run")
     assert "What goes by" not in answer.text
@@ -287,7 +290,7 @@ MODULE = {
         {"id": "plan", "type": "method", "label": "Follows", "by": "plan_run", "values_of": "measurement"},
         {"id": "which", "type": "text", "label": "Which value", "value_of": "plan"},
         {"id": "plan_run", "type": "device", "kinds": ["function"], "modules": ["run_program"], "reads": True,
-         "label": "Goes by the run"},
+         "label": "Run by"},
     ],
 }
 
@@ -311,43 +314,73 @@ def kettle(devices):
     return [{"measurement": devices.add("input", "gauge", name=name).measurements[0].id} for name in names]
 
 
-def test_a_button_adds_the_run_that_a_program_needs(client, devices, mash, kettle, daemon):
+def adds_a_run(client, device, program, **typed):
+    """Press the button that adds a Run a Program for it, with what else is typed."""
+    page = f"/functions/{device.id}"
+    form = fields(client.get(page).text, f'action="{page}"') | {"option.setpoint_source": "program"} | typed
+    button = re.search(r'name="run_it" value="([^"]*)"', client.post(f"{page}/form", data=form, headers=HTMX).text)
+    return client.post(page, data=form | {"run_it": button[1], f"new_run.{button[1]}": program and program.id})
+
+
+def the_runs(devices):
+    return [one for one in devices.all() if one.module == "run_program"]
+
+
+def test_a_button_adds_the_run_of_a_program(client, devices, mash, kettle, daemon):
     heater = devices.add("function", "bang_bang", name="Heater", options={"measurement": kettle[0]})
-    page = f"/functions/{heater.id}"
-    form = fields(client.get(page).text, f'action="{page}"')
-    form |= {"option.setpoint_source": "method"}
-    form |= {"option.setpoint_method": mash.id, "shown.setpoint_method": "1", "option.below": "0.5"}
-    refused = client.post(page, data=form)
-    assert refused.status_code == 400
-    assert "This program has steps that wait for a measurement" in said(refused)
-    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
-    assert button and "Set that up, and save" in said(refused)
-    # Nothing is left of the run when something else can't be saved, also where that has no field here
-    for wrong in ({"start_offset": "-1"}, {"period": "-1"}, {"name": ""}):
-        assert client.post(page, data=form | {"run_it": button[1]} | wrong).status_code == 400
-        assert not [one for one in devices.all() if one.module == "run_program"]
-    done = client.post(page, data=form | {"run_it": button[1]})
+    none = adds_a_run(client, heater, None)
+    assert none.status_code == 400 and "Choose a program for it first" in said(none) and not the_runs(devices)
+    # Not while something that's typed is no number
+    assert adds_a_run(client, heater, mash, start_offset="soon").status_code == 400 and not the_runs(devices)
+    done = adds_a_run(client, heater, mash, **{"option.below": "0.5"})
     assert done.status_code == 303, said(done)
-    [run] = [one for one in devices.all() if one.module == "run_program"]
+    [run] = the_runs(devices)
     assert (run.name, run.enabled, run.options["program"]) == ("Mash day", False, {"method": mash.id})
     assert run.options["measurement"] == kettle[0]
     now = devices.get(heater.id).options
-    assert now["setpoint_method"] == {"method": mash.id} and now["setpoint_run"] == {"device": run.id}
+    assert now["setpoint_program"] == {"method": mash.id} and now["setpoint_run"] == {"device": run.id}
     shown = client.get(done.headers["location"])
     assert f'<a href="/functions/{run.id}">Mash day</a>, which runs the program. Activate that' in shown.text
-    # Without a measurement there's nothing to wait for
-    bare = client.post(page, data=form | {"option.measurement": "", "run_it": button[1]})
-    assert bare.status_code == 400 and "choose which one" in said(bare)
-    # Nothing is left of one when what's typed can't be saved with it
+    # Without a measurement it couldn't know when it's there
+    bare = devices.add("function", "bang_bang", name="Bare")
+    refused = adds_a_run(client, bare, mash)
+    assert refused.status_code == 400 and "Not added, since this program needs more" in said(refused)
+    assert the_runs(devices) == [devices.get(run.id)]
+
+
+def test_a_run_thats_added_is_chosen_where_the_rest_isnt_saved_yet(client, devices, mash, kettle):
     other = devices.add("function", "bang_bang", name="Other", options={"measurement": kettle[0]})
+    wrong = adds_a_run(client, other, mash, **{"option.below": "2"})
+    text = said(wrong)
+    assert wrong.status_code == 400 and "so it could wait for ever" in text and '"Mash day" was added' in text
+    [run] = the_runs(devices)
+    assert "setpoint_run" not in devices.get(other.id).options or not devices.get(other.id).options["setpoint_run"]
+    # It's chosen on that page, so the next time it's saved there's no second one
     page = f"/functions/{other.id}"
-    wrong = client.post(page, data=form | {"option.below": "2", "run_it": button[1]})
-    assert wrong.status_code == 400 and "so it could wait for ever" in said(wrong)
-    assert len([one for one in devices.all() if one.module == "run_program"]) == 1
-    # The one that's there is used, and no second one added
-    again = client.post(page, data=form | {"run_it": button[1]})
-    assert again.status_code == 303 and devices.get(other.id).options["setpoint_run"] == {"device": run.id}
-    assert len([one for one in devices.all() if one.module == "run_program"]) == 1
+    form = fields(wrong.text, f'action="{page}"')
+    assert form["option.setpoint_run"] == run.id
+    assert client.post(page, data=form | {"option.below": "0.5"}).status_code == 303
+    assert the_runs(devices) == [devices.get(run.id)]
+
+
+def test_which_of_a_runs_programs_is_asked_where_it_has_several(client, devices, methods, mash, kettle):
+    options = {"program": {"method": mash.id}, "measurement": kettle[0]}
+    run = devices.add("function", "run_program", name="Mash day", options=options)
+    heater = devices.add("function", "bang_bang", name="Heater", options={"measurement": kettle[0]})
+    page = f"/functions/{heater.id}"
+    form = fields(client.get(page).text, f'action="{page}"') | {"option.setpoint_source": "program"}
+    form |= {"shown.setpoint_run": "1", "option.setpoint_run": run.id}
+
+    def shown():
+        return client.post(f"{page}/form", data=form, headers=HTMX).text
+
+    assert "Which of its programs" not in shown()
+    side = methods.copy(mash.id, "Side")
+    methods.copy(mash.id, "Nobody runs this")
+    devices.update(run.id, options=options | {"in_step": [{"program": {"method": side.id}}]})
+    text = shown()
+    asked = text[text.index('name="option.setpoint_program"') :].split("</select>")[0]
+    assert re.findall(r'<option value="([^"]*)"', asked) == [mash.id, side.id]
 
 
 def test_a_runs_page_says_when_something_holds_another_measurement(client, devices, mash, kettle, write_module):
@@ -365,80 +398,20 @@ def test_a_runs_page_says_when_something_holds_another_measurement(client, devic
 HOT = {"name": "Hot water", "kind": "temperature"}
 
 
-def test_a_button_adds_the_run_for_another_value_of_a_program(client, devices, methods, kettle):
-    made = methods.add("program", "Brew", {"kind": "temperature", "others": [HOT, {"name": "Full", "on_off": True}]})
-    step = {
-        "name": "Heat",
-        "length": 0,
-        "value": None,
-        "others": {"hot_water": 75},
-        "counts": "near",
-        "by": "hot_water",
-    }
-    methods.set_rows(made.id, [step])
-    heater = devices.add("function", "bang_bang", name="Tank heater", options={"measurement": kettle[1]})
-    page = f"/functions/{heater.id}"
-    form = fields(client.get(page).text, f'action="{page}"')
-    form |= {"option.setpoint_source": "method", "option.setpoint_method": made.id, "shown.setpoint_method": "1"}
-    form |= {"shown.setpoint_value": "1", "option.setpoint_value": "hot_water", "option.below": "0.5"}
-    refused = client.post(page, data=form)
-    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
-    assert refused.status_code == 400 and button, said(refused)
-    done = client.post(page, data=form | {"run_it": button[1]})
-    assert done.status_code == 303, said(done)
-    [run] = [one for one in devices.all() if one.module == "run_program"]
-    [listed] = run.options["others"]
-    assert (listed["value"], listed["measurement"], run.options.get("measurement")) == ("hot_water", kettle[1], None)
-    # Where it waits for something else besides, only the user knows what measures that
-    full = {"name": "Fill", "length": 0, "value": None, "others": {"full": True}, "counts": "near", "by": "full"}
-    devices.update(heater.id, options=heater.options)
-    devices.delete(run.id)
-    methods.set_rows(made.id, [step, full])
-    refused = client.post(page, data=form | {"run_it": button[1]})
-    assert refused.status_code == 400
-    assert 'steps that wait for "Full": add the measurement for that. Add the Function "Run a Program"' in said(refused)
-
-
-def set_up(client, device, made, **more):
-    """Save it with a program, and press the button that comes with the refusal."""
-    page = f"/functions/{device.id}"
-    form = fields(client.get(page).text, f'action="{page}"') | {f"option.{name}": value for name, value in more.items()}
-    form |= {f"shown.{name}": "1" for name in more}
-    refused = client.post(page, data=form)
-    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
-    assert refused.status_code == 400 and button, said(refused)
-    return client.post(page, data=form | {"run_it": button[1]})
-
-
-def by(made, value=""):
-    return {"setpoint_source": "method", "setpoint_method": made.id, "setpoint_value": value, "below": "0.5"}
-
-
-@pytest.mark.parametrize("waits", [False, True])
-def test_one_run_does_for_all_that_go_by_the_program(client, devices, methods, kettle, waits):
-    others = [HOT, {"name": "Pump", "on_off": True}]
-    made = methods.add("program", "Brew", {"kind": "temperature", "others": others})
-    step = {"name": "Boil", "length": 3600, "value": 98, "others": {"hot_water": 78, "pump": True}, "attended": True}
-    methods.set_rows(made.id, [step | ({"counts": "near", "by": "hot_water"} if waits else {})])
-    tank = devices.add("function", "bang_bang", name="Tank heater", options={"measurement": kettle[1]})
-    mash = devices.add("function", "bang_bang", name="Mash heater", options={"measurement": kettle[0]})
+def test_a_value_of_the_program_is_chosen_after_the_run_is_added(client, devices, methods):
+    made = methods.add("program", "Brew", {"kind": "temperature", "others": [HOT, {"name": "Pump", "on_off": True}]})
+    methods.set_rows(made.id, [{"name": "Boil", "length": 3600, "value": 98, "others": {"pump": True}}])
     pump = devices.add("function", "follow", name="Pump")
-    assert set_up(client, tank, made, **by(made, "hot_water")).status_code == 303
-    assert set_up(client, mash, made, **by(made)).status_code == 303
-    assert set_up(client, pump, made, method=made.id, value="pump").status_code == 303
-    [run] = [one for one in devices.all() if one.module == "run_program"]
-    assert devices.get(tank.id).options["setpoint_run"] == {"device": run.id}
-    assert devices.get(mash.id).options["setpoint_run"] == {"device": run.id}
-    assert devices.get(pump.id).options["run"] == {"device": run.id}
-    # Another tank has a run of its own, where it's waited for. Then the pump could go by either.
-    other = devices.add("function", "bang_bang", name="Other tank", options={"measurement": kettle[0]})
-    assert set_up(client, other, made, **by(made, "hot_water")).status_code == 303
-    runs = [one for one in devices.all() if one.module == "run_program"]
-    assert len(runs) == (2 if waits else 1)
-    if waits:
-        second = devices.add("function", "follow", name="Second pump")
-        refused = set_up(client, second, made, method=made.id, value="pump")
-        assert refused.status_code == 400 and "Several Functions run this program" in said(refused)
+    page = f"/functions/{pump.id}"
+    first = adds_a_run(client, pump, made, **{"option.source": "program"})
+    [run] = the_runs(devices)
+    # Its own value is a temperature, which doesn't switch a pump: that's said where the value is chosen
+    assert first.status_code == 400 and "Which value of the program" in said(first)
+    form = fields(first.text, f'action="{page}"') | {"option.value": "pump"}
+    done = client.post(page, data=form)
+    assert done.status_code == 303, said(done)
+    has = devices.get(pump.id).options
+    assert (has["run"], has["program"], has["value"]) == ({"device": run.id}, {"method": made.id}, "pump")
 
 
 def test_a_runs_page_says_when_another_value_is_held_by_another_measurement(

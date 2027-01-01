@@ -166,7 +166,7 @@ def test_more_time_is_only_for_a_set_time(play):
         with pytest.raises(ModuleError, match="It holds the setpoint all the time"):
             command()
     # And one that's left over from before a method was chosen isn't one
-    play.make("pid", setpoint_source="method", setpoint_method=PLAN, **an_hour())
+    play.make("pid", setpoint_source="schedule", setpoint_method=PLAN, **an_hour())
     with pytest.raises(ModuleError, match="It holds the setpoint all the time"):
         play.function.start_time_over()
 
@@ -211,7 +211,7 @@ def test_close_enough_is_more_than_where_it_does_nothing(play, module, distance,
     saved(time_near=3.5)
     # Without a set time it's of no matter
     saved(lasts="always")
-    saved(setpoint_source="method", setpoint_method=PLAN)
+    saved(setpoint_source="schedule", setpoint_method=PLAN)
     with pytest.raises(ModuleError, match="more than 0"):
         saved(time_near=0)
 
@@ -296,7 +296,7 @@ def test_one_output_that_does_both_by_hand(play):
 
 
 def test_by_hand_stops_without_a_measurement_and_a_setpoint(play):
-    play.make("pid", setpoint_source="method", setpoint_method=PLAN, types={"heater": "pwm"})
+    play.make("pid", setpoint_source="schedule", setpoint_method=PLAN, types={"heater": "pwm"})
     play.context.method_values["setpoint_method"] = MethodAnswer(what=Is.VALUE, value=24)
     play.function.by_hand(80)
     assert play.run(20) == [("set", "heater", None, 80, 35)]
@@ -534,7 +534,7 @@ def test_a_percentage_without_a_measurement(play):
 
 def test_a_schedule_that_says_nothing_isnt_an_error(play):
     methods = play.context.method_values
-    play.make("pid", setpoint_source="method", setpoint_method=PLAN)
+    play.make("pid", setpoint_source="schedule", setpoint_method=PLAN)
     for what, said in ((Is.NOTHING, "no setpoint for now"), (Is.FINISHED, ""), (Is.NOT_STARTED, "hasn't started")):
         methods["setpoint_method"] = MethodAnswer(what)
         assert play.run(20) == [("off", "heater")]
@@ -582,11 +582,15 @@ def test_the_gains_of_mycodo_8(play):
     assert "Kp 20, Ki 4, Kd 5, right for the output that raises it" in play.function.convert(1, 0.1, 0.5, 30, False)
 
 
-def test_a_method_isnt_chosen_under_a_run(play):
-    play.make("pid", setpoint_source="method", setpoint_method=PLAN, setpoint_run={"device": _id("tent")})
-    with pytest.raises(ModuleError, match="Goes by the run"):
-        play.function.choose_method(PLAN)
-    assert not play.context.saved_options
+def test_a_number_isnt_set_while_a_run_gives_the_setpoint(play):
+    play.make("pid", setpoint_source="program", setpoint_program=PLAN, setpoint_run={"device": _id("tent")})
+    play.context.method_values["setpoint_program"] = 24.0
+    with pytest.raises(ModuleError, match="set a value in the Run a Program Function"):
+        play.function.set_setpoint(25)
+    # A schedule takes its place
+    play.context.method_values["setpoint_method"] = 21.0
+    assert play.function.choose_method(SimpleNamespace(method="plan")) == "The setpoint follows it: 21 now"
+    assert play.context.saved_options[0]["setpoint_source"] == "schedule"
 
 
 def test_at_least_is_no_more_than_at_most(play):
@@ -806,22 +810,23 @@ def gives(value=66.0, what=Is.VALUE, step="Mash", cut=False, off=(), **others):
     return MethodAnswer(what, value if what is Is.VALUE else None, others=others, off=off, stands=stands)
 
 
-BY_PLAN = {"setpoint_source": "method", "setpoint_method": PLAN}
+TENT = {"device": _id("tent")}
+BY_PLAN = {"setpoint_source": "program", "setpoint_program": PLAN, "setpoint_run": TENT}
 
 
 def test_a_setpoint_is_one_of_the_programs_values(play):
     play.make("on_off", **BY_PLAN, setpoint_value="hot", setpoint_offset=5, below=1, above=1, direction="raise")
     plan = play.context.method_values
-    plan["setpoint_method"] = gives(hot=78.0)
+    plan["setpoint_program"] = gives(hot=78.0)
     assert play.goes(70) is True and "setpoint 78" in play.shown
     # The offset is for the program's own
     assert play.stored()[regulating.SETPOINT] == 78.0
-    plan["setpoint_method"] = gives(hot=None)
+    plan["setpoint_program"] = gives(hot=None)
     assert play.goes(70) is False and play.shown == 'Off: "Mash" has no setpoint for now'
-    plan["setpoint_method"] = gives(what=Is.NOTHING, cut=True, hot=None)
+    plan["setpoint_program"] = gives(what=Is.NOTHING, cut=True, hot=None)
     play.run(70)
     assert play.shown == 'Off: Mash, stands since Mycodo was off, waits for "Resume"'
-    plan["setpoint_method"] = gives()
+    plan["setpoint_program"] = gives()
     play.run(70)
     assert "no value 'hot'" in play.problem
 
@@ -829,21 +834,21 @@ def test_a_setpoint_is_one_of_the_programs_values(play):
 def test_where_a_step_has_none_its_the_programs_own(play):
     play.make("on_off", **BY_PLAN, setpoint_value="hot", setpoint_or_own=True, setpoint_offset=5, below=1, above=1)
     plan = play.context.method_values
-    plan["setpoint_method"] = gives(hot=78.0)
+    plan["setpoint_program"] = gives(hot=78.0)
     play.run(70)
     assert play.stored()[regulating.SETPOINT] == 78.0
-    plan["setpoint_method"] = gives(hot=None)
+    plan["setpoint_program"] = gives(hot=None)
     play.run(70)
     assert play.stored()[regulating.SETPOINT] == 71.0
     # The program stands: neither
-    plan["setpoint_method"] = gives(what=Is.NOTHING, cut=True, hot=None)
+    plan["setpoint_program"] = gives(what=Is.NOTHING, cut=True, hot=None)
     assert play.goes(20) is False
 
 
 def test_a_step_says_how_much_the_output_gives(play):
     play.make("pid", **BY_PLAN, power_value="power", kp=10, ki=1, types={"heater": "pwm"}, direction="raise")
     plan = play.context.method_values
-    plan["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    plan["setpoint_program"] = gives(98.0, step="Boil", power=75.0)
     play.run(97)
     assert play.shown == "97, setpoint 98, raising at 75 %, as the program says"
     assert play.context.details["power"] == 75.0 and play.context.details["mode"] == "auto"
@@ -863,7 +868,7 @@ def test_a_step_says_how_much_the_output_gives(play):
     play.run(97)
     assert play.function.gave == {"raise": 75.0}
     # A step without: it's held at the setpoint, and nothing is left of the boil
-    plan["setpoint_method"] = gives(20.0, step="Chill", power=None)
+    plan["setpoint_program"] = gives(20.0, step="Chill", power=None)
     play.run(97)
     assert play.function.gave == {"raise": 0.0} and "power" not in play.context.details
 
@@ -873,10 +878,10 @@ def test_a_power_thats_off_for_now_isnt_a_setpoint_to_hold(play, module):
     more = {"kp": 10, "ki": 1} if module == "pid" else {"below": 1, "above": 1}
     play.make(module, **BY_PLAN, power_value="power", types={"heater": "pwm"}, direction="raise", **more)
     plan = play.context.method_values
-    plan["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    plan["setpoint_program"] = gives(98.0, step="Boil", power=75.0)
     assert play.goes(80) is True
     # Frozen, where somebody should be there: with the setpoint held it would heat with all it has
-    plan["setpoint_method"] = gives(98.0, step="Boil", power=None, off=("power",))
+    plan["setpoint_program"] = gives(98.0, step="Boil", power=None, off=("power",))
     assert play.goes(80) is False
     assert play.shown == "Off: it's frozen in a step where somebody should be there" and not play.problem
     with pytest.raises(ModuleError, match="Its outputs are off: it's frozen"):
@@ -885,14 +890,14 @@ def test_a_power_thats_off_for_now_isnt_a_setpoint_to_hold(play, module):
     with pytest.raises(ModuleError, match="Its outputs are off: it's frozen"):
         play.function.hold()
     # A step that has no power is held, frozen or not
-    plan["setpoint_method"] = gives(98.0, step="Heat", power=None, off=("pump",))
+    plan["setpoint_program"] = gives(98.0, step="Heat", power=None, off=("pump",))
     assert play.goes(80) is True
 
 
 def test_a_power_that_the_output_cant_give_is_off_and_said(play):
     # Refused as it's saved: it's only so when the output is another one since
     play.make("on_off", **BY_PLAN, power_value="power", below=1, above=1, direction="raise")
-    play.context.method_values["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    play.context.method_values["setpoint_program"] = gives(98.0, step="Boil", power=75.0)
     assert play.goes(80) is False
     assert play.problem.startswith("The program says 75 %. This output is only on or off here")
 
@@ -900,23 +905,23 @@ def test_a_power_that_the_output_cant_give_is_off_and_said(play):
 def test_power_without_a_setpoint(play):
     play.make("on_off", **BY_PLAN, power_value="heater", below=1, above=1, direction="raise")
     plan = play.context.method_values
-    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=True)
+    plan["setpoint_program"] = gives(what=Is.NOTHING, heater=True)
     assert play.goes(97) is True and play.shown == "97, raising, as the program says"
     assert regulating.SETPOINT not in play.stored()
     assert play.function.hold() and play.run(97) and play.function.gave == {"raise": 100.0}
     play.function.resume()
-    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=False)
+    plan["setpoint_program"] = gives(what=Is.NOTHING, heater=False)
     assert play.goes(97) is False
-    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=None)
+    plan["setpoint_program"] = gives(what=Is.NOTHING, heater=None)
     assert play.goes(97) is False and play.shown.startswith("Off")
 
 
 def test_it_follows_another_value_of_the_program(play):
-    play.make("follow", period=60, method=PLAN, value="pump", output=FAN)
+    play.make("follow", period=60, source="program", program=PLAN, run=TENT, value="pump", output=FAN)
     plan = play.context.method_values
-    plan["method"] = gives(pump=True)
+    plan["program"] = gives(pump=True)
     assert play.goes() is True
-    plan["method"] = gives(pump=None)
+    plan["program"] = gives(pump=None)
     assert play.goes() is False and play.shown == 'Off, "Mash" has nothing for now'
-    plan["method"] = gives(pump=None, off=("pump",))
+    plan["program"] = gives(pump=None, off=("pump",))
     assert play.goes() is False and play.shown == "Off, it's frozen in a step where somebody should be there"

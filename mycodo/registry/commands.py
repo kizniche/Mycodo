@@ -11,11 +11,13 @@ START_OVER = "start_over"
 
 
 def _with_a_method(options: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """The options for a method, and the lists that have one in their items."""
+    """The options for a method, and the lists that have one in their items. Not for a program that goes by a run:
+    that's begun there."""
     return [
         option
         for option in options
-        if option["type"] == "method" or (option["type"] == "group_list" and _with_a_method(option["options"]))
+        if (option["type"] == "method" and not option.get("by") and not option.get("in_step"))
+        or (option["type"] == "group_list" and _with_a_method(option["options"]))
     ]
 
 

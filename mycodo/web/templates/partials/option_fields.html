@@ -25,7 +25,7 @@
   {% elif f.type in ("channel", "device", "measurement", "method") or (f.type == "text" and (d.get("command_of") or d.get("value_of"))) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
-        <option value="">{% if d.get("value_of") %}{{ _("Choose a value") if f.required else _("None") if d.get("values_in") else _("The program's own value") }}{% else %}{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement"), "method": {"program": _("Choose a program"), "schedule": _("Choose a schedule")}.get((d.get("kinds") or [""])|join(" "), _("Choose a method"))}.get(f.type, _("Choose a command")) }}{% endif %}</option>
+        {% if not d.get("by") %}<option value="">{% if d.get("value_of") %}{{ _("Choose a value") if f.required else _("None") if d.get("values_in") else _("The program's own value") }}{% else %}{{ {"channel": _("Choose an output"), "device": _("Choose a Function") if d.get("kinds") == ["function"] else _("Choose a device"), "measurement": _("Choose a measurement"), "method": {"program": _("Choose a program"), "schedule": _("Choose a schedule")}.get((d.get("kinds") or [""])|join(" "), _("Choose a method"))}.get(f.type, _("Choose a command")) }}{% endif %}</option>{% endif %}
         {% for group in f.choices|map(attribute="group")|unique %}
         {% if group %}<optgroup label="{{ _(group) }}">{% endif %}
         {% for choice in f.choices if choice.group == group %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
@@ -186,7 +186,20 @@
   {% if f.retype %}<span class="help needed">{{ _("Type it again: what's typed here isn't sent back to the page.") }}</span>{% endif %}
   {% if f.help and f.editable %}<span class="help">{{ f.help }}</span>{% endif %}
   {% if f.error %}<span class="error" role="alert">{{ f.error }}</span>{% endif %}
-  {% if f.needs_run and may_edit %}<div><button type="submit" class="primary" name="run_it" value="{{ f.id }}">{{ _("Set that up, and save") }}</button></div>{% endif %}
+  {% if f.runs is not none and may_edit %}
+  <details class="guide"{% if not f.choices or f.error %} open{% endif %}>
+    <summary>{{ _("Add a new one") }}</summary>
+    {% if f.runs %}
+    <label>{{ _("Program") }}
+      <select name="new_run.{{ f.id }}"><option value="">{{ _("Choose a program") }}</option>{% for one in f.runs %}<option value="{{ one.value }}">{{ one.label }}</option>{% endfor %}</select>
+    </label>
+    <div><button type="submit" class="primary" name="run_it" value="{{ f.id }}">{{ _("Add Run a Program, and save") }}</button></div>
+    <span class="help">{{ _("It's added with this program and with the measurement that's chosen here, and isn't active yet.") }}</span>
+    {% else %}
+    <span class="help">{{ _("There's no program yet.") }} <a href="/methods/add?type=program">{{ _("Make one first") }}</a></span>
+    {% endif %}
+  </details>
+  {% endif %}
 </div>
 {% endmacro %}
 {% set ns = namespace(section="") %}

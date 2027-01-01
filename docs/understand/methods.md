@@ -109,9 +109,9 @@ After its longest time, a step like that can only stop, and not go on to the nex
 
 ### Setting it up
 
-A program can't measure anything, so something has to tell it what the temperature is. That's [Run a Program](../reference/functions/run_program.md), which has the setting **Measurement**. The PID or Bang-Bang Control that heats the kettle follows it under **Goes by the run**.
+A program can't measure anything, so something has to tell it what the temperature is. That's [Run a Program](../reference/functions/run_program.md), which has the setting **Measurement**. The PID or Bang-Bang Control that heats the kettle then goes by it: **Setpoint from** is "A program", and the Function is selected under **Run by**.
 
-You don't have to do this by hand. Select the program in the PID and save it: the PID will say that the program has steps that wait for a measurement, and offers the button **Set that up, and save**. It adds the Function with the same measurement and selects it. Activate both of them to begin.
+If you don't have that Function yet, add it right there. Open **Add a new one** under **Run by**, select the program and press **Add Run a Program, and save**. It's added with the measurement of the PID and selected in it. Activate both of them to begin. Until then, the PID keeps its output off and says which Function it waits for.
 
 What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change. The same goes for a step that waits for "66 °C or more" and a PID with a **Band**: the PID is content as soon as it's inside the band, so it might never get there.
 
@@ -167,8 +167,6 @@ Above the buttons, the page of the Function and the [Program widget](dashboards.
 
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
 
-A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under **Goes by the run**.
-
 ## Several values in one program
 
 A step often has more to it than one temperature. While the mash is held at 66 °C, the water for rinsing has to be at 76 °C in another vessel, and a pump has to be running. All of that belongs to the same step, so it can be in the same program.
@@ -187,7 +185,7 @@ Here the mash is the program's own value, the one under **What its values are**,
 This isn't only for beer. A greenhouse can have the temperature, the light, and the irrigation of each phase in a single program, and a kiln its vent.
 
 - __What a step waits for__ can be any of these values. Select it beside **Its time counts while the measurement is there**. A value that's on and off can be waited for too, such as a level switch or a door contact.
-- __What follows the program__ selects one of its values. In a PID, a Bang-Bang Control, and a Follow, that's **Which value of the program**. So there's one PID for the mash, one for the hot water, and a Follow for the pump, and all of them have the same run under **Goes by the run**.
+- __What follows the program__ selects one of its values. In a PID, a Bang-Bang Control, and a Follow, that's **Which value of the program**. So there's one PID for the mash, one for the hot water, and a Follow for the pump, and all of them have the same Function under **Run by**.
 - __A power instead of a temperature__ is what **Power from the program** in a PID is for. In a step that has a value for it, the output gets that much, and the PID doesn't calculate anything. In all other steps it holds its setpoint. So a single PID heats the kettle to the boil and then keeps it boiling at 75 %. The output has to be able to give that much: a Bang-Bang Control can only turn a relay on and off, so 75 % is refused there, while a PID turns it on for three quarters of the time.
 - __What measures them__ is selected in [Run a Program](../reference/functions/run_program.md), under **Measurements for more values**. Only those that a step waits for need one.
 
@@ -225,7 +223,7 @@ If something is wrong with the whole thing, press **Stop** in Run a Program. If 
 
 A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under **Starts on** is.
 
-The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for more values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.
+The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for more values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning.
 
 ## What happened in a run
 
@@ -243,7 +241,13 @@ A run is over when the program has finished, when you begin another one, or when
 
 Values that change in a line or follow a schedule of their own need a program each. In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.
 
-[Run a Program](../reference/functions/run_program.md) solves this. It runs one program, keeps count of the days, and has commands to freeze the count or move it to a different day. In a PID or a Follow Function you then select it under **Goes by the run**, and the program of that Function will always be at the same step and day as the run. The programs need to have the same steps, but each has values of its own.
+[Run a Program](../reference/functions/run_program.md) solves this. It runs one program, keeps count of the days, and has commands to freeze the count or move it to a different day. Add the others to it under **Programs in step with it**. They're always at the same step and day, and each has values of its own.
+
+Say the program for the temperature is the one it runs, and the one for the humidity is in step with it. Both PIDs then have the same Function under **Run by**, and the one for the humidity has the humidity under **Which of its programs**. Press **Freeze** once, and both wait.
+
+The programs should have the same steps. If a program has another number of steps than the one that runs, or steps of another length, it goes by the time since the beginning instead of the step.
+
+**Another program** changes the one that runs. Those in step with it stay.
 
 ## Combining methods
 
@@ -255,4 +259,4 @@ One method can shift or scale another. Say your day and night schedule is meant 
 - __Changes take effect immediately__ in everything that uses the method. A program that's running stays in its current step.
 - __A program with steps that wait for the measurement__ is drawn as if the measurement were there at once, since nobody knows how long the heating will take. No other method can shift or scale it.
 - __Times of day__ are those of the computer's clock, including daylight saving time.
-- __A program that's followed by a PID directly__, without a run, begins when the PID is activated. **Start over** begins it again.
+- __A program only runs in Run a Program.__ A PID, a Bang-Bang Control, or a Follow goes by that Function, and a program that isn't selected in one does nothing.

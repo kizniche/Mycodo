@@ -66,6 +66,28 @@ def plain(methods, name="Plain"):
     return methods.set_rows(made.id, [{key: value for key, value in STEPS[0].items() if key != "counts"}])
 
 
+ALONE = """
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function", "id": "alone", "name": "Alone",
+    "options": [{"id": "plan", "type": "method", "kinds": ["program"], "label": "Program"}],
+}
+
+
+class Alone(Function):
+    def run(self):
+        pass
+"""
+
+
+@pytest.fixture
+def alone(registry, write_module):
+    """A module that follows a program with no run, and can't be told of a measurement or of \"Resume\"."""
+    registry.add_file(write_module(ALONE, "alone.py"), "builtin")
+    return "alone"
+
+
 OUTPUTS = """
 from mycodo.module import Output
 
@@ -86,10 +108,10 @@ class Outputs(Output):
 """
 
 
-def heats(method, kettle, run=None, **options):
-    """Options of a Bang-Bang Control that holds what a method says."""
-    given = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": method.id}}
-    return given | ({"setpoint_run": {"device": run.id}} if run is not None else {}) | {"below": 0.5} | options
+def heats(kettle, run, **options):
+    """Options of a Bang-Bang Control that holds what the program of a run says."""
+    given = {"measurement": kettle[0], "setpoint_source": "program", "setpoint_run": {"device": run.id}}
+    return given | {"below": 0.5} | options
 
 
 def wrong(devices, module, options):
@@ -98,38 +120,41 @@ def wrong(devices, module, options):
     return refused.value.errors
 
 
-def test_only_a_run_that_measures_runs_one(devices, methods, mash, kettle):
-    said = wrong(devices, "bang_bang", heats(mash, kettle))
-    assert said == {"setpoint_method": f"{waiting.NOBODY_MEASURES} {waiting.RUN_IT}"}
+def test_only_a_run_that_measures_runs_one(devices, methods, mash, kettle, alone):
+    assert wrong(devices, alone, {"plan": {"method": mash.id}}) == {"plan": waiting.NOBODY_MEASURES}
     assert wrong(devices, "run_program", {"program": {"method": mash.id}}) == {"measurement": waiting.CHOOSE_IT}
     said = wrong(devices, "run_program", {"program": {"method": mash.id}, "measurement": kettle[1]})
     assert said == {"measurement": "This is of the kind Humidity, and the program's values are of the kind Temperature"}
     run = devices.add("function", "run_program", options={"program": {"method": mash.id}, "measurement": kettle[0]})
-    devices.add("function", "bang_bang", options=heats(mash, kettle, run))
+    heater = devices.add("function", "bang_bang", options=heats(kettle, run))
+    # Which program it is comes from the run, and it can't be another
+    assert heater.options["setpoint_program"] == {"method": mash.id}
+    given = heats(kettle, run, setpoint_program={"method": plain(methods, "Another").id})
+    assert devices.update(heater.id, options=given).options["setpoint_program"] == {"method": mash.id}
     # One that doesn't wait needs none of it
     devices.add("function", "run_program", options={"program": {"method": plain(methods).id}})
 
 
 def test_a_program_that_gets_such_a_step_is_refused_while_its_used_so(devices, methods, kettle):
     made = plain(methods)
-    heater = devices.add("function", "bang_bang", name="Heater", options=heats(made, kettle))
-    with pytest.raises(InvalidMethod, match="Heater: This program has steps that wait for a measurement"):
+    run = devices.add("function", "run_program", name="Tent", options={"program": {"method": made.id}})
+    with pytest.raises(InvalidMethod, match="Tent: The program has steps that wait for a measurement"):
         methods.set_rows(made.id, STEPS)
-    devices.delete(heater.id)
+    devices.delete(run.id)
     methods.set_rows(made.id, STEPS)
 
 
 def test_a_controller_has_to_hold_it_closer_than_the_step_allows(devices, methods, mash, kettle):
     run = devices.add("function", "run_program", options={"program": {"method": mash.id}, "measurement": kettle[0]})
     # As far as is close enough is too far: it can stay there for ever
-    [(field, said)] = wrong(devices, "bang_bang", heats(mash, kettle, run, below=1.0)).items()
+    [(field, said)] = wrong(devices, "bang_bang", heats(kettle, run, below=1.0)).items()
     assert field == "below" and "is 1 °C, and step 1 of the program only counts within 1 °C" in said
     # In the unit the measurement is shown in
     measured = kettle[0]["measurement"]
     devices.update_measurement(measured, display_unit="fahrenheit")
-    [said] = wrong(devices, "bang_bang", heats(mash, kettle, run, below=1.0)).values()
+    [said] = wrong(devices, "bang_bang", heats(kettle, run, below=1.0)).values()
     assert "is 1.8 °F, and step 1 of the program only counts within 1.8 °F" in said
-    heater = devices.add("function", "bang_bang", name="Heater", options=heats(mash, kettle, run, below=0.9))
+    heater = devices.add("function", "bang_bang", name="Heater", options=heats(kettle, run, below=0.9))
     with pytest.raises(InvalidMethod, match='Heater: "Hysteresis below" is'):
         methods.change(mash.id, settings={"near": 0.5})
     with pytest.raises(InvalidMethod, match="Heater: "):
@@ -141,16 +166,24 @@ def test_a_controller_has_to_hold_it_closer_than_the_step_allows(devices, method
     with pytest.raises(InvalidOptions, match="Heater goes by this run, and can't go by that program. \"Hysteresis"):
         devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
     assert devices.get(run.id).options["program"] == {"method": mash.id}
-    devices.update(heater.id, options=heats(mash, kettle, run, below=0.4))
-    devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
-    assert devices.get(heater.id).options["setpoint_method"] == {"method": other.id}
-    # It holds another program of its own: how close that comes is no matter of the run's steps
-    devices.update(heater.id, options=heats(mash, kettle, run, below=3.0))
+    devices.update(heater.id, options=heats(kettle, run, below=0.4))
+    beside = {"in_step": [{"program": {"method": mash.id}}]}
+    options = {"program": {"method": other.id}, "measurement": kettle[0]}
+    devices.update(run.id, options=options | beside)
+    assert devices.get(heater.id).options["setpoint_program"] == {"method": other.id}
+    # It holds one that's in step with the run's own: how close that comes is no matter of the run's steps
+    given = heats(kettle, run, below=3.0, setpoint_program={"method": mash.id})
+    assert devices.update(heater.id, options=given).options["setpoint_program"] == {"method": mash.id}
+    # That one stays as long as something goes by it
+    with pytest.raises(InvalidOptions, match="Heater goes by one of the programs that were in step"):
+        devices.update(run.id, options=options)
+    devices.delete(heater.id)
+    devices.update(run.id, options=options)
 
 
 def test_a_pids_band(devices, mash, kettle):
     run = devices.add("function", "run_program", options={"program": {"method": mash.id}, "measurement": kettle[0]})
-    options = {key: value for key, value in heats(mash, kettle, run).items() if key != "below"}
+    options = {key: value for key, value in heats(kettle, run).items() if key != "below"}
     assert set(wrong(devices, "pid", options | {"band": 2.0})) == {"band"}
     devices.add("function", "pid", options=options | {"band": 0.5})
 
@@ -303,15 +336,14 @@ def test_each_value_that_steps_wait_for_is_measured(devices, methods, kettle):
     said = wrong(devices, "run_program", ran | {"others": [full, hot, hot | {"value": "gone"}]})
     assert said == {"others.2.value": waiting.NO_SUCH_VALUE}
     run = devices.add("function", "run_program", options=ran | {"others": [full, hot]})
-    # What goes by the run holds the hot water, and nothing by itself could
-    options = heats(made, kettle, run, setpoint_value="hot_water")
+    # What goes by the run holds the hot water
+    options = heats(kettle, run, setpoint_value="hot_water")
     devices.add("function", "bang_bang", options=options)
-    assert "setpoint_method" in wrong(devices, "bang_bang", heats(made, kettle, setpoint_value="hot_water"))
     # As close as it's waited for
     [said] = wrong(devices, "bang_bang", options | {"below": 1.0}).values()
     assert "step 2 of the program only counts within 1 °C" in said
     # At or above can be reached from any distance, and the program's own isn't what's waited for
-    devices.add("function", "bang_bang", options=heats(made, kettle, run, below=3.0))
+    devices.add("function", "bang_bang", options=heats(kettle, run, below=3.0))
 
 
 def program_of(methods, *steps, name="Boil"):
@@ -325,13 +357,13 @@ def test_a_step_that_waits_for_its_value_or_more_isnt_held_short_of_it(devices, 
     above, below = heat | {"side": "above"}, heat | {"side": "below"}
     made = program_of(methods, above)
     run = devices.add("function", "run_program", options={"program": {"method": made.id}, "measurement": kettle[0]})
-    pid = {key: value for key, value in heats(made, kettle, run).items() if key != "below"}
+    pid = {key: value for key, value in heats(kettle, run).items() if key != "below"}
     [(field, said)] = wrong(devices, "pid", pid | {"band": 0.1}).items()
     assert field == "band" and "until it's at its value or more" in said and "Set it to 0" in said
     heater = devices.add("function", "pid", name="Heater", options=pid)
     # One that heats until it's above its setpoint gets there. One output that does both stops between the two.
-    past = devices.add("function", "bang_bang", options=heats(made, kettle, run, below=3.0, above=3.0))
-    one = heats(made, kettle, run, below=3.0, above=3.0) | {"direction": "one"}
+    past = devices.add("function", "bang_bang", options=heats(kettle, run, below=3.0, above=3.0))
+    one = heats(kettle, run, below=3.0, above=3.0) | {"direction": "one"}
     assert set(wrong(devices, "bang_bang", one)) == {"below"}
     short = devices.add("function", "bang_bang", options=one | {"below": 0.0})
     devices.delete(short.id)
@@ -350,7 +382,7 @@ def test_where_the_program_gives_the_power_no_distance_is_too_much(devices, meth
     boil = {"name": "Boil", "value": 98, "length": 3600, "counts": "near", "others": {"power": 75}}
     made = program_of(methods, boil)
     run = devices.add("function", "run_program", options={"program": {"method": made.id}, "measurement": kettle[0]})
-    options = {key: value for key, value in heats(made, kettle, run).items() if key != "below"} | {"band": 5.0}
+    options = {key: value for key, value in heats(kettle, run).items() if key != "below"} | {"band": 5.0}
     assert set(wrong(devices, "pid", options)) == {"band"}
     devices.add("function", "pid", options=options | {"power_value": "power"})
 
@@ -362,7 +394,8 @@ def test_a_power_that_the_output_cant_give_is_refused(devices, methods, kettle, 
     outputs = devices.add("output", "outputs", name="Outputs").channels
     relay, dimmer = ({"channel": one.id} for one in outputs)
     made = program_of(methods, {"name": "Boil", "value": 98, "length": 3600, "others": {value: 75}})
-    base = heats(made, kettle) | {"power_value": value}
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}})
+    base = heats(kettle, run) | {"power_value": value}
     for percent, said in ((150, "the most is 100 %"), (-20, "there's none here")):
         # Also before an output is chosen
         methods.set_rows(made.id, [{"name": "Boil", "value": 98, "length": 3600, "others": {value: percent}}])
@@ -400,13 +433,12 @@ def test_a_value_that_somebody_can_say_is_there_neednt_be_measured(devices, meth
 
 
 @pytest.mark.parametrize("more", [{"attended": True}, {"longest": 7200}])
-def test_a_program_that_can_stop_is_a_runs(devices, methods, kettle, more):
+def test_a_program_that_can_stop_is_a_runs(devices, methods, kettle, more, alone):
     made = methods.add("program", "Boil", {"kind": "temperature"})
     methods.set_rows(made.id, [{"name": "Boil", "length": 3600, "value": 98} | more])
-    said = wrong(devices, "bang_bang", heats(made, kettle))
-    assert said == {"setpoint_method": f"{waiting.NOBODY_GOES_ON} {waiting.RUN_IT}"}
+    assert wrong(devices, alone, {"plan": {"method": made.id}}) == {"plan": waiting.NOBODY_GOES_ON}
     run = devices.add("function", "run_program", options={"program": {"method": made.id}})
-    devices.add("function", "bang_bang", options=heats(made, kettle, run))
+    devices.add("function", "bang_bang", options=heats(kettle, run))
 
 
 def test_what_a_device_goes_by_stays(devices, methods, kettle):
@@ -432,10 +464,9 @@ def test_what_a_device_goes_by_stays(devices, methods, kettle):
 
 def test_a_value_that_needs_a_unit_has_one(devices, methods, kettle):
     made = brew(methods, {"name": "Mash", "value": 66, "length": 60, "others": {"hot_water": 78}})
-    given = heats(made, kettle)
-    assert (
-        "gives on and off" in wrong(devices, "bang_bang", given | {"setpoint_value": "kettle_full"})["setpoint_method"]
-    )
+    given = heats(kettle, devices.add("function", "run_program", options={"program": {"method": made.id}}))
+    said = wrong(devices, "bang_bang", given | {"setpoint_value": "kettle_full"})
+    assert "gives on and off" in said["setpoint_program"]
     said = wrong(devices, "bang_bang", given | {"power_value": "hot_water"})
     assert list(said) == ["power_value"]
     devices.add("function", "bang_bang", options=given | {"power_value": "kettle_full"})
@@ -530,15 +561,15 @@ def test_all_that_goes_by_a_run_goes_along_with_another_program(database, regist
         registry.add_file(write_module(ITS.replace("NUMBER", number), f"its_{number}.py"), "builtin")
         # As one that isn't Mycodo's own
         object.__setattr__(registry.find("function", f"its_{number}"), "cls", None)
-        options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
-        readers.append(devices.add("function", f"its_{number}", options=options | {"setpoint_run": {"device": run.id}}))
+        options = {"measurement": kettle[0], "setpoint_source": "program", "setpoint_run": {"device": run.id}}
+        readers.append(devices.add("function", f"its_{number}", options=options))
     for change, to in ((devices.update, second), (devices.change_options, first)):
         looked.clear()
         if change == devices.update:
             change(run.id, options={"program": {"method": to.id}})
         else:
             change(run.id, {"program": {"method": to.id}})
-        assert [devices.get(one.id).options["setpoint_method"] for one in readers] == [{"method": to.id}] * 3
+        assert [devices.get(one.id).options["setpoint_program"] for one in readers] == [{"method": to.id}] * 3
         assert sorted(looked) == ["Its 1", "Its 2", "Its 3"]
 
 
@@ -554,13 +585,12 @@ def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, metho
     second = methods.change(second.id, settings={"others": others})
     assert second.settings["others"][0]["id"] == "hlt"
     run = devices.add("function", "run_program", options={"program": {"method": first.id}})
-    options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
-    options |= {"setpoint_run": {"device": run.id}, "setpoint_value": "hot_water", "below": 0.5}
+    options = heats(kettle, run, setpoint_value="hot_water")
     control = devices.add("function", "bang_bang", options=options)
     for to, value in ((second, "hlt"), (first, "hot_water")):
         devices.update(run.id, options={"program": {"method": to.id}})
         has = devices.get(control.id).options
-        assert (has["setpoint_method"], has["setpoint_value"]) == ({"method": to.id}, value)
+        assert (has["setpoint_program"], has["setpoint_value"]) == ({"method": to.id}, value)
 
 
 def test_whats_measured_for_a_value_that_another_program_lacks_stays(devices, methods, kettle):

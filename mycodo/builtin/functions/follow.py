@@ -22,13 +22,12 @@ from mycodo.control.driving import (
 from mycodo.methods.types import FROZEN
 from mycodo.methods.words import says, says_after
 from mycodo.module import Function, FunctionModule, Is, ModuleError
-from mycodo.module.program import RUN_MODULE
-from mycodo.module.tracking import MAX_AGE
+from mycodo.module.tracking import MAX_AGE, MEASUREMENT, PROGRAM, SCHEDULE, of_a_run
 
-METHOD, MEASUREMENT = "method", "measurement"
 AS_IT_IS, POINTS = "as_it_is", "points"
 OUTPUT, OTHERWISE = "Output", "Without a value"
-_BY_METHOD = {"option": "source", "equals": METHOD}
+_BY_SCHEDULE: Any = {"option": "source", "equals": SCHEDULE}
+_BY_PROGRAM: Any = {"option": "source", "equals": PROGRAM}
 _BY_MEASUREMENT = {"option": "source", "equals": MEASUREMENT}
 _BY_POINTS = {"option": "scale", "equals": POINTS}
 _AT: Any = {"type": "measurement_value", "of": "measurement", "required": True, "live": True, "show_if": _BY_POINTS}
@@ -41,6 +40,8 @@ _GIVES: Any = {
     "live": True,
     "show_if": _BY_POINTS,
 }
+
+_OF_A_RUN: Any = [one | {"live": True} for one in of_a_run("run", "program", _BY_PROGRAM, {"values_in": "percent"})]
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -80,42 +81,32 @@ MODULE: FunctionModule = {
             "type": "select",
             "label": "It follows",
             "choices": [
-                {"value": METHOD, "label": "A method: a schedule or a program"},
+                {"value": SCHEDULE, "label": "A schedule"},
+                {"value": PROGRAM, "label": "A program"},
                 {"value": MEASUREMENT, "label": "A measurement"},
             ],
-            "default": METHOD,
+            "default": SCHEDULE,
             "live": True,
         },
         {
             "id": "method",
             "type": "method",
-            "label": "Method",
+            "kinds": ["schedule"],
+            "label": "Schedule",
             "values_in": "percent",
-            "by": "run",
             "required": True,
             "live": True,
-            "show_if": _BY_METHOD,
+            "show_if": _BY_SCHEDULE,
             "help": "One that gives on and off, or a percentage.",
         },
-        {
-            "id": "run",
-            "type": "device",
-            "kinds": ["function"],
-            "modules": [RUN_MODULE],
-            "reads": True,
-            "label": "Goes by the run",
-            "live": True,
-            "show_if": _BY_METHOD,
-            "help": "A Function that runs a program, such as the phases of a grow. The method is then where that is: "
-            "frozen with it, and moved with it. Without one it begins when this is activated.",
-        },
+        *_OF_A_RUN,
         {
             "id": "value",
             "type": "text",
-            "value_of": "method",
+            "value_of": "program",
             "label": "Which value of the program",
             "live": True,
-            "show_if": _BY_METHOD,
+            "show_if": _BY_PROGRAM,
             "help": "For a program with more values than one, such as a pump beside a temperature: one that gives on "
             "and off, or a percentage. The output is off in a step that has none for it.",
         },
@@ -125,7 +116,7 @@ MODULE: FunctionModule = {
             "label": "Wait until the clock is right",
             "default": True,
             "live": True,
-            "show_if": _BY_METHOD,
+            "show_if": _BY_SCHEDULE,
             "help": "A computer without a clock of its own doesn't know the time until it has it from the network.",
         },
         {
@@ -228,7 +219,7 @@ class Follow(Driving, Function):
             self.show("Paused")
             self.stand_aside("Paused")
             return
-        percent, said, missing = self._by_method() if self.options.source == METHOD else self._by_measurement()
+        percent, said, missing = self._by_measurement() if self.options.source == MEASUREMENT else self._by_method()
         if missing:
             self._go_without(missing, now)
             return
@@ -247,7 +238,9 @@ class Follow(Driving, Function):
 
     def _by_method(self) -> tuple[float | None, str, str]:
         """How much the method gives, what it says of itself, and what's missing. No amount: it gives nothing."""
-        answer = self.method("method").other(self.options.value or "")
+        by_program = self.options.source == PROGRAM
+        answer = self.method("program" if by_program else "method")
+        answer = answer.other((self.options.value or "") if by_program else "")
         if answer.what is Is.NO_VALUE:
             return None, "", answer.why
         if answer.what is Is.NOTHING and answer.why == FROZEN:

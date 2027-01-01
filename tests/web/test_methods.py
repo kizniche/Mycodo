@@ -917,8 +917,9 @@ def test_which_value_of_a_program_is_chosen_on_a_devices_page(client, methods): 
     csrf = token(client.get(page))
 
     def shown(method, **more):
-        typed = {"shown.setpoint_source": "1", "option.setpoint_source": "method", "shown.setpoint_method": "1"}
-        typed |= {"option.setpoint_method": method.id, "csrf": csrf} | more
+        run = client.devices.add("function", "run_program", options={"program": {"method": method.id}})
+        typed = {"shown.setpoint_source": "1", "option.setpoint_source": "program", "shown.setpoint_run": "1"}
+        typed |= {"option.setpoint_run": run.id, "csrf": csrf} | more
         return client.post(f"{page}/form", data=typed, headers=HTMX).text
 
     text = shown(mash)

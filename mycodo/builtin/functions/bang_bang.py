@@ -79,7 +79,7 @@ DISTANCE: Any = {
     "type": "measurement_value",
     "of": "measurement",
     "difference": True,
-    "holds_within": "setpoint_method",
+    "holds_within": "setpoint_program",
     # Once it raises the measurement it goes on past the setpoint. One output that does both stops between the two
     "goes_past": {"option": "direction", "in": [RAISE, LOWER, BOTH]},
     "min": 0,

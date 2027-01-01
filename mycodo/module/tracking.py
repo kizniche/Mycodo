@@ -1,4 +1,5 @@
-"""Setpoint tracking: a value a Function goes by, which a user sets to a number, a method or a measurement.
+"""Setpoint tracking: a value a Function goes by, which a user sets to a number, a schedule, a program or a
+measurement.
 
 A controller declares the options with one call and asks for the value with another::
 
@@ -19,7 +20,7 @@ A controller declares the options with one call and asks for the value with anot
             if setpoint.what == "value":
                 ...
 
-The answer is the same as a method's, whichever of the three is chosen (see ``self.method()``), and its
+The answer is the same as a method's, whichever of the four is chosen (see ``self.method()``), and its
 value is in the storage unit of the measurement that's named in ``of``.
 """
 
@@ -33,13 +34,13 @@ from mycodo.module.program import RUN_MODULE
 if TYPE_CHECKING:
     from mycodo.module.base import Context
 
-NUMBER, METHOD, MEASUREMENT = "number", "method", "measurement"
+NUMBER, SCHEDULE, PROGRAM, MEASUREMENT = "number", "schedule", "program", "measurement"
 # Seconds a measurement that's followed can be old, until a user sets something else
 MAX_AGE = 120
 # How the ID of the option ends that says whether to wait until the clock is right
 WAIT_FOR_CLOCK = "_wait_for_clock"
-# And of the one with the run that the method is read by
-RUN = "_run"
+# Of the ones with the schedule, with the Function that runs the program, and with its program
+METHOD, RUN, ITS_PROGRAM = "_method", "_run", "_program"
 # Of the one with which of a program's values it is, and of the one that says that it's the program's own where a step
 # has none of those
 VALUE, OR_OWN = "_value", "_or_own"
@@ -47,11 +48,43 @@ VALUE, OR_OWN = "_value", "_or_own"
 Convert = Callable[[float], float]
 
 
+def of_a_run(run: str, program: str, show_if: dict[str, Any], gives: dict[str, Any]) -> list[dict[str, Any]]:
+    """The options for going by a program that a Run a Program Function runs: which Function, and which of its
+    programs. The second is filled in by Mycodo, and only asked for where there are several.
+
+    :param run: the option's ID, as the one after it
+    :param gives: what the program's values have to be, as a method declares it
+    """
+    return [
+        {
+            "id": run,
+            "type": "device",
+            "kinds": ["function"],
+            "modules": [RUN_MODULE],
+            "reads": True,
+            "required": True,
+            "label": "Run by",
+            "show_if": show_if,
+            "help": "The Run a Program Function with the program. It takes the program through its steps, and has the "
+            "buttons to freeze it, to stop it and to go on. This then goes by the step that it's in.",
+        },
+        {
+            "id": program,
+            "type": "method",
+            "kinds": ["program"],
+            "by": run,
+            "label": "Which of its programs",
+            "show_if": show_if,
+            **gives,
+        },
+    ]
+
+
 def options(
     name: str, *, of: str, label: str = "Setpoint", section: str = "", wait_for_clock: bool = True
 ) -> list[dict[str, Any]]:
-    """The options for a value that can be a number, a method or a measurement. All of them are taken up while
-    the Function runs.
+    """The options for a value that can be a number, a schedule, a program or a measurement. All of them are taken
+    up while the Function runs.
 
     With ``wait_for_clock`` there's one among them that says whether to wait until the system's clock is right,
     and the module names it: ``"clock": "<name>_wait_for_clock"``. A module names one option there. So one with
@@ -73,7 +106,8 @@ def options(
             "label": f"{label} from",
             "choices": [
                 {"value": NUMBER, "label": "A number"},
-                {"value": METHOD, "label": "A method: a schedule or a program"},
+                {"value": SCHEDULE, "label": "A schedule"},
+                {"value": PROGRAM, "label": "A program"},
                 {"value": MEASUREMENT, "label": "Another measurement"},
             ],
             "default": NUMBER,
@@ -87,31 +121,21 @@ def options(
             "show_if": shown(NUMBER),
         },
         {
-            "id": f"{name}_method",
+            "id": f"{name}{METHOD}",
             "type": "method",
+            "kinds": ["schedule"],
             "values_of": of,
-            "by": f"{name}{RUN}",
-            "label": "Method",
+            "label": "Schedule",
             "required": True,
-            "show_if": shown(METHOD),
+            "show_if": shown(SCHEDULE),
         },
-        {
-            "id": f"{name}{RUN}",
-            "type": "device",
-            "kinds": ["function"],
-            "modules": [RUN_MODULE],
-            "reads": True,
-            "label": "Goes by the run",
-            "show_if": shown(METHOD),
-            "help": "A Function that runs a program, such as the phases of a grow. The method is then where that is: "
-            "frozen with it, and moved with it. Without one it begins when this is activated.",
-        },
+        *of_a_run(f"{name}{RUN}", f"{name}{ITS_PROGRAM}", shown(PROGRAM), {"values_of": of}),
         {
             "id": f"{name}{VALUE}",
             "type": "text",
-            "value_of": f"{name}_method",
+            "value_of": f"{name}{ITS_PROGRAM}",
             "label": "Which value of the program",
-            "show_if": shown(METHOD),
+            "show_if": shown(PROGRAM),
             "help": "For a program with more values than one, such as the hot water beside the mash. In a step "
             "that has none for it, it's off.",
         },
@@ -127,7 +151,7 @@ def options(
             "type": "boolean",
             "label": "Wait until the clock is right",
             "default": True,
-            "show_if": shown(METHOD),
+            "show_if": shown(SCHEDULE),
             "help": "A computer without a clock of its own doesn't know the time until it has it from the network.",
         },
         {
@@ -145,7 +169,7 @@ def options(
             "difference": True,
             "label": "Offset",
             "default": 0,
-            "show_if": shown(MEASUREMENT, METHOD),
+            "show_if": shown(MEASUREMENT, SCHEDULE, PROGRAM),
             "help": "Added to it: 2 is two above it, -2 two below. Of a program, only to its own value.",
         },
         {
@@ -167,6 +191,11 @@ def options(
     return declared
 
 
+def picked_in(context: Any, name: str) -> str:
+    """The option with the schedule or the program that the value comes from."""
+    return f"{name}{METHOD if getattr(context.options, f'{name}_source') == SCHEDULE else ITS_PROGRAM}"
+
+
 def read(
     context: "Context",
     name: str,
@@ -184,10 +213,10 @@ def read(
     if source == NUMBER:
         number = getattr(chosen, name)
         return Answer(Is.NO_VALUE, why="No number is set") if number is None else Answer(Is.VALUE, float(number))
-    if source == METHOD:
-        picked = getattr(chosen, f"{name}_method")
-        answer = context.method(None if picked is None else f"{name}_method")
-        which = getattr(chosen, f"{name}{VALUE}", None) or ""
+    if source in (SCHEDULE, PROGRAM):
+        option = picked_in(context, name)
+        answer = context.method(None if getattr(chosen, option) is None else option)
+        which = (getattr(chosen, f"{name}{VALUE}", None) or "") if source == PROGRAM else ""
         if which:
             its = answer.other(which)
             if its.what is Is.NOTHING and answer.what is Is.VALUE and getattr(chosen, f"{name}{OR_OWN}", False):
