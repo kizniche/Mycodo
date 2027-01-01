@@ -185,6 +185,50 @@
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_co2/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_do/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_ec/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_flow/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_humidity/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_o2/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_orp/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_ph/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_pressure/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_pt1000/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_rgb/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/ds18b20/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
@@ -286,6 +330,10 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/outputs/mqtt_value/</loc>
+         <lastmod>2027-01-01</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/outputs/pump_atlas_ezo_pmp/</loc>
          <lastmod>2027-01-01</lastmod>
     </url>
     <url>
