@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from mycodo.builtin.functions import rule
-from mycodo.module import Change, ModuleError, Reading, SetupError, uptime
+from mycodo.module import About, Change, ModuleError, Reading, SetupError, uptime
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import options as option_tools
 
@@ -203,6 +203,7 @@ def test_what_it_says_of_one_that_doesnt_count_yet(played):
 def test_a_gap_in_a_sensors_values_ends_it_only_after_a_moment(played):
     fan = {"output": {"channel": FAN}, "how": "duty", "percent": 40}
     function, context = made(played, below(5), outputs=[fan])
+    context.outputs.channels[FAN] = About("pwm")
     context.now_at(TANK, 4)
     function.run()
     assert context.outputs.calls == [("set", FAN, None, 40, None)]

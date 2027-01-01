@@ -437,13 +437,14 @@ class Rule(Function):
             self._give_back()
             return
         unsettled = self._look()
+        # First, so an output that can't be switched doesn't keep it from being known after a restart
+        self._save()
         off = self._keep_off()
         if unsettled and not self._known:
             # What it asked for before it was started again stays for a moment
             self.waiting(unsettled)
         else:
             self._have_on()
-        self._save()
         self.show(self._in_words(unsettled, off), state=self._state(unsettled), since=_iso(self._since))
         self.run_again(self._within())
 
@@ -649,6 +650,11 @@ class Rule(Function):
         return so
 
     def _have_on(self) -> None:
+        for one in self.options.outputs:
+            # Said at once, and not only when it's met
+            if one.how == DUTY and self.outputs.about(one.output).type == ON_OFF:
+                name = self.name_of(one.output) or "The output"
+                raise ModuleError(f'{name} can only be on or off. Select "On" for it instead of a duty cycle')
         for one in self.options.outputs:
             channel = one.output.channel
             if one.how == KEEP_OFF:

@@ -61,7 +61,7 @@ A Rule only works while Mycodo does. It's not a substitute for a safety device: 
 
 ## Buttons and switches
 
-A button connected to a GPIO pin is a measurement that's on or off. A Rule with the condition **On** and an Action under **When it begins** runs that Action with each press, even a very short one.
+A button connected to a GPIO pin is a measurement that's on or off. A Rule with the condition **On** and an Action under **When it begins** runs that Action with each press, even a very short one. The Action can be **Output** to toggle a light, or **Run a command** to do what a button on another device's page does, such as **Done** in a program that waits for you.
 
 Mechanical contacts often send several signals for a single press. **At most every** ignores any that follow too soon: with 1 second, one press counts once. When a beginning is ignored, so is its end.
 

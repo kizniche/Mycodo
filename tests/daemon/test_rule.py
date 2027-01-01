@@ -14,7 +14,7 @@ from mycodo.registry import InvalidOptions
 from ..helpers import eventually
 from .test_actions import told  # noqa: F401
 from .test_builtin_actions import add, builtin, on  # noqa: F401
-from .test_outputs import running, valves  # noqa: F401
+from .test_outputs import running, state_of, valves  # noqa: F401
 from .test_sharing import at, wanted
 
 pytestmark = pytest.mark.anyio
@@ -247,3 +247,31 @@ async def test_its_own_actions_dont_switch_what_it_holds(daemon, devices, valves
     rule = made(devices, "function", "rule", "Dry", conditions=[is_on(drain)], outputs=[have_on(inlet)])
     with pytest.raises(InvalidOptions):
         made(devices, "action", "output", "Open", rule, channel=on(inlet), do="on", lasts="until", which="begins")
+
+
+async def test_a_duty_cycle(daemon, devices, valves, builtin):
+    tank = add(devices)
+    light, dimmer = tank.channels[0], tank.channels[2]
+    with_it = {"output": on(dimmer), "how": "duty", "percent": 40}
+    first = made(devices, "function", "rule", "With the light", conditions=[is_on(light)], outputs=[with_it])
+    bright = is_on(dimmer) | {"switched": "above", "duty": 30}
+    second = made(devices, "function", "rule", "Bright", conditions=[bright])
+    await daemon.start()
+    await running(daemon, first)
+    await daemon.switch(light.id, "on", by="the user kyle")
+    await at(daemon, tank, "on", "With the light", number=2)
+    assert state_of(daemon, tank, 2).amount == 40.0
+    await eventually(lambda: "Tank: Dimmer is at 40 %, above 30 %" in daemon.status_of(second.id).doing)
+    await daemon.switch(light.id, "off", by="the user kyle")
+    await eventually(lambda: daemon.status_of(second.id).doing == "Not met: Tank: Dimmer is at 0 %")
+
+
+async def test_a_duty_cycle_for_one_that_only_goes_on_and_off_says_so(daemon, devices, valves, builtin):
+    tank = add(devices)
+    wrong = {"output": on(tank.channels[1]), "how": "duty", "percent": 40}
+    rule = made(devices, "function", "rule", "With the light", conditions=[is_on(tank.channels[0])], outputs=[wrong])
+    await daemon.start()
+    # Before it's met, too
+    await eventually(lambda: daemon.status_of(rule.id).state == "error")
+    said = 'Tank: Drain can only be on or off. Select "On" for it instead of a duty cycle'
+    assert said in daemon.status_of(rule.id).message
