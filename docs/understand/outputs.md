@@ -16,7 +16,9 @@ A Function never switches an output directly. It makes a *request*, such as "on"
 
 Take an exhaust fan that's used by two Functions, one that regulates temperature and one that regulates humidity. If the temperature is fine but it's too humid, the fan runs, and neither Function needs to know that the other exists.
 
-A PID, a Bang-Bang Control, and a Follow Function are *in control* of their outputs for as long as they're working, even while they request nothing. A Timer is only in control during the time it requests something.
+A [Rule](rules.md) can also keep an output *off*. This overrules every request, because it's meant for cases like a pump without water. The page of the output shows which Rule it is, and the reason.
+
+A PID, a Bang-Bang Control, and a Follow Function are *in control* of their outputs for as long as they're working, even while they request nothing. A Timer is only in control during the time it requests something, and a Rule while its conditions are met.
 
 ## Left as it is
 

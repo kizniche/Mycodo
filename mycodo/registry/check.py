@@ -282,7 +282,7 @@ def _only_for_functions(declaration: Mapping[str, Any]) -> list[Problem]:
             if isinstance(item, Mapping)
         ]
         for option in listed + inside:
-            for name in ("controls", "live"):
+            for name in ("controls", "holds", "keeps_off", "live"):
                 if name in option:
                     problems.append(Problem(f"{field}.{option.get('id')}", f"{name} is for a Function's options"))
     return problems

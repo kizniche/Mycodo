@@ -131,7 +131,7 @@ TYPES: dict[str, set[str]] = {
         "goes_past",
         "side",
     },
-    "channel": {"types", "controls"},
+    "channel": {"types", "controls", "holds", "keeps_off", "reads"},
     "device": {"kinds", "modules", "reads"},
     "method": {
         "kinds",
@@ -301,6 +301,15 @@ def check_options(
                         "[types]}",
                     )
                 )
+        keeps_off = option.get("keeps_off")
+        if keeps_off is not None and not (
+            isinstance(keeps_off, Mapping)
+            and set(keeps_off) in ({"option", "equals"}, {"option", "in"})
+            and any(isinstance(o, Mapping) and o is not option and o.get("id") == keeps_off["option"] for o in options)
+            and isinstance(keeps_off.get("in", []), list)
+        ):
+            said = "'keeps_off' is {'option': id, 'equals': value} or {'option': id, 'in': [values]}"
+            problems.append(Problem(f"{field}.{option.get('id')}", said))
         if "command_of" in option:
             target = next(
                 (o for o in options if isinstance(o, Mapping) and o.get("id") == option.get("command_of")), None
@@ -451,13 +460,30 @@ def _check_type(
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds", "private", "only_on_off"):
+    for name in (
+        "controls",
+        "holds",
+        "live",
+        "difference",
+        "per",
+        "keeps_place",
+        "reads",
+        "finds",
+        "private",
+        "only_on_off",
+    ):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("finds") and not top_level:
         problems.append(Problem(where, "finds is for an option of the module itself, not for one in a group_list"))
     if option.get("live") and not top_level:
         problems.append(Problem(where, "live is for the group_list itself, not for an option in it"))
+    if option_type == "channel" and option.get("reads") and any(map(option.get, ("controls", "holds", "keeps_off"))):
+        problems.append(Problem(where, "A channel that's only read isn't one to control, to hold or to keep off"))
+    if option.get("controls") and option.get("holds"):
+        problems.append(
+            Problem(where, "A channel is one it 'controls' or one it 'holds' for a time: either of the two")
+        )
     if option.get("live") and _holds_a_channel(option):
         # What was asked of the one before would go on
         problems.append(Problem(where, "An option for a channel can't be live: another one starts it again"))
@@ -658,6 +684,63 @@ def controlled(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) 
         if option["type"] == "channel" and option.get("controls") and value and shown
     ]
     return list(dict.fromkeys(found))
+
+
+def held(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:
+    """The IDs of the channels chosen in options declared with ``holds``. Not in one that's hidden."""
+    found = [
+        str(value["channel"])
+        for _, option, value, shown in _walk(options, values)
+        if option["type"] == "channel" and option.get("holds") and value and shown
+    ]
+    return list(dict.fromkeys(found))
+
+
+def kept_off(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:
+    """The IDs of the channels chosen in options declared with ``keeps_off``, where that says so now. Of saved
+    values that may not fit the options any more, those that do."""
+    found = []
+    for beside, given in _levels(options, values):
+        for option in beside:
+            chosen = given.get(option["id"])
+            if option["type"] != "channel" or not option.get("keeps_off") or not isinstance(chosen, Mapping):
+                continue
+            if isinstance(chosen.get("channel"), str) and holds(option["keeps_off"], beside, given):
+                found.append(chosen["channel"])
+    return list(dict.fromkeys(found))
+
+
+# What a Function does with a channel it has chosen: asks for it, keeps it off, or only looks at it
+ASKS, KEEPS_OFF, READS = "asks", "keeps_off", "reads"
+
+
+def part_of(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], path: str) -> str:
+    """What's done with the channel or the device that's chosen at a path such as ``outputs.1.output``."""
+    option: Mapping[str, Any] | None = None
+    for part in path.split("."):
+        if part.isdigit():
+            items = values.get(option["id"]) if option is not None else None
+            item = items[int(part)] if isinstance(items, list) and int(part) < len(items) else None
+            values = item if isinstance(item, Mapping) else {}
+            options = option.get("options", []) if option is not None else []
+            continue
+        option = next((one for one in options if one["id"] == part), None)
+        if option is None:
+            return ASKS
+    if option is None or option.get("reads"):
+        return READS
+    return KEEPS_OFF if option.get("keeps_off") and holds(option["keeps_off"], options, values) else ASKS
+
+
+def _levels(
+    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
+) -> Iterator[tuple[Sequence[Mapping[str, Any]], Mapping[str, Any]]]:
+    """The options with their values, and those of each item of a group_list with the item's."""
+    yield options, values
+    for option in options:
+        items = values.get(option["id"])
+        if option["type"] == "group_list" and isinstance(items, list) and _shown(option, options, values):
+            yield from ((option["options"], item) for item in items if isinstance(item, Mapping))
 
 
 def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[Reference]:

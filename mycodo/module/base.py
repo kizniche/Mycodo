@@ -47,18 +47,18 @@ class Reading:
 
 @dataclass(frozen=True)
 class Change:
-    """A new value of a measurement, or an output channel that was switched."""
+    """A new value of a measurement, an output channel that was switched, or a device that's doing otherwise."""
 
-    # "measurement" or "channel"
+    # "measurement", "channel" or "device"
     kind: str
     id: str
     # A measurement's value in its storage unit, or what a channel is at: "on", "off" or a duty cycle.
-    # None from when it isn't known.
+    # None from when it isn't known. Or a device's state, as ``self.devices.state()`` says it.
     value: str | float | None
     time: datetime
 
     def of(self, option: Any) -> bool:
-        """Whether it's of what's chosen in an option of type ``measurement`` or ``channel``."""
+        """Whether it's of what's chosen in an option of type ``measurement``, ``channel`` or ``device``."""
         return option is not None and self.id == str(getattr(option, self.kind, option))
 
 
@@ -143,9 +143,13 @@ class Outputs(Protocol):
     def release(self, channel: Any) -> None:
         """For a Function: ask for nothing of the channel any more."""
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
         """For a Function: keep the channel off whoever asks for it (a tank is empty), until ``free()``.
-        It stays so when the Function fails: whether its reason is over isn't known then."""
+        It stays so when the Function fails: whether its reason is over isn't known then.
+
+        :param wait: False to go on at once, and not when the Output has answered: the answer is "waiting" then.
+            For several channels, where one that doesn't answer isn't to hold up the next.
+        """
 
     def free(self, channel: Any) -> None:
         """For a Function: the reason to keep the channel off is over."""
@@ -160,6 +164,10 @@ class Outputs(Protocol):
 
 class Devices(Protocol):
     """Other devices, each an option of type ``device`` of this one: only those chosen in its own options."""
+
+    def state(self, device: Any) -> str:
+        """How a device is doing: "inactive", "starting", "running" or "error". One that was in error stays so
+        until it runs."""
 
     def activate(self, device: Any, active: bool = True) -> bool:
         """Activate a device, or deactivate it, as a user does on its page. False when it was that already:
@@ -221,6 +229,8 @@ class Context(Protocol):
     def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str: ...
 
     def stored_in(self, measurement: Any) -> str | None: ...
+
+    def name_of(self, chosen: Any) -> str: ...
 
     @property
     def period(self) -> float | None: ...
@@ -356,6 +366,13 @@ class Module:
     def stopping(self) -> bool:
         """True once the device is asked to stop: a method that loops returns when it is."""
         return self._context.stopping
+
+    def name_of(self, chosen: Any) -> str:
+        """What a measurement, a channel or a device is called, for a line someone reads: "Tent: Temperature".
+
+        :param chosen: what's chosen in an option of that type. Empty when it isn't there any more.
+        """
+        return self._context.name_of(chosen)
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         """Another measurement's newest value, in its storage unit, or None when there is none that new.

@@ -596,6 +596,18 @@ class Sharing:
         share.demand.keep_off(function, name, why)
         self._look_at(share)
 
+    def keep_off_first(
+        self, channel_ids: Iterable[str], function: str, name: str, why: str, anew: bool = False
+    ) -> None:
+        """Keep channels off before the Function that can do so has run. Not a channel that isn't there any more.
+
+        :param anew: this is why, whatever it gave as its reason before. Otherwise that stays: it's started again
+        """
+        for channel_id in channel_ids:
+            share = self._shares.get(channel_id)
+            if share is not None and (anew or function not in share.demand.kept_off_by()):
+                self.keep_off(channel_id, function, name, why)
+
     def free(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
         share.demand.free(function)

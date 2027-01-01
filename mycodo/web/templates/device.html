@@ -153,7 +153,7 @@
     </select>
     <button type="submit" class="primary">{{ _("Save") }}</button>
     {% if not in_order %}<span class="muted small">{{ _("What to do when they're due again before the last one has finished, for a list that waits or takes long.") }}</span>{% endif %}
-    {% if in_order %}<span class="muted small">{{ _("Either way the Actions for a step's end are finished, and a step that's over before its Actions had their turn is left out, which its log says.") }}</span>{% endif %}
+    {% if in_order %}<span class="muted small">{{ _("Either way the Actions for an end are finished, and a beginning that's over before its Actions had their turn is left out, which its log says.") }}</span>{% endif %}
   </form>
   {% endif %}
   {% endif %}

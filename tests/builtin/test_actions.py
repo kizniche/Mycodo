@@ -36,6 +36,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "bang_bang",
         "follow",
         "pid",
+        "rule",
         "run_actions",
         "run_program",
         "timer",

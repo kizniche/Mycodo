@@ -2,6 +2,9 @@
 
 import re
 
+import pytest
+
+from mycodo.services.devices import Incomplete
 from mycodo.web.daemon import DaemonDown, DaemonRefused
 
 from . import test_devices
@@ -427,6 +430,48 @@ class Pump(Output):
     def dose(self, volume, slowly):
         return "Gave it"
 """
+
+
+def test_a_rule_that_keeps_an_output_off_or_only_looks_at_it_isnt_one_that_wants_it_on(client, daemon):
+    evening, dry = add_function(client, name="Evening"), add_function(client, "rule", name="Dry")
+    watches, both = add_function(client, "rule", name="Watches"), add_function(client, "rule", name="Both")
+    relay = add_output(client)
+    channel = {"channel": relay.channels[0].id}
+    mine, path = add_action(client, evening, "output")
+    client.devices.update(mine.id, options={"channel": channel, "do": "on", "lasts": "until"})
+    while_on = [{"about": "output", "output": channel, "switched": "on"}]
+    in_error = {"about": "device", "device": {"device": relay.id}, "doing": "error"}
+    client.devices.update(watches.id, options={"conditions": [*while_on, in_error]})
+    # Nobody shares it with one that only looks at it, and there's nothing to put in an order
+    assert "this output" not in client.get(path).text
+    assert "use this output" not in client.get(f"/functions/{watches.id}").text
+    assert "/order" not in client.get(f"/outputs/{relay.id}").text
+    client.devices.update(
+        dry.id, options={"conditions": [in_error], "outputs": [{"output": channel, "how": "keep_off"}]}
+    )
+    assert "Dry can keep this output off." in client.get(path).text and "uses this" not in client.get(path).text
+    assert (
+        "Evening uses this output too, and can&#39;t have it on meanwhile." in client.get(f"/functions/{dry.id}").text
+    )
+    assert "/order" not in client.get(f"/outputs/{relay.id}").text
+    # With "on" it's one that asks for it
+    client.devices.update(both.id, options={"conditions": [in_error], "outputs": [{"output": channel, "how": "on"}]})
+    said = client.get(path).text
+    assert "Both uses this output too. It&#39;s on while either of them wants it." in said
+    assert "Dry can keep this output off." in said
+    assert "/order" in client.get(f"/outputs/{relay.id}").text
+    ordered = client.get(f"/outputs/{relay.id}").text.split("/order")[1].split("</form>")[0]
+    assert "Both" in ordered and "Dry" not in ordered and "Watches" not in ordered
+
+
+def test_the_page_of_a_rule(client, daemon):
+    rule = add_function(client, "rule", name="Freezer")
+    page = client.get(f"/functions/{rule.id}").text
+    for text in ("All of the conditions are met", "Add condition", "Outputs while it&#39;s so", "When it begins"):
+        assert text in page
+    # It needs a condition before it can be activated
+    with pytest.raises(Incomplete):
+        client.devices.update(rule.id, enabled=True)
 
 
 def test_a_devices_commands_run_from_its_page(client, daemon, database, write_module):

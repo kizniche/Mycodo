@@ -120,7 +120,8 @@ class Option(TypedDict, total=False):
     # group_list with their measurements. Each of its items has a text option whose ``value_of`` is this option, and a
     # measurement option called ``measurement``. The module gives them to look() too.
     others_by: str
-    # For a device: it's only read from, and neither activated nor given commands
+    # For a device: it's only read from, and neither activated nor given commands. For a channel, in a Function: it
+    # only looks at its state. Another Function isn't told then that they share it.
     reads: bool
     # For a measurement: the ID of the option with another one, which it has to convert to
     converts_to: str
@@ -145,6 +146,13 @@ class Option(TypedDict, total=False):
     # For a channel, in a Function: it controls the one that's chosen for as long as it's active. It's off
     # while the Function doesn't ask for it.
     controls: bool
+    # For a channel, in a Function: it asks for the one that's chosen for as long as something is so, and wants no
+    # say over it otherwise. Another Function or a user can have switched it, and that counts again afterwards.
+    holds: bool
+    # For a channel, in a Function: it can keep the one that's chosen off, where another option says so, as a show_if
+    # does: {"option": "how", "equals": "keep_off"}. It's kept off from when the Function is activated or Mycodo
+    # starts, until a run knows that it needn't be.
+    keeps_off: dict[str, Any]
     # In a Function: a new value is taken up as it runs, without starting it again (a setpoint). Not
     # for a channel.
     live: bool

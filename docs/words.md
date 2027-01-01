@@ -56,6 +56,8 @@ __Program__: A method that consists of steps, which follow one another from the 
 
 __PWM__: Pulse-width modulation, which switches a signal so quickly that the connected device responds to the average. It's how a duty cycle is produced.
 
+__Rule__: A Function that keeps outputs off or on, and runs Actions, while its conditions are met. [More](understand/rules.md)
+
 __Run__: A program that's in progress, at a particular step and day.
 
 __Schedule__: A method that consists of points in time, which repeat.

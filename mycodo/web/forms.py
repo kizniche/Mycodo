@@ -86,6 +86,8 @@ class Picks:
     commands: Mapping[str, Sequence[tuple[str, str]]] = field(default_factory=dict)
     # By channel ID: what to say under a channel that another Function uses too
     shared: Mapping[str, str] = field(default_factory=dict)
+    # And under one that's kept off by what's filled in
+    without: Mapping[str, str] = field(default_factory=dict)
     methods: Sequence[Pick] = ()
     # By method ID: the values a program has beside its own
     values: Mapping[str, Sequence[Pick]] = field(default_factory=dict)
@@ -255,7 +257,9 @@ def fields(
                 label = next((pick.label for pick in every if pick.id == chosen_id), chosen_id)
                 one.choices.insert(0, Choice(chosen_id, label, True))
             if kind == "channel":
-                one.note = picks.shared.get(chosen_id, "")
+                part = option_tools.part_of(options, values, option["id"])
+                said = {option_tools.ASKS: picks.shared, option_tools.KEEPS_OFF: picks.without}.get(part, {})
+                one.note = said.get(chosen_id, "")
             elif kind == "method":
                 chosen_method = next((pick for pick in picks.methods if pick.id == chosen_id), None)
                 if chosen_method is not None:

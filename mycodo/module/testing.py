@@ -78,7 +78,7 @@ class FakeOutputs:
         self.calls.append(("release", _id(channel)))
         self.asked.discard(_id(channel))
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
         self.calls.append(("keep_off", _id(channel), why))
         self.states[_id(channel)] = "off"
         return self.answer
@@ -96,14 +96,18 @@ class FakeOutputs:
 
 class FakeDevices:
     """Records what a module asks of other devices: ``activated`` has each device's ID with True or False,
-    ``commands`` each device's ID with the command and its fields. ``says`` is what a command answers, and
-    ``active`` which devices are active: a test sets what they are before."""
+    ``commands`` each device's ID with the command and its fields. ``says`` is what a command answers,
+    ``active`` which devices are active, and ``states`` how each is doing: a test sets what they are before."""
 
     def __init__(self) -> None:
         self.activated: list[tuple[str, bool]] = []
         self.active: dict[str, bool] = {}
         self.commands: list[tuple[str, str, dict[str, Any]]] = []
         self.says: dict[str, str] = {}
+        self.states: dict[str, str] = {}
+
+    def state(self, device: Any) -> str:
+        return self.states.get(_id(device), "running" if self.active.get(_id(device)) else "inactive")
 
     def activate(self, device: Any, active: bool = True) -> bool:
         self.activated.append((_id(device), active))
@@ -374,6 +378,8 @@ class FakeContext:
         self.latest_values = dict(latest or {})
         # The unit each measurement is stored in, by its ID, for stored_in()
         self.stored_units: dict[str, str] = {}
+        # What a measurement, a channel or a device is called, by its ID, for name_of(): the ID for one that isn't here
+        self.names: dict[str, str] = {}
         self.history_values = dict(history or {})
         self.method_values = dict(methods or {})
         # What was done with a program, in order, and the steps it passed that weren't asked for yet
@@ -478,6 +484,9 @@ class FakeContext:
     def stored_in(self, measurement: Any) -> str | None:
         """What ``stored_units`` has for it, by its ID."""
         return self.stored_units.get(_id(measurement))
+
+    def name_of(self, chosen: Any) -> str:
+        return self.names.get(_id(chosen), _id(chosen))
 
     def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         return f"{round(value, 2):g}"

@@ -103,6 +103,8 @@ class Questions:
                 str(measurement), float(value), bool(difference), bool(per)
             ),
             "stored_in": lambda measurement: context.stored_in(str(measurement)),
+            "name_of": lambda chosen: context.name_of(str(chosen)),
+            "devices.state": lambda device: context.devices.state(str(device)),
             "period": lambda: context.period,
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
@@ -116,7 +118,9 @@ class Questions:
                 str(channel), state=state, amount=amount, duration=duration, going_on=bool(going_on), lapses=lapses
             ),
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
-            "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
+            "outputs.keep_off": lambda channel, why, wait: context.outputs.keep_off(
+                str(channel), str(why)[:SHOWN_MOST], bool(wait)
+            ),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
             "save_options": lambda values: option_tools.finished(context.save_options(_named(values))),
             "outputs.about": lambda channel: context.outputs.about(str(channel)),

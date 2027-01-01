@@ -17,7 +17,7 @@ import contextlib
 import dataclasses
 import math
 from collections import deque
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -56,7 +56,7 @@ SWITCHES_MOST = 10 * CHANGES_MOST
 OFTEN, OFTEN_SECONDS, SLOWED_TO = 100, 10.0, 1.0
 # How much of what one run did its line in the log names, and how many amounts are noted for one that failed
 DONE_MOST, NOTED_MOST = 20, 100
-WEIGHTS = {"channel": 10, "measurement": 1}
+WEIGHTS = {"channel": 10, "measurement": 1, "device": 1}
 CLOCK_TEXT = "Waiting for the right time: the clock isn't set yet"
 SLOWED_TEXT = (
     "What it uses changes very often, so it's run once a second for now. Maybe another Function reacts to this one"
@@ -91,6 +91,8 @@ class FunctionOutputs:
         # The channels it controls, whether or not they can be controlled now, and whether it has said
         # what it wants of each: missing while it doesn't control it
         self.controlled: tuple[str, ...] = ()
+        # Those it asks for only as long as something is so
+        self.held: tuple[str, ...] = ()
         self._controls: dict[str, bool] = {}
         # What it asked for and keeps off since it was started
         self.asked: set[str] = set()
@@ -104,7 +106,8 @@ class FunctionOutputs:
         self.ending = False
         self._noted: list[tuple[str, str | None, float | None, float | None, float | None]] = []
         # What a run switched, for the line in the device's log, and how much more than fits in one
-        self._done: list[str] = []
+        # Each with its own reason, where it has one
+        self._done: list[tuple[str, str]] = []
         self._more = 0
 
     @property
@@ -134,8 +137,8 @@ class FunctionOutputs:
     def release(self, channel: Any) -> None:
         self._wait_for(self._release(_channel_id(channel)))
 
-    def keep_off(self, channel: Any, why: str) -> Answer:
-        return self._wait_for(self._keep_off(_channel_id(channel), str(why)))
+    def keep_off(self, channel: Any, why: str, wait: bool = True) -> Answer:
+        return self._wait_for(self._keep_off(_channel_id(channel), str(why), wait))
 
     def free(self, channel: Any) -> None:
         self._wait_for(self._free(_channel_id(channel)))
@@ -181,7 +184,7 @@ class FunctionOutputs:
     def _not_its_own(self, channel_id: str) -> None:
         """Raises ModuleError for an Action that asks for a channel its Function controls: there it would be
         the Function's own request, which the Function's next run takes away again."""
-        if self._of is not None and channel_id in self._of.controlled:
+        if self._of is not None and channel_id in {*self._of.controlled, *self._of.held}:
             _, label = self._shared(channel_id)
             raise ModuleError(f"{self.name} controls {label} itself: its own Actions can't switch it")
 
@@ -255,23 +258,36 @@ class FunctionOutputs:
         before = self._sharing.asked(channel_id, self._id)
         action = self._of is not None
         self._last[channel_id] = self._sharing.ask(
-            channel_id, self._id, self.name, on, wanted, duration, action=action, lapses=lapses, going_on=going_on
+            channel_id,
+            self._id,
+            self.name,
+            on,
+            wanted,
+            duration,
+            holds=channel_id in self.held,
+            action=action,
+            lapses=lapses,
+            going_on=going_on,
         )
         self.asked.add(channel_id)
         if on != before and (on or before is not None):
             self._did(f"{label} {ON if on else OFF}")
 
-    def _did(self, what: str) -> None:
+    def _did(self, what: str, why: str = "") -> None:
         if len(self._done) < DONE_MOST:
-            self._done.append(what)
+            self._done.append((what, why))
         else:
             self._more += 1
 
-    def did(self) -> str:
-        """What it did since this was asked last, for the log."""
+    def did(self, doing: str = "") -> str:
+        """What it did since this was asked last, for the log.
+
+        :param doing: what it's doing, which is said behind this: a reason that's in there isn't said twice
+        """
         did, more = self._done, self._more
         self._done, self._more = [], 0
-        return ", ".join(did) + (f", and {more} more" if more else "")
+        said = [f"{what} ({why})" if why and why.lower() not in doing.lower() else what for what, why in did]
+        return ", ".join(said) + (f", and {more} more" if more else "")
 
     def _forget_noted(self, channel_id: str) -> None:
         """Of what's noted for a channel, only the last counts."""
@@ -305,13 +321,15 @@ class FunctionOutputs:
             self._did(f"{label} not asked for any more")
         self._sharing.withdraw(channel_id, self._id)
 
-    async def _keep_off(self, channel_id: str, why: str) -> Answer:
+    async def _keep_off(self, channel_id: str, why: str, wait: bool = True) -> Answer:
         self._may()
         _, label = self._shared(channel_id)
         self._sharing.keep_off(channel_id, self._id, self.name, why)
         if channel_id not in self.kept_off:
-            self._did(f"{label} kept off ({why})")
+            self._did(f"{label} kept off", why)
         self.kept_off.add(channel_id)
+        if not wait:
+            return Answer("waiting", "The Output was asked", going_off=self._sharing.goes_off(channel_id))
         return await self._answer(channel_id, keep_off=True)
 
     async def _free(self, channel_id: str) -> None:
@@ -344,13 +362,14 @@ class FunctionOutputs:
             if not answer.done:
                 self._did(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
 
-    def begin(self, controlled: list[str], stands_down: bool = False) -> None:
+    def begin(self, controlled: list[str], stands_down: bool = False, held: Iterable[str] = ()) -> None:
         """It's about to run, maybe again with other settings: it controls these channels, and can't
         know yet what it wants. What it asked for before stays for its first run.
 
         :param stands_down: it wanted no say over them as it ran last: it takes none of them over
+        :param held: the channels it asks for only as long as something is so
         """
-        self.controlled = tuple(controlled)
+        self.controlled, self.held = tuple(controlled), tuple(held)
         self._sharing.controls_only(self._id, self.controlled)
         if not stands_down:
             self.control(knows=False)
@@ -431,7 +450,7 @@ class ActionOutputs(FunctionOutputs):
         super().__init__(function, sharing, switch, state, loop)
         self._of = of
 
-    async def _keep_off(self, channel_id: str, why: str) -> Answer:
+    async def _keep_off(self, channel_id: str, why: str, wait: bool = True) -> Answer:
         raise ModuleError("An Action doesn't keep a channel off")
 
     async def _free(self, channel_id: str) -> None:
@@ -486,6 +505,8 @@ class FunctionRunner(Runner):
         self._new_methods: Mapping[str, Picked] | None = None
         self._measurements: frozenset[str] = frozenset()
         self._channels: dict[str, str | float | None] = {}
+        # The devices it looks at, and how each was doing when that was told last
+        self._devices: dict[str, str] = {}
         # Its lists of Actions, when it has any: the daemon's. Those a run asked for while it's failing
         # start once the run has worked, as what it asks of outputs counts then.
         self.lists: Lists | None = None
@@ -590,16 +611,23 @@ class FunctionRunner(Runner):
     # What it uses
 
     def _watch(self) -> None:
-        """What it's run at a change of: the measurements and channels in its options. Not its own, nor
-        the channels it controls."""
+        """What it's run at a change of: the measurements, channels and devices in its options. Not its own, nor
+        the channels it controls or asks for."""
         if not self._by_changes:
             return
-        used = option_tools.references(self._module.options, self.device.options)
+        declared = self._module.options
+        used = [
+            one
+            for one in option_tools.references(declared, self.device.options)
+            if not (option_tools.option_at(declared, one.option) or {}).get("holds")
+        ]
         own = {measurement.id for measurement in self.device.measurements}
         controlled = set(option_tools.controlled(self._module.options, self.device.options))
         self._measurements = frozenset(one.id for one in used if one.target == "measurement") - own
         channels = {one.id for one in used if one.target == "channel"} - controlled
         self._channels = {one: self._channels.get(one, self._outputs.state(one)) for one in channels}
+        devices = {one.id for one in used if one.target == "device"}
+        self._devices = {one: self._devices.get(one, self._context.devices.state(one)) for one in devices}
 
     def measured(self, points: list[Point], known: Callable[[Point], bool] = lambda point: True) -> None:
         """Measurements have new values.
@@ -616,6 +644,12 @@ class FunctionRunner(Runner):
         if channel_id in self._channels and self._channels[channel_id] != value:
             self._channels[channel_id] = value
             self._came(Change("channel", channel_id, value, datetime.now(UTC)))
+
+    def device_is(self, device_id: str, state: str) -> None:
+        """A device was told about: it's only a change when it's doing otherwise."""
+        if device_id in self._devices and self._devices[device_id] != state:
+            self._devices[device_id] = state
+            self._came(Change("device", device_id, state, datetime.now(UTC)))
 
     def _came(self, change: Change) -> None:
         if self._stopped:
@@ -783,7 +817,8 @@ class FunctionRunner(Runner):
         if self._task is None and not self._stopped:
             self._due = asyncio.get_running_loop().time() + (self.device.start_offset or 0.0)
             controlled = option_tools.controlled(self._module.options, self.device.options)
-            self._outputs.begin(controlled, self._stands_down)
+            held = option_tools.held(self._module.options, self.device.options)
+            self._outputs.begin(controlled, self._stands_down, held)
             self._task = asyncio.create_task(self._run(), name=f"device-{self.device.id}")
 
     def close(self, ended: bool) -> None:
@@ -1066,7 +1101,7 @@ class FunctionRunner(Runner):
                 self._on_change(self.device.id, status)
 
     def _log_what_it_did(self) -> None:
-        if did := self._outputs.did():
+        if did := self._outputs.did(self._context.shown):
             why = f" ({self._context.shown})" if self._context.shown else ""
             self._context.log.info("%s%s", did, why)
 

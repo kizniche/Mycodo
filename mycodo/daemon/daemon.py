@@ -31,7 +31,15 @@ from mycodo.daemon.actions import ActionRunner, Lists
 from mycodo.daemon.apart import Apart
 from mycodo.daemon.calling import in_a_thread
 from mycodo.daemon.clock import Clock
-from mycodo.daemon.context import DeviceContext, DeviceOutputs, NoOutputs, OtherDevices, SavedState, log_of
+from mycodo.daemon.context import (
+    STANDS_DOWN_KEY,
+    DeviceContext,
+    DeviceOutputs,
+    NoOutputs,
+    OtherDevices,
+    SavedState,
+    log_of,
+)
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
@@ -55,7 +63,18 @@ from mycodo.daemon.outputs import (
     is_held_off,
 )
 from mycodo.daemon.pre_output import PreOutput
-from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
+from mycodo.daemon.runner import (
+    ERROR,
+    RUNNING,
+    STARTING,
+    STOP_TIMEOUT,
+    STOPPED,
+    InputRunner,
+    Runner,
+    Status,
+    in_words,
+    reason,
+)
 from mycodo.daemon.sharing import Sharing
 from mycodo.daemon.trying import TURN_TIMEOUT, Forgetful, Heard, Trial, Tried, found_of, same_hardware, taken, try_out
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
@@ -67,13 +86,14 @@ from mycodo.module import ModuleError
 from mycodo.module.program import PROGRAM, RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
-from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound
+from mycodo.services import DeviceInfo, DeviceService, MeasurementInfo, MethodService, NotFound
 from mycodo.services.devices import (
     METHOD_KEY,
     RUN_KEY,
     STATE_MEASUREMENTS,
     CantCheck,
     action_lists,
+    channel_label,
     check_failed,
     lists_undone,
 )
@@ -94,6 +114,10 @@ _LAG_INTERVAL = 1.0
 CLOCK_INTERVAL, CLOCK_SAVED_EVERY = 5.0, 600.0
 # Devices are started in this order: what a Function uses is there when it runs
 _ORDER = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.FUNCTION)
+# How a device that isn't active is doing, for a Function that looks at it
+INACTIVE = "inactive"
+# Why a Function keeps a channel off before its first run
+NOT_LOOKED_YET = "It hasn't looked yet whether it can be on"
 # How often modules can activate a device or run its commands in some seconds: more is refused, until
 # it's fewer. Two devices that run each other's commands would do nothing else.
 ASKS_MOST, ASKS_SECONDS = 30, 60.0
@@ -215,6 +239,12 @@ class Daemon:
         # the running devices, whose last value is what they are now. Read from modules' threads:
         # the set is replaced, never changed in place.
         self._on_change: dict[str, bool] = {}
+        # How each active device was doing when it was told of last, and what devices, channels and measurements
+        # are called. Read from modules' threads.
+        self._doing: dict[str, str] = {}
+        self._called: dict[str, str] = {}
+        # The Functions that were paused when they were started last: they keep nothing off
+        self._paused: set[str] = set()
         # The unit each measurement's values are stored in, read from modules' threads too
         self._stored_in: dict[str, str] = {}
         # What each measurement's values are of: one from before that was changed says nothing any more
@@ -523,6 +553,11 @@ class Daemon:
         for device_id, state in saved.items():
             # Before the first Output starts, which can be one of theirs
             self.sharing.restore(device_id, state)
+        # Nor is one on for a moment that a Function keeps off, or a device not active that's only about to start
+        self._doing = {device.id: STARTING for device in active}
+        self._paused = await self._in_database(self._standing_down, active)
+        for device in active:
+            self._keep_off_first(device)
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
         self._linked_yet = {}
@@ -667,6 +702,7 @@ class Daemon:
             return await self._reload(device_id)
         finally:
             self._reloading.discard(device_id)
+            self._tell_how_it_is(device_id)
             for channel_id in switched - self._switched_by(device_id):
                 # It doesn't go off with that one any more
                 self._note_end(channel_id)
@@ -1535,6 +1571,20 @@ class Daemon:
                     found[device.id] = (channel.id, links(device.options), held)
         return found, saved
 
+    def _standing_down(self, listed: Iterable[DeviceInfo]) -> set[str]:
+        """The Functions that want no say over what they switch: they were paused before Mycodo was stopped."""
+        functions = [one.id for one in listed if one.kind == DeviceKind.FUNCTION]
+        return {one for one in functions if SavedState(self.database, one, self._database_thread).get(STANDS_DOWN_KEY)}
+
+    def _keep_off_first(self, device: DeviceInfo, problem: str = "") -> None:
+        """A Function that can keep channels off does so until it has run and knows that it needn't.
+
+        :param problem: why it can't run
+        """
+        if device.keeps_off and device.id not in self._paused:
+            why = f"It isn't running: {problem}" if problem else NOT_LOOKED_YET
+            self.sharing.keep_off_first(device.keeps_off, device.id, device.name, why, anew=bool(problem))
+
     def _kept_off(self, channel_id: str) -> str | None:
         """For an Output that starts: what keeps a channel from starting as on. That's an Output that switches it,
         also by way of another, and is held off or overridden to off. One that's inverted there isn't kept from
@@ -2077,14 +2127,22 @@ class Daemon:
                 holds=lambda measurement_id: measurement_id in self._holding,
                 outputs=lambda made, device=device: self._outputs_for(device, made),  # type: ignore[misc]
                 devices=lambda made, module=module: OtherDevices(  # type: ignore[misc]
-                    made, module, self._asked_to_activate, self._asked_to_command, asyncio.get_running_loop()
+                    made,
+                    module,
+                    self._asked_to_activate,
+                    self._asked_to_command,
+                    asyncio.get_running_loop(),
+                    self.how_it_is,
                 ),
                 clock_right=lambda: self.clock.right,
                 methods=self.methods,
                 stored_in=self._stored_in.get,
                 shown_in=self._shown_in.get,
+                name_of=self._name_of,
             )
             context.methods.use(picked, last)
+            (self._paused.add if state.get(STANDS_DOWN_KEY) else self._paused.discard)(device.id)
+            self._keep_off_first(device)
             context.on_message = functools.partial(self._send_message, device, module)
         except Exception as error:
             self._cant_run(device, reason(error))
@@ -2206,7 +2264,11 @@ class Daemon:
     def _know(self, device: DeviceInfo) -> None:
         """Which of a device's measurements are stored only when they change, active or not: another
         device can read them, on the loop, where the database isn't asked."""
+        self._called[device.id] = device.name
+        for channel in device.channels:
+            self._called[channel.id] = channel_label(device.name, len(device.channels), channel.name, channel.number)
         for measurement in device.measurements:
+            self._called[measurement.id] = f"{device.name}: {measurement.name or self._kind_in_words(measurement)}"
             self._on_change[measurement.id] = measurement.on_change
             self._stored_in[measurement.id] = measurement.storage_unit
             reads_as = (measurement.kind, measurement.source_unit, measurement.storage_unit, measurement.transform)
@@ -2218,6 +2280,12 @@ class Daemon:
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
         self.notifier.know(device.id, device.name, device.kind)
+
+    def _kind_in_words(self, measurement: MeasurementInfo) -> str:
+        try:
+            return self.registry.units.kind(measurement.kind).name
+        except UnitError:
+            return measurement.kind
 
     def _send_message(
         self,
@@ -2281,6 +2349,7 @@ class Daemon:
         if device.kind == DeviceKind.FUNCTION:
             # It was running before with other settings: what it asked for ends
             self.sharing.leave(device.id, failed=True)
+            self._keep_off_first(device, problem)
         logger.warning("%s isn't running: %s", device.name, problem)
         self._publish_status(device.id, self._not_running[device.id])
 
@@ -2340,10 +2409,37 @@ class Daemon:
             return
         self._publish({"type": "status", "device": device_id} | status.as_dict())
         self.notifier.seen(device_id, status)
+        self._tell_how_it_is(device_id)
         if status.state == RUNNING:
             self.sharing.running(device_id)
         elif status.state == ERROR and isinstance(self._runners.get(device_id), OutputRunner):
             self._tell_linked(device_id)
+
+    def how_it_is(self, device_id: str) -> str:
+        """How a device is doing, for the Functions that look at it: "inactive", "starting", "running" or
+        "error". Read from modules' threads. An Action is as it was when it ran last."""
+        return self._doing.get(device_id, INACTIVE)
+
+    def _tell_how_it_is(self, device_id: str) -> None:
+        """Take note of how a device is doing, and tell the Functions that look at it. One that's started again
+        with other settings isn't inactive in between, and one in error stays so until it runs."""
+        if device_id in self._reloading or self._stopped:
+            return
+        status, before = self.status_of(device_id), self.how_it_is(device_id)
+        state = INACTIVE if status is None or status.state == STOPPED else status.state
+        if state == STARTING and before != INACTIVE:
+            return
+        if state == INACTIVE:
+            self._doing.pop(device_id, None)
+        else:
+            self._doing[device_id] = state
+        if state != before:
+            for runner in self._functions():
+                runner.device_is(device_id, state)
+
+    def _name_of(self, chosen: str) -> str:
+        """What a measurement, a channel or a device is called, for a module's texts. Read from their threads."""
+        return self._called.get(chosen, "")
 
     def _publish_channel(self, channel: ChannelState) -> None:
         self._publish({"type": "channel"} | self.describe(channel))
