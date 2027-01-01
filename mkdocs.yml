@@ -90,6 +90,7 @@ nav:
       - reference/inputs/system_memory.md
       - reference/inputs/mqtt_subscribe.md
       - reference/inputs/raspberry_pi_power.md
+      - reference/inputs/scd4x.md
       - reference/inputs/sht3x.md
       - reference/inputs/ttn_storage.md
       - reference/inputs/tmp006.md
