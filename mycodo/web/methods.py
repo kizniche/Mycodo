@@ -34,7 +34,7 @@ from mycodo.module.program import PROGRAM as RUN_PROGRAM
 from mycodo.registry import LoadedModule
 from mycodo.registry.options import value_of
 from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError, Standing
-from mycodo.services.methods import NEAR_AT_FIRST, PROGRAM, SCHEDULE, InvalidMethod, all_held, build
+from mycodo.services.methods import AGAIN_LEAST, NEAR_AT_FIRST, PROGRAM, SCHEDULE, InvalidMethod, all_held, build
 from mycodo.text import lasts
 from mycodo.units import UnitError, Units
 from mycodo.units.shown import InUnit, in_unit
@@ -364,6 +364,22 @@ class Table:
             text = shown.text(to) if _is_number(to) else ""
         return found | {"by": by, "side": str(task.get("side") or "above"), "to": text}
 
+    @staticmethod
+    def _reminders_stored(task: Typed, was: Mapping[str, Any] | None, shown: Typed) -> dict[str, Any]:
+        """When a task is told of before it comes, and again until it's done, as it's stored."""
+        found = {}
+        for name, about in (("heads_up", "is told of before it comes"), ("again", "is told of again")):
+            if was is not None and task[name] == shown[name]:
+                found[name] = was.get(name) or 0.0
+                continue
+            try:
+                found[name] = length_stored(task[name] or "0", "minutes")
+            except _Wrong:
+                raise _Wrong(f'when "{task["text"]}" {about} needs a number of minutes') from None
+        if 0 < found["again"] < AGAIN_LEAST:
+            raise _Wrong(f'"{task["text"]}" can be told of again after 1 minute at the soonest')
+        return found
+
     def _done_by_stored(self, task: Typed, was: Mapping[str, Any] | None, shown: Typed) -> dict[str, Any]:
         """What ticks off a task by itself, as it's stored."""
         if task["by"] == BY_HAND:
@@ -444,6 +460,7 @@ class Table:
                     "waits": task["waits"] == WAITS,
                     "ends": task["waits"] == ENDS,
                 }
+                | self._reminders_stored(task, was, shown)
                 | self._done_by_stored(task, was, shown)
             )
         return found
@@ -641,6 +658,11 @@ class Table:
         return found
 
 
+def _minutes(seconds: Any) -> str:
+    """A time that's typed in minutes, and nothing for none."""
+    return plain(round(float(seconds) / 60, 3)) if seconds else ""
+
+
 def task_typed(task: Mapping[str, Any]) -> Typed:
     """Something to do in a step, as it's typed."""
     after, unit = length_typed(task.get("after") or 0)
@@ -651,6 +673,8 @@ def task_typed(task: Mapping[str, Any]) -> Typed:
         "after_unit": unit,
         "of": str(task.get("of") or "begin"),
         "waits": WAITS if task.get("waits") else ENDS if task.get("ends") else GOES_ON,
+        "heads_up": _minutes(task.get("heads_up")),
+        "again": _minutes(task.get("again")),
         "by": BY_HAND,
         "side": "above",
         "to": "",

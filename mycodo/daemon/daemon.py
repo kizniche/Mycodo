@@ -2220,13 +2220,21 @@ class Daemon:
         self.notifier.know(device.id, device.name, device.kind)
 
     def _send_message(
-        self, device: DeviceInfo, module: LoadedModule, text: str, title: str, by: Sequence[str], to: Sequence[str]
+        self,
+        device: DeviceInfo,
+        module: LoadedModule,
+        text: str,
+        title: str,
+        by: Sequence[str],
+        to: Sequence[str],
+        needed: str,
     ) -> str:
         """Queue a message that a device's module wants sent to the user. On the loop."""
         if to and module.isolated:
             # A user's code: its message goes to those the user has set up
             raise ModuleError("Only Mycodo's own modules choose who a message goes to")
-        return self.notifier.send((device.id, device.name), text, title, by, to)
+        page = device.parent_id or device.id
+        return self.notifier.send((device.id, device.name), text, title, by, to, needed, page)
 
     def _hold(self, device: DeviceInfo) -> None:
         """A running device: its measurements stored when they change hold their last value."""

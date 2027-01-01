@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from mycodo.daemon import notifying
-from mycodo.daemon.notifying import GATHER, GIVEN_UP, HOLD, HOUR, SETTLED, Notifier
+from mycodo.daemon.notifying import GATHER, GIVEN_UP, HOLD, HOUR, NEEDED_MOST, SETTLED, STILL_MOST, Notifier
 from mycodo.daemon.runner import Status
 from mycodo.daemon.sending import NotSent, SomeRefused
 from mycodo.module import ModuleError
@@ -500,6 +500,36 @@ async def test_what_an_action_sends(told):
     await told.notifier.settings_changed()
     with pytest.raises(ModuleError, match="neither ntfy nor email"):
         told.notifier.send(dose, "x")
+
+
+async def test_whats_to_do_is_counted_apart_and_opens_its_page(told):
+    await told.begun(**NTFY, most=1, address="https://192.168.1.20/")
+    brew = ("f1", "Brew")
+    told.notifier.send(brew, "Begun")
+    with pytest.raises(ModuleError, match="1 messages in an hour is the most"):
+        told.notifier.send(brew, "x")
+    told.notifier.send(("a1", "Tell me"), "Add the hops", needed="now", page="f1")
+    told.notifier.send(brew, "Soon: hops", needed="soon")
+    await told.after(1)
+    page = "https://192.168.1.20/devices/f1"
+    assert [(mail.text, mail.priority, mail.link) for _, mail in told.sent] == [
+        ("Begun", 3, page),
+        ("Add the hops", 4, page),
+        ("Soon: hops", 3, page),
+    ]
+    # What's told of again leaves room for what comes for the first time
+    for _ in range(STILL_MOST - 2):
+        told.notifier.send(brew, "x", needed="still")
+    with pytest.raises(ModuleError, match=f"after {STILL_MOST} messages in an hour about what's to do, nothing"):
+        told.notifier.send(brew, "x", needed="still")
+    for _ in range(NEEDED_MOST - STILL_MOST):
+        told.notifier.send(brew, "x", needed="now")
+    with pytest.raises(ModuleError, match=f"{NEEDED_MOST} messages in an hour about what's to do is the most"):
+        told.notifier.send(brew, "x", needed="now")
+    # One about a device opens that device's page
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(GATHER + 1)
+    assert told.sent[-1][1].link == f"https://192.168.1.20/devices/{HEATER}"
 
 
 async def test_a_queue_that_only_grows_drops_its_oldest(told):

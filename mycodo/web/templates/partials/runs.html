@@ -1,0 +1,17 @@
+{# The runs of a program by a Function, the newest first. Needs runs (ShownRuns) and here; every: how many there are #}
+{% if runs %}
+<table class="list">
+  <thead><tr><th>{{ _("Began") }}</th><th>{{ _("Program") }}</th><th>{{ _("How long") }}</th><th></th></tr></thead>
+  <tbody>
+    {% for one in runs %}
+    <tr>
+      <td><a href="{{ here }}/runs/{{ one.info.id }}"><time data-with-day datetime="{{ one.info.began.isoformat() }}">{{ one.info.began.isoformat()|clock }}</time></a></td>
+      <td>{{ one.info.program }}{% if one.info.note %}<div class="muted small">{{ one.info.note|truncate(80) }}</div>{% endif %}</td>
+      <td>{{ one.lasted }}</td>
+      <td>{% if one.info.ended %}{{ _(one.how) }}{% else %}<span class="tag running">{{ _(one.how) }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if every and every > runs|length %}<p><a href="{{ here }}/runs">{{ _("All %(count)s runs", count=every) }}</a></p>{% endif %}
+{% else %}<p class="muted">{{ _("None yet. What happens in a run is logged from its first step on.") }}</p>{% endif %}

@@ -10,9 +10,10 @@ from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any
 
+from mycodo.methods import ToDo
 from mycodo.methods.words import beyond, says, switched, time_left
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Option, Passed
-from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look
+from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, KEEP_RUNS, Look, Missed
 
 # For the commands that leave a step or change something in it: which one was meant
 ONLY_IN: list[Option] = [
@@ -87,10 +88,25 @@ MODULE: FunctionModule = {
             "begins.",
         },
         {
+            "id": "soon",
+            "label": "Some time before there's something to do",
+            "help": 'For each thing to do in a program that has a time under "Tell me before". It looks ahead through '
+            "the steps whose length is known, and not past one that waits for something. {message} says what comes, "
+            "in which step and in how long, and {task} only what.",
+        },
+        {
             "id": "to_do",
             "label": "When there's something to do",
-            "help": "Once for each thing to do in a step, when it comes, also when the step is over by then. Not for "
-            "one that's done already. {message} says what and in which step, and {task} only what.",
+            "help": "Once for each thing to do in a step, when it comes, also when the step is over by then, and again "
+            "until it's done if it has a time under \"Again until it's done\". Not for one that's done already. "
+            "{message} says what and in which step, and {task} only what.",
+        },
+        {
+            "id": "all_done",
+            "label": "When nothing is left to do",
+            "undoes": "to_do",
+            "help": "Once all that there was to do is done, or the program is finished. For a lamp or a buzzer that's "
+            "on until somebody has been there.",
         },
         {
             "id": "ends",
@@ -262,6 +278,17 @@ MODULE: FunctionModule = {
             "default": True,
             "help": "A computer without a clock of its own doesn't know the time until it has it from the network. "
             "What goes by this waits with it.",
+        },
+        {
+            "id": KEEP_RUNS,
+            "type": "integer",
+            "label": "Runs kept in the log",
+            "min": 0,
+            "max": 1000,
+            "default": 50,
+            "live": True,
+            "help": 'What happened in each run, step by step, is on this page under "Runs". With more than this the '
+            "oldest goes. 0 to log none.",
         },
     ],
     "commands": [
@@ -447,6 +474,15 @@ AT, OVER = "at", "over"
 REACHED, LATE, STANDS = "reached", "late", "stands"
 # What it has told of that's to do: the step and round, and the IDs
 TOLD = "told"
+# What it has told of before its time: the same for each. And of what's still to do, when it told of that last and how
+# often, by the task and its round
+SOON, ASKED = "soon", "asked"
+# What it told of can be further away again, which is seen to once its time goes on
+AWAY = "away"
+# How often it tells of something again at most, as nobody is there then, and how many of those that it told of before
+# their time it knows
+AGAIN_MOST, SOON_MOST = 30, 50
+NOTHING_LEFT = "Nothing is left to do"
 # Seconds it waits with those when it isn't known yet how long Mycodo was off: once the clock is right, it can go on
 # by itself
 CLOCK_COMES_WITHIN = 300.0
@@ -458,6 +494,8 @@ class RunProgram(Function):
     # Since when it waits for its first measurement. None: it doesn't yet, or it had one
     _first_since: float | None = None
     _had_one = False
+    # In how many seconds it wants to be run again, the soonest
+    _again: float | None = None
 
     def run(self) -> None:
         look = self._look()
@@ -467,7 +505,7 @@ class RunProgram(Function):
         self._follow(look)
         if look.measured and look.answer.stands is not None and look.answer.stands.near:
             # A sensor that says nothing any more doesn't have this run
-            self.run_again(self.options.max_age)
+            self._run_again(self.options.max_age)
         # It's known where it is, though not what it gives: a step that follows a schedule without points
         self.problem(look.answer.why if gives_nothing else self._unmeasured(look))
 
@@ -494,7 +532,7 @@ class RunProgram(Function):
             self._first_since = self._first_since if self._first_since is not None else now
             left = self._first_since + self.options.max_age - now
             if left > 0:
-                self.run_again(left)
+                self._run_again(left)
                 return ""
         return "The step waits: its measurement has no value that's new enough"
 
@@ -538,14 +576,15 @@ class RunProgram(Function):
         look = self._look()
         stands = look.answer.stands
         # What goes by it gets the other program a moment later: until then it gives nothing
-        stops = stands is not None and not (stands.finished or stands.frozen or stands.cut)
-        if stops:
-            self.program(self.options.program).stop()
+        leaves = stands is not None and not stands.finished
+        stops = stands is not None and leaves and not (stands.frozen or stands.cut)
+        if leaves:
+            self.program(self.options.program).leave()
         try:
             self.save_options(program=program)
         except ModuleError:
-            if stops:
-                self.program(self.options.program).resume()
+            if leaves:
+                self.program(self.options.program).stay(goes_on=stops)
             # It goes on as if nothing was: with what a step that ended just now has to run
             self._follow(look)
             raise
@@ -556,7 +595,7 @@ class RunProgram(Function):
         return says(look.answer, self._goal(look))
 
     def more_time(self, minutes: float) -> str:
-        return self._changed(lambda run: run.more_time(minutes * 60))
+        return self._changed(lambda run: run.more_time(minutes * 60), later=True)
 
     def done(self, task: str = "", round: int | None = None) -> str:
         look = self._look()
@@ -600,20 +639,35 @@ class RunProgram(Function):
     def start_over(self, on: date | None = None) -> str:
         return self._changed(lambda run: run.start_over(on), again=True, elsewhere=True)
 
-    def _changed(self, change: Any, again: bool = False, elsewhere: bool = False) -> str:
+    def _changed(self, change: Any, again: bool = False, elsewhere: bool = False, later: bool = False) -> str:
         """Change it, see to what follows from that at once, and say where it is now.
 
         :param again: the step it's in begins again, also when that's the one it was in
         :param elsewhere: it's put elsewhere, which doesn't end the step it was in. One that's resumed can be
             over at once, in the middle of its step: that one ends.
+        :param later: what's to do can come later than it would have
         """
         run = self.program(self.options.program)
         # What passed before that is seen to first
         self._follow(self._look())
         change(run)
         said, look = run.said, self._look()
+        if later or elsewhere:
+            self._comes_again(look)
         self._follow(look, again, elsewhere)
         return ". ".join(part for part in (says(look.answer, self._goal(look)), said) if part)
+
+    def _comes_again(self, look: Look) -> None:
+        """What it told of can be further away now than it was: it's told of once more when it comes."""
+        stands = look.answer.stands
+        if stands is None or stands.finished:
+            return
+        if self.run_state.get(SOON):
+            self._seen_to(AWAY, True)
+        was, here = self.run_state.get(TOLD), [stands.step, stands.round]
+        if isinstance(was, list) and was[0] == here:
+            there = {one.task for one in stands.to_do if one.due or one.done}
+            self._seen_to(TOLD, [here, [one for one in was[1] if one in there]])
 
     def _measured_by(self, value: str) -> Any:
         """The measurement for one of the program's values, by its ID."""
@@ -630,7 +684,12 @@ class RunProgram(Function):
 
     # What it does as it goes
 
+    def _run_again(self, seconds: float) -> None:
+        self._again = seconds if self._again is None else min(seconds, self._again)
+        self.run_again(self._again)
+
     def _follow(self, look: Look, again: bool = False, elsewhere: bool = False) -> None:
+        self._again = None
         stood = self.run_state.get(STANDS)
         lists = self._lists(look, again, elsewhere)
         if self.run_state.get(STANDS) and not stood:
@@ -645,10 +704,14 @@ class RunProgram(Function):
         when Mycodo stops before they're done."""
         answer, stands, was = look.answer, look.answer.stands, self.run_state.get(AT)
         if stands is None:
-            if was is not None and answer.what is Is.NOT_STARTED:
-                # It begins again on a date
-                del self.run_state[AT]
-            return []
+            if answer.what is not Is.NOT_STARTED:
+                return []
+            # It begins again on a date
+            asked = self.run_state.get(ASKED)
+            for each in (AT, SOON, ASKED):
+                self._seen_to(each, None)
+            nothing = {"step": 0, "step_name": "", "round": 0, "run_day": 0, "message": NOTHING_LEFT}
+            return [("all_done", nothing)] if asked else []
         if isinstance(was, list) and was[0] in look.carried:
             # Another program was picked, and goes on in the step of its number: that one has begun
             was = self.run_state[AT] = [look.carried[was[0]], was[1]]
@@ -682,10 +745,13 @@ class RunProgram(Function):
             self.run_state[AT] = now
             for each in (REACHED, LATE, TOLD):
                 self._seen_to(each, None)
+            if again:
+                self._seen_to(SOON, None)
         elif self.run_state.get(STANDS) and not stands.cut:
             lists.append(("goes_on", self._values(answer, "goes_on")))
         due = [(one.task, one.text) for one in stands.to_do if one.due and not one.done]
-        return [*lists, *self._of_the_measurement(look), *self._tell_of(answer, due)]
+        lists += [*self._of_the_measurement(look), *self._tell_of(answer, due)]
+        return [*lists, *self._tell_before(answer), *self._tell_again(look)]
 
     def _tell_of(
         self, answer: MethodAnswer, due: Iterable[tuple[str, str]], passed: Passed | None = None
@@ -704,7 +770,72 @@ class RunProgram(Function):
             self.run_state[TOLD] = [here, [*told, *(task for task, _ in new)]]
         values = self._values(answer, "to_do", passed)
         step = f"step {values['step']}" + (f", {values['step_name']}" if values["step_name"] else "")
+        values["needed"] = "now"
         return [("to_do", values | {"task": text, "message": f"To do in {step}: {text}"}) for _, text in new]
+
+    def _tell_before(self, answer: MethodAnswer) -> list[tuple[str, Mapping[str, Any]]]:
+        """The list for each thing to do that comes soon, once for each time it comes."""
+        stands = answer.stands
+        assert stands is not None
+        if stands.soon_in is not None:
+            self._run_again(stands.soon_in)
+        # One that stood meanwhile isn't told of twice. One that's further away since is
+        told = [str(one) for one in self.run_state.get(SOON) or ()]
+        if stands.counting and self._seen_to(AWAY, None):
+            comes = {f"{one.task}:{one.round}" for one in stands.soon}
+            told = [one for one in told if one in comes]
+            self._seen_to(SOON, told or None)
+        new = {f"{one.task}:{one.round}": one for one in stands.soon if f"{one.task}:{one.round}" not in told}
+        if new:
+            self.run_state[SOON] = [*told, *new][-SOON_MOST:]
+        lists: list[tuple[str, Mapping[str, Any]]] = []
+        for one in new.values():
+            step = f"step {one.number}" + (f", {one.name}" if one.name else "")
+            message = f"In {time_left(one.left)}, in {step}: {one.text}"
+            values = {"step": one.number, "step_name": one.name, "round": one.round, "run_day": stands.run_day}
+            lists.append(("soon", values | {"task": one.text, "message": message, "needed": "soon"}))
+        return lists
+
+    def _tell_again(self, look: Look) -> list[tuple[str, Mapping[str, Any]]]:
+        """The list for each thing that's still to do and is told of again until it's done, also when its step is over,
+        and the one for when nothing is left to do."""
+        stands, now = look.answer.stands, time.time()
+        assert stands is not None
+        if stands.cut:
+            # Somebody has to be there for more than that
+            return []
+        still: dict[str, ToDo | Missed] = {}
+        if not stands.finished:
+            still |= {f"{one.task}:{one.round}": one for one in look.missed}
+            still |= {f"{one.task}:{stands.round}": one for one in stands.to_do if one.due and not one.done}
+        before = self.run_state.get(ASKED)
+        asked = before if isinstance(before, dict) else {}
+        found: dict[str, list[float]] = {}
+        lists: list[tuple[str, Mapping[str, Any]]] = []
+        for key, one in still.items():
+            last, often = asked.get(key) or (now, 0)
+            if one.again > 0 and often < AGAIN_MOST:
+                # One from later than now is from before the clock was set
+                last = min(last, now)
+                if now - last >= one.again:
+                    last, often = now, often + 1
+                    lists.append(("to_do", self._still_to_do(look.answer, one)))
+                self._run_again(last + one.again - now)
+            found[key] = [last, often]
+        if found != asked:
+            self._seen_to(ASKED, found or None)
+        if asked and not found:
+            values = self._values(look.answer, "all_done") | {"message": NOTHING_LEFT}
+            lists.append(("all_done", values))
+        return lists
+
+    def _still_to_do(self, answer: MethodAnswer, one: ToDo | Missed) -> dict[str, Any]:
+        stands = answer.stands
+        assert stands is not None
+        number, name = (one.number, one.name) if isinstance(one, Missed) else (stands.number, stands.name)
+        step = f"step {number}" + (f", {name}" if name else "")
+        said = {"step": number, "step_name": name, "task": one.text, "message": f"Still to do in {step}: {one.text}"}
+        return self._values(answer, "to_do") | said | {"needed": "still"}
 
     def _of_the_measurement(self, look: Look) -> list[tuple[str, Mapping[str, Any]]]:
         """The lists that are due in the step it's in, for one that waits for a measurement: each once."""

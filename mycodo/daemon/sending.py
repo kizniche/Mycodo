@@ -69,6 +69,8 @@ class Mail:
     tag: str = ""
     # For email: others than those that are set up
     to: tuple[str, ...] = ()
+    # The page of Mycodo's that it opens, if it's known where that is
+    link: str = ""
 
 
 def send(way: str, settings: Mapping[str, Any], mail: Mail) -> None:
@@ -107,6 +109,8 @@ def _by_ntfy(settings: Mapping[str, Any], mail: Mail) -> None:
     }
     if mail.tag:
         asked["tags"] = [mail.tag]
+    if mail.link:
+        asked["click"] = mail.link
     request = urllib.request.Request(server, method="POST", data=json.dumps(asked).encode())
     request.add_header("Content-Type", "application/json")
     request.add_header("User-Agent", "Mycodo")
@@ -197,7 +201,8 @@ def _by_email(settings: Mapping[str, Any], mail: Mail) -> None:
     message["Date"], message["Message-ID"] = formatdate(localtime=True), make_msgid(domain=sender.rpartition("@")[2])
     # So that a mailbox that answers by itself doesn't answer this
     message["Auto-Submitted"] = "auto-generated"
-    message.set_content(sound(mail.text) or _one_line(mail.title))
+    text = sound(mail.text) or _one_line(mail.title)
+    message.set_content(f"{text}\n\n{mail.link}" if mail.link else text)
     host, how = str(settings["email_server"]), settings["email_encryption"]
     port = int(settings["email_port"] or USUAL_PORTS[how])
     where = f"{host}:{port}"

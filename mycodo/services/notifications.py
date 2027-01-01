@@ -222,7 +222,7 @@ OPTIONS: list[Option] = [
         "required": True,
         "help": "A broken network can stop twenty devices at once. Problems over this limit are put together in the "
         "next message, and that Mycodo itself ended unexpectedly is always told. Messages that your own Functions "
-        "send with an Action are counted apart, with the same limit.",
+        "send with an Action are counted apart, with the same limit. What's to do in a program is told in any case.",
     },
     {
         "id": "name",
@@ -231,6 +231,16 @@ OPTIONS: list[Option] = [
         "section": "All messages",
         "max_length": 40,
         "help": "Put in front of every title, for when you have more than one Mycodo. Empty: nothing.",
+    },
+    {
+        "id": "address",
+        "type": "text",
+        "label": "Address of this Mycodo",
+        "section": "All messages",
+        "max_length": 300,
+        "help": "As you open it in your browser, such as https://192.168.1.20. A message then opens the page of the "
+        "device it's about, for example to press Done. Empty: messages open nothing. The server that a message goes "
+        "through sees this address.",
     },
 ]
 SECRETS = tuple(option["id"] for option in OPTIONS if option["type"] == "secret")
@@ -318,23 +328,35 @@ class NotificationService:
 _KNOWN = {option["id"] for option in OPTIONS}
 
 
+def _server(typed: str | None) -> str | None:
+    """An address as it's used: how it's asked, the server's name and its port. None for one that's something else."""
+    try:
+        parts = urlsplit((typed or "").rstrip("/"))
+        right = parts.scheme in ("http", "https") and bool(_HOST.fullmatch(parts.hostname or "")) and parts.port != 0
+    except ValueError:
+        return None
+    if not right or parts.path or parts.query or parts.fragment or "@" in parts.netloc or "\\" in parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def _wrong(values: dict[str, Any]) -> dict[str, str]:
     """What the kinds of the settings don't say themselves. Tidies up what's right."""
     errors = {}
+    if values["address"]:
+        address = _server(values["address"])
+        if address is None:
+            errors["address"] = "An address such as https://192.168.1.20, with nothing after the name"
+        else:
+            values["address"] = address
     if values["ntfy"]:
         if not re.fullmatch(r"[-_A-Za-z0-9]{1,64}", values["ntfy_topic"] or ""):
             errors["ntfy_topic"] = "A topic has letters, digits, - and _ only"
-        try:
-            parts = urlsplit((values["ntfy_server"] or "").rstrip("/"))
-            right = (
-                parts.scheme in ("http", "https") and bool(_HOST.fullmatch(parts.hostname or "")) and parts.port != 0
-            )
-        except ValueError:
-            right = False
-        if not right or parts.path or parts.query or parts.fragment or "@" in parts.netloc or "\\" in parts.netloc:
+        server = _server(values["ntfy_server"])
+        if server is None:
             errors["ntfy_server"] = "An address such as https://ntfy.sh, with nothing after the name"
         else:
-            values["ntfy_server"] = f"{parts.scheme}://{parts.netloc}"
+            values["ntfy_server"] = server
         if re.search(r"[^\x21-\x7e]", values["ntfy_token"] or ""):
             errors["ntfy_token"] = "A token has no spaces and no letters with accents. Copy it again"
     if values["email"]:

@@ -735,6 +735,32 @@ def test_whats_to_do_in_a_step(client, methods):  # noqa: F811
     assert methods.get(mash.id).rows[0].options["tasks"] == []
 
 
+def test_the_reminders_of_something_to_do(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    rows = f"/methods/{mash.id}/rows"
+    form = fields(client.post(rows, data=table(client, mash) | {"do": "task.0"}, headers=HTMX).text, 'id="rows-form"')
+    assert form["row.0.task0_heads_up"] == form["row.0.task0_again"] == ""
+    form |= {"row.0.task0_text": "Stir", "row.0.task0_heads_up": "5", "row.0.task0_again": "1.5"}
+    sent = client.post(rows, data=form)
+    assert sent.status_code == 303, said(sent)
+
+    def stored():
+        [task] = methods.get(mash.id).rows[0].options["tasks"]
+        return task["heads_up"], task["again"]
+
+    assert stored() == (300.0, 90.0)
+    shown = table(client, mash)
+    assert (shown["row.0.task0_heads_up"], shown["row.0.task0_again"]) == ("5", "1.5")
+    client.post(rows, data=shown)
+    assert stored() == (300.0, 90.0)
+    refused = client.post(rows, data=shown | {"row.0.task0_again": "0.5"})
+    assert refused.status_code == 400 and '"Stir" can be told of again after 1 minute at the soonest' in said(refused)
+    refused = client.post(rows, data=shown | {"row.0.task0_heads_up": "early"})
+    assert refused.status_code == 400 and 'when "Stir" is told of before it comes needs a number' in said(refused)
+    client.post(rows, data=shown | {"row.0.task0_again": "", "row.0.task0_heads_up": "0"})
+    assert stored() == (0.0, 0.0)
+
+
 def test_a_row_with_only_something_to_do_is_not_an_empty_one(client, methods):  # noqa: F811
     mash = soaks(methods)
     form = table(client, mash) | {"row.2.task0_text": "Clean up", "row.2.does": "stay"}

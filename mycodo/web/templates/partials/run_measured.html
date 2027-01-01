@@ -1,0 +1,8 @@
+{# What was measured in a step of a run. Needs series and found: lowest, average and highest of each, or nothing #}
+{% if unread %}<p class="warn-text small">{{ unread }}</p>
+{% elif found|select|list %}
+<table class="run-measured">
+  <thead><tr><th>{{ _("Measured") }}</th><th>{{ _("Lowest") }}</th><th>{{ _("Average") }}</th><th>{{ _("Highest") }}</th></tr></thead>
+  <tbody>{% for one in found %}{% if one %}<tr><td>{{ series[loop.index0].name }}</td>{% for value in one %}<td class="nowrap">{{ value }}</td>{% endfor %}</tr>{% endif %}{% endfor %}</tbody>
+</table>
+{% endif %}

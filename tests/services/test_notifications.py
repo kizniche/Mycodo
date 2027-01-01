@@ -100,12 +100,21 @@ def test_a_secret_is_only_for_the_server_it_was_saved_with(service):
         (EMAIL | {"email_user": None, "email_from": "me@example.org", "email_password": "x"}, "email_user"),
         ({"after_outputs": -1}, "after_outputs"),
         ({"most": 0}, "most"),
+        ({"address": "192.168.1.20"}, "address"),
+        ({"address": "https://192.168.1.20/devices"}, "address"),
+        ({"address": "javascript:alert(1)"}, "address"),
         ({"other": 1}, "other"),
     ],
 )
 def test_what_isnt_right_is_said_at_its_field(service, given, where):
     assert list(wrong(service, **given)) == [where]
     assert service.ways() == []
+
+
+def test_the_address_a_message_opens(service):
+    assert not service.values()["address"]
+    service.save({"address": "https://192.168.1.20:8444/"})
+    assert service.values()["address"] == "https://192.168.1.20:8444"
 
 
 def test_a_way_thats_off_can_be_half_filled_in(service):

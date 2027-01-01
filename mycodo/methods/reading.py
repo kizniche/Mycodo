@@ -386,6 +386,9 @@ class _Reading:
             longest_left=longest,
             attended=step.attended and not finished,
         )
+        if id == self.top and self.place is not None and not finished:
+            told, more_in = programs.soon(program, self.place, self.at)
+            where = dataclasses.replace(where, soon=told, soon_in=more_in)
         if id == self.top:
             goes_on = not finished or program.end is End.LAST or last_goes_on
             its = programs.others_of(program, step)

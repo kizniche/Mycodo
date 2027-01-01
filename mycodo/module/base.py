@@ -257,7 +257,9 @@ class Context(Protocol):
 
     def end_actions(self) -> None: ...
 
-    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str: ...
+    def send_message(
+        self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = (), needed: str = ""
+    ) -> str: ...
 
 
 class Module:
@@ -315,7 +317,9 @@ class Module:
         "calibrate")``."""
         return self._context.devices
 
-    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+    def send_message(
+        self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = (), needed: str = ""
+    ) -> str:
         """Send the user a message, by every way that's set up on Mycodo's Notifications page. ``by`` can name
         some of them: ``["ntfy"]``, ``["email"]``. Without a title it has the device's name.
 
@@ -325,8 +329,13 @@ class Module:
         at every run. A device with a problem doesn't need this, since Mycodo tells of that itself.
 
         ``to`` is for Mycodo's own modules: other addresses than those that are set up.
+
+        ``needed`` is for when somebody has something to do: ``"now"``, ``"still"`` when that's told of again, or
+        ``"soon"`` for a word some time before. Those don't count toward the user's limit, but are 60 in an hour at
+        most, and ``"still"`` isn't sent after 40. With ``"now"`` and ``"still"`` ntfy also wakes up a phone that only
+        shows what's important.
         """
-        return self._context.send_message(text, title, by, to)
+        return self._context.send_message(text, title, by, to, needed)
 
     @property
     def units(self) -> Any:

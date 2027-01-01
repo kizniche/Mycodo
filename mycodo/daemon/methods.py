@@ -17,19 +17,20 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from datetime import time as time_of_day
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
 from mycodo import methods as calc
 from mycodo.db import Database, DeviceState
-from mycodo.methods import Answer, Cycle, Is, Method, MethodError, Place, Program, Record, Repeat, Schedule
+from mycodo.methods import Answer, Cycle, Is, Method, MethodError, Passed, Place, Program, Record, Repeat, Schedule
 from mycodo.module import ModuleError
-from mycodo.module.program import PROGRAM
+from mycodo.module.program import PROGRAM, Missed
 from mycodo.registry.options import Chosen
 from mycodo.services import MethodService, ServiceError
 from mycodo.services.devices import METHOD_KEY
@@ -46,7 +47,9 @@ from mycodo.services.places import (
     new_day,
     passed_too,
     record_of,
+    went_on_after,
 )
+from mycodo.services.runs import LOG, PICKED, Entry, Over, RunLog, Said, What, happened
 from mycodo.zone import system_zone
 
 if TYPE_CHECKING:
@@ -77,6 +80,12 @@ CHANGES: dict[str, Callable[[Program, Record, datetime, time_of_day | None], Pla
     "previous_step": calc.previous_step,
     "stop": calc.stop,
 }
+
+
+# What a module does with its program as it begins another, or stays with it after all
+LEAVE, STAY = "leave", "stay"
+# So many runs that were over while the clock was wrong are put right with it
+BEFORE_MOST = 20
 
 
 def _holds(method: Method) -> set[str]:
@@ -141,6 +150,9 @@ def _moved(kept: dict[str, Any], seconds: float, was_right: bool, right: bool) -
     kept = dict(kept)
     record = Record.from_plain(kept["record"]) if isinstance(kept.get("record"), Mapping) else None
     written_right = kept.get("clock_right") is not False
+    if right and isinstance(log := kept.get(LOG), Mapping) and "before" in log:
+        # The log of those runs is moved along with this one's: see _logs_of
+        kept[LOG] = {name: one for name, one in log.items() if name != "before"}
     if seconds and (ran := Ran.of(kept)) is not None and ran.at is not None and (was_right or not ran.right):
         kept["ran"] = dataclasses.replace(ran, at=ran.at + timedelta(seconds=seconds)).plain()
     if seconds and (was_right or not written_right):
@@ -157,6 +169,13 @@ def _moved(kept: dict[str, Any], seconds: float, was_right: bool, right: bool) -
     if record is not None:
         kept["record"] = dataclasses.replace(record, clock_right=record.clock_right or right).plain()
     return kept
+
+
+def _logs_of(kept: Mapping[str, Any]) -> list[str]:
+    """The runs in the log that were written while the clock was wrong, as far as a place knows: its own, and those
+    that were over since."""
+    log = kept.get(LOG)
+    return [str(one) for one in (*(log.get("before") or ()), log["id"])] if isinstance(log, Mapping) else []
 
 
 def _needs_the_clock(one: Picked, kept: Mapping[str, Any] | None, run: str) -> bool:
@@ -208,6 +227,8 @@ class Methods:
         # was by itself. Modules' threads read and write them, each as a whole.
         self.runs: dict[str, RunAsKept] = {}
         self.on_run: Callable[[str], None] = lambda run_id: None
+        # What happened in them
+        self.log = RunLog(database)
 
     def now(self, jumped: float | None = None) -> datetime:
         """The time, in the system's zone. When the clock was just set, it's as it was before until the
@@ -274,12 +295,16 @@ class Methods:
 
         :param right: whether it was right after that. It can be set once more before this is written
         """
+        logged = []
         with self._database.write() as session:
             for row in session.scalars(
                 select(DeviceState).where(DeviceState.key.startswith(METHOD_KEY, autoescape=True))
             ):
                 if row.device_id not in running and isinstance(row.value, dict):
+                    logged += _logs_of(row.value)
                     row.value = _moved(row.value, seconds, was_right, right)
+        if logged and not was_right and (seconds or right):
+            self.log.clock_was_set(logged, seconds, right)
 
     # The runs that others read by
 
@@ -291,6 +316,7 @@ class Methods:
         """
         jumped = self.seen.jumped
         picked = self.pick({run_id: {PROGRAM: chosen}})[run_id][PROGRAM] if chosen is not None else None
+        logs: list[Said] = []
         with self._database.write() as session:
             row = session.get(DeviceState, (run_id, METHOD_KEY + PROGRAM))
             kept = row.value if row is not None and isinstance(row.value, dict) else None
@@ -301,11 +327,20 @@ class Methods:
                 looked = after_off(picked.method, picked.chosen, kept, now, self.run, right)
                 if looked is not None:
                     # Before anything reads by it: after a long time off nothing is switched on
+                    off = went_on_after(kept, looked, now, right)
+                    looked, said = _said(run_id, picked, kept, looked, _newly_passed(kept, looked), now, off=off)
+                    logs += [said] if said is not None else []
                     row.value = kept = looked
             if row is not None and kept is not None and picked is not None and old is not None:
                 gone = _gone_on(old, picked, kept, self.now(jumped))
                 if gone is not None:
-                    row.value = kept = gone.kept(kept, picked.id, _steps(picked.method))
+                    there = gone.kept(kept, picked.id, _steps(picked.method))
+                    do = PICKED if old.method != picked.method else ""
+                    there, said = _said(run_id, picked, kept, there, gone.passed, self.now(jumped), do)
+                    logs += [said] if said is not None else []
+                    row.value = kept = there
+        for said in logs:
+            self.log.write(said)
         return RunAsKept(name, picked, kept, jumped, waits)
 
     def run_now(self, run: RunAsKept) -> tuple[Place | None, datetime]:
@@ -333,7 +368,68 @@ def _happened(record: Record, found: Place) -> bool:
         return True
     if record.waiting != found.waiting or (record.finished is None) != (found.record.finished is None):
         return True
-    return any(getattr(before, name) != getattr(now, name) for name in ("reached", "line", "late", "cut"))
+    return any(getattr(before, name) != getattr(now, name) for name in ("reached", "line", "late", "cut", "done"))
+
+
+def _newly_passed(before: Mapping[str, Any], now: Mapping[str, Any]) -> tuple[Passed, ...]:
+    """The steps that a place passed between these two, as they're kept for its module."""
+    known = list(before.get("passed") or ())
+    found = (Passed.from_plain(one) for one in now.get("passed") or () if one not in known)
+    return tuple(one for one in found if one is not None)
+
+
+def _said(
+    device_id: str,
+    one: Picked,
+    kept: Mapping[str, Any],
+    now: dict[str, Any],
+    passed: Sequence[Passed],
+    at: datetime,
+    do: str = "",
+    given: Mapping[str, Any] | None = None,
+    off: float | None = None,
+) -> tuple[dict[str, Any], Said | None]:
+    """What to log of a run that was at a place and is at another now, as they're kept. Returns the second one, which
+    says which run of the log it is, and what's said, or None for nothing."""
+    program, log = one.method, kept.get(LOG)
+    if not isinstance(program, Program) or not program.steps or not isinstance(now.get("record"), Mapping):
+        return now, None
+    if not isinstance(log, Mapping):
+        # It began before there was a log
+        log = {"id": str(uuid.uuid4())}
+    record = record_of(now, at)
+    before = record_of(kept, at) if log.get("began") and isinstance(kept.get("record"), Mapping) else None
+    now = {**now, LOG: dict(log)}
+    leaves = bool(log.get("leaves"))
+    if do == LEAVE:
+        now[LOG]["leaves"] = True
+    elif do != PICKED:
+        now[LOG].pop("leaves", None)
+    if record.began is None or record.began > at or (before is None and _is_over(kept)):
+        return now, None
+    entries = happened(program, before, record, passed, at.astimezone(UTC), do, given, off)
+    if do in (LEAVE, STAY) or (do == PICKED and leaves):
+        # On the way to another program, which begins a run of its own: no user did any of that
+        entries = [one for one in entries if one.what not in (What.STOPPED, What.GOES_ON, What.PROGRAM)]
+    if not entries:
+        return now, None
+    now[LOG]["began"] = True
+    how = Over.FINISHED if record.finished is not None else ""
+    return now, Said(device_id, str(log["id"]), one.id, record.began, tuple(entries), record.finished, how)
+
+
+def _is_over(kept: Mapping[str, Any] | None) -> bool:
+    record = (kept or {}).get("record")
+    return isinstance(record, Mapping) and bool(record.get("finished"))
+
+
+def _over(device_id: str, kept: Mapping[str, Any] | None, now: datetime) -> Said | None:
+    """That a run is over as another begins. None for one that was over already, or never began."""
+    log = (kept or {}).get(LOG)
+    if kept is None or not isinstance(log, Mapping) or not log.get("began") or _is_over(kept):
+        return None
+    at = now.astimezone(UTC)
+    return Said(device_id, str(log["id"]), str(kept.get("method") or ""), at, (), at, Over.AGAIN)
 
 
 def _counts(record: Record) -> bool:
@@ -359,14 +455,16 @@ class DeviceMethods:
         period: Callable[[], float | None],
         chosen: Callable[[], Mapping[str, Chosen]] = dict,
         run: Callable[[], tuple[str, str, bool]] | None = None,
+        keep: Callable[[], int] = int,
     ) -> None:
         """
+        :param keep: how many of its runs are logged
         :param period: seconds between two runs of the device, or None
         :param chosen: the method in each of its options, also in those that aren't in use
         :param run: for a run that others read by: its ID, its name and whether it waits for the clock
         """
         self._methods, self._state, self._log = methods, state, log
-        self._period, self._chosen, self._run = period, chosen, run
+        self._period, self._chosen, self._run, self._log_of = period, chosen, run, keep
         self._lock = threading.Lock()
         # The clock as it was when this device's places were last moved: they and the time belong together
         self._jumped, self._right = methods.seen.jumped, methods.seen.right
@@ -474,7 +572,8 @@ class DeviceMethods:
         looked = after_off(one.method, one.chosen, kept, now, self._methods.run, self._right)
         if looked is None:
             return False
-        self._keep(option, looked)
+        off = went_on_after(kept, looked, now, self._right)
+        self._keep(option, self._logged(option, one, kept, looked, _newly_passed(kept, looked), off=off))
         return True
 
     def _go_on(self, option: str, old: Picked, new: Picked, now: datetime) -> dict[str, Any] | None:
@@ -488,9 +587,34 @@ class DeviceMethods:
             self._log.info("The program that's picked begins from its start: %s", error)
             return kept
         if gone is not None:
-            kept = gone.kept(kept, new.id, _steps(new.method))
+            now_kept = gone.kept(kept, new.id, _steps(new.method))
+            kept = self._logged(option, new, kept, now_kept, gone.passed, PICKED if old.method != new.method else "")
             self._keep(option, kept)
         return kept
+
+    # What's logged of a run
+
+    def _logged(
+        self,
+        option: str,
+        one: Picked,
+        kept: Mapping[str, Any],
+        now: dict[str, Any],
+        passed: Sequence[Passed],
+        do: str = "",
+        given: Mapping[str, Any] | None = None,
+        off: float | None = None,
+    ) -> dict[str, Any]:
+        """Have logged what happened to a run between two of its places, as they're kept. Returns the second one."""
+        if self._run is None or option != PROGRAM:
+            return now
+        now, said = _said(self._run()[0], one, kept, now, passed, self._now(), do, given, off)
+        if said is not None:
+            self._write_down(dataclasses.replace(said, keep=self._log_of(), clock_right=self._right))
+        return now
+
+    def _write_down(self, said: Said) -> None:
+        self._state.after(lambda: self._methods.log.write(said))
 
     def start_over(self, which: str = "") -> bool:
         """Begin again with the method of an option, or of every one in a list of that ID. Returns whether
@@ -570,6 +694,13 @@ class DeviceMethods:
             kept["on"] = one.chosen.starts_on.isoformat()
         if option in self._tells:
             kept["tells"] = True
+        if self._run is not None and option == PROGRAM:
+            if (said := _over(self._run()[0], self._kept(option), now)) is not None:
+                self._write_down(said)
+            kept[LOG] = {"id": str(uuid.uuid4())}
+            if not self._right and (over := _logs_of(self._kept(option) or {})):
+                # What's logged of them by this clock is moved along once it's right
+                kept[LOG]["before"] = over[-BEFORE_MOST:]
         self._keep(option, kept)
 
     def _start(self, kept: Mapping[str, Any]) -> datetime:
@@ -655,19 +786,39 @@ class DeviceMethods:
             self._put(option, program, kept, found)
         return found
 
-    def _put(self, option: str, program: Program, kept: dict[str, Any], found: Place) -> None:
+    def _put(
+        self,
+        option: str,
+        program: Program,
+        kept: dict[str, Any],
+        found: Place,
+        do: str = "",
+        given: Mapping[str, Any] | None = None,
+    ) -> None:
         """Write a place down, with the steps it passed for a module that wants to know them."""
-        self._keep(option, self._with(program, kept, found))
+        self._keep(option, self._with(option, program, kept, found, do, given))
 
-    def _with(self, program: Program, kept: dict[str, Any], found: Place) -> dict[str, Any]:
-        """What's kept of a program that's at a place now."""
+    def _with(
+        self,
+        option: str,
+        program: Program,
+        kept: dict[str, Any],
+        found: Place,
+        do: str = "",
+        given: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """What's kept of a program that's at a place now, which is logged where it's a run's.
+
+        :param do: what a user did for it, with what was ``given``
+        """
         now = passed_too(kept, found.passed, len(program.steps))
         now = missed_before(program, found.record, now) | {"record": found.record.plain()}
         if calc.can_stand(program):
             now["here"] = self._methods.run
             if not found.cut:
                 now["ran"] = self._ran()
-        return now
+        one = self._picked.get(option)
+        return now if one is None else self._logged(option, one, kept, now, found.passed, do, given)
 
     def _ran(self) -> dict[str, Any]:
         return Ran.now(self._methods.run, self._now(), self._right).plain()
@@ -706,7 +857,7 @@ class DeviceMethods:
         found = calc.told(program, record, now, measured, passed, begins, most=STEPS_AT_ONCE)
         happened = _happened(record, found)
         if found.record != record or "record" not in kept:
-            kept = self._with(program, kept, found)
+            kept = self._with(option, program, kept, found)
             self._state.hold(METHOD_KEY + option, kept)
             self._share()
         due = steady - self._saved.get(option, float("-inf")) >= SAVED_EVERY
@@ -771,7 +922,9 @@ class DeviceMethods:
             self._keep(option, kept)
         over_in = calc.over_in(program, record_of(kept, self._now()))
         if not answer.stands.finished:
-            found["missed"] = [one.plain() for one in missed_of(kept)]
+            again = {task.id: task.again for step in program.steps for task in step.tasks}
+            missed = (dataclasses.replace(one, again=again.get(one.task, 0.0)) for one in missed_of(kept))
+            found["missed"] = [one.plain() for one in missed]
         return found | told | ({"over_in": over_in.plain()} if over_in is not None else {})
 
     def _change(
@@ -802,6 +955,7 @@ class DeviceMethods:
             if its and (here is None or here.done or not here.due):
                 # That of a step before, or of the round before
                 self._keep(option, {**kept, "missed": [one.plain() for one in missed if one not in its]})
+                self._did_later(option, one, kept, its)
                 return said
             if here is None:
                 raise ModuleError("That isn't to do any more")
@@ -821,6 +975,12 @@ class DeviceMethods:
                 done = calc.done(program, record, str(given.get("task") or ""), now, begins)
             elif do == "set_value":
                 done = self._set_value(program, record, now, begins, given)
+            elif do == LEAVE and not (found.frozen or found.cut):
+                done = calc.stop(program, record, now, begins)
+            elif do == STAY and given.get("goes_on"):
+                done = calc.resume(program, record, now, begins)
+            elif do in (LEAVE, STAY):
+                done = calc.place(program, record, now, begins)
             elif do in CHANGES:
                 done = CHANGES[do](program, record, now, begins)
             else:
@@ -833,8 +993,20 @@ class DeviceMethods:
             changed = {name for name in calc.MOMENTS if getattr(done.record, name) != getattr(before, name)}
             changed |= {calc.OWN} if do == "set_value" else set()
             kept = {**kept, "wrong": sorted(changed | set(kept.get("wrong") or ()))}
-        self._put(option, program, kept, done)
+        self._put(option, program, kept, done, do, given)
         return said
+
+    def _did_later(self, option: str, one: Picked, kept: Mapping[str, Any], missed: Sequence[Missed]) -> None:
+        """Something that was to do in a step that's over was done."""
+        now, log = self._now().astimezone(UTC), kept.get(LOG)
+        if self._run is None or option != PROGRAM or not isinstance(log, Mapping) or not log.get("began"):
+            return
+        more = {"later": True}
+        did = tuple(
+            Entry(now, What.DONE, "", each.number, each.round, each.name, {"task": each.text} | more) for each in missed
+        )
+        said = Said(self._run()[0], str(log["id"]), one.id, now, did, clock_right=self._right)
+        self._write_down(said)
 
     @staticmethod
     def _set_value(
@@ -894,7 +1066,10 @@ class DeviceMethods:
             for option in self._places():
                 kept = self._kept(option)
                 if kept is not None and (seconds or kept.get("clock_right") is False or kept.get("wrong")):
+                    logs = _logs_of(kept)
                     self._keep(option, kept := _moved(kept, seconds, was_right, self._right))
+                    if logs and not was_right and (seconds or self._right):
+                        self._state.after(partial(self._methods.log.clock_was_set, logs, seconds, self._right))
                 if kept is not None and (one := self._picked.get(option)) is not None:
                     self._look_after_off(option, one, kept, self._now())
             self._share()

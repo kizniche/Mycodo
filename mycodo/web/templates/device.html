@@ -35,6 +35,12 @@
   <div id="run-place" data-device="{{ device.id }}" data-on="status" hx-get="{{ here }}/run" hx-trigger="refresh" data-every="120" hx-swap="innerHTML">{% include "partials/run_place.html" %}</div>
 </section>
 {% endif %}
+{% if device.module == "run_program" %}
+<section class="card" data-live>
+  <h2><a href="{{ here }}/runs">{{ _("Runs") }}</a></h2>
+  <div data-device="{{ device.id }}" data-on="status" hx-get="{{ here }}/runs/newest" hx-trigger="load, refresh" data-every="300" hx-swap="innerHTML"></div>
+</section>
+{% endif %}
 
 {% if commands and may_run and device.enabled %}{% include "partials/commands.html" %}{% endif %}
 

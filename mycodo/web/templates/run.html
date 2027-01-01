@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ run.info.program }} · {{ device.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/functions">{{ _("Functions") }}</a> › <a href="{{ here }}">{{ device.name }}</a> › <a href="{{ here }}/runs">{{ _("Runs") }}</a> › <time data-with-day datetime="{{ run.info.began.isoformat() }}">{{ run.info.began.isoformat()|clock }}</time>{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>{{ run.info.program }}</h2>
+  <p>{% if run.info.ended %}{{ _(run.how) }} <time data-with-day datetime="{{ run.info.ended.isoformat() }}">{{ run.info.ended.isoformat()|clock }}</time>, {{ _("after %(time)s", time=run.lasted) }}{% else %}{{ _("It runs, for %(time)s now", time=run.lasted) }}{% endif %}</p>
+  {% if unread %}<p class="warn-text">{{ unread }}</p>{% endif %}
+  {% if more %}<p class="muted">{{ _("Its newest %(count)s steps. %(more)s came before them.", count=rows|length, more=more) }}</p>{% endif %}
+  {% if first and not more %}<ul class="happened">{% for one in first %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}</ul>{% endif %}
+  <ol class="run-steps">
+    {% for row in rows %}
+    {% set index = more + loop.index0 %}
+    <li>
+      <div class="run-step">
+        <span><b>{{ row.number }}{% if row.name %}. {{ row.name }}{% endif %}</b>{% if row.value %} {{ row.value }}{% endif %}{% if row.round > 1 %} <span class="muted small">{{ _("round %(round)s", round=row.round) }}</span>{% endif %}</span>
+        <span>{{ row.lasted }}{% if row.planned and row.planned != row.lasted %} <span class="muted">({{ _("planned: %(time)s", time=row.planned) }})</span>{% endif %}</span>
+      </div>
+      <ul class="happened">
+        <li><time datetime="{{ row.began.isoformat() }}">{{ row.began.isoformat()|clock }}</time> <span>{{ _("Begins") }}</span></li>
+        {% for one in row.happened %}<li><time datetime="{{ one.at.isoformat() }}">{{ one.at.isoformat()|clock }}</time> <span>{{ one.text }}</span></li>{% endfor %}
+        {% if row.ended %}<li><time datetime="{{ row.ended.isoformat() }}">{{ row.ended.isoformat()|clock }}</time> <span>{{ row.how }}</span></li>{% else %}<li><span class="tag running">{{ _("Now") }}</span></li>{% endif %}
+      </ul>
+      {% if measured %}<div hx-get="{{ here }}/runs/{{ run.info.id }}/measured?step={{ index }}" hx-trigger="revealed" hx-swap="innerHTML"></div>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% if may_run %}
+<form class="card form" method="post" action="{{ here }}/runs/{{ run.info.id }}/note">
+  <h2>{{ _("Note") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field{% if problem %} invalid{% endif %}">
+    <label>{{ _("How it went, for the next time") }}<textarea name="note" rows="4" maxlength="5000">{{ note if note is not none else run.info.note }}</textarea></label>
+    {% if problem %}<span class="error" role="alert">{{ problem }}</span>{% endif %}
+  </div>
+  <div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>
+</form>
+{% elif run.info.note %}
+<section class="card"><h2>{{ _("Note") }}</h2><p class="kept-lines">{{ run.info.note }}</p></section>
+{% endif %}
+{% if may_edit and run.info.ended %}<p><a class="button danger" href="{{ here }}/runs/{{ run.info.id }}/delete">{{ _("Delete") }}</a></p>{% endif %}
+{% endblock %}

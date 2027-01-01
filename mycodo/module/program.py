@@ -19,6 +19,8 @@ from mycodo.methods import Answer, Passed
 # The Function that comes with Mycodo and runs a program that others read by, and its options for the program
 # and for the time of day a new day begins at
 RUN_MODULE, PROGRAM, DAY_BEGINS, WAIT_FOR_CLOCK = "run_program", "program", "day_begins", "wait_for_clock"
+# The option of how many of its runs are kept in the log
+KEEP_RUNS = "keep_runs"
 # Seconds a measurement that a step waits for counts, until a user sets something else
 COUNTS_FOR = 120.0
 # Seconds Mycodo can have been off for such a program to go on by itself, as long
@@ -36,6 +38,8 @@ class Missed:
     name: str = ""
     # The round, from 1: in a program that repeats, the same can be to do again by now
     round: int = 1
+    # Seconds after which it's told of again until it's done. 0: once is enough
+    again: float = 0.0
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -44,6 +48,7 @@ class Missed:
             "number": self.number,
             "name": self.name,
             "round": self.round,
+            "again": self.again,
         }
 
     @classmethod
@@ -55,6 +60,7 @@ class Missed:
                 int(one.get("number") or 0),
                 str(one.get("name") or ""),
                 int(one.get("round") or 1),
+                float(one.get("again") or 0.0),
             )
             for one in (found if isinstance(found, list | tuple) else ())
             if isinstance(one, Mapping) and isinstance(one.get("task"), str)
@@ -151,6 +157,18 @@ class Run:
         """Let its time go on, after ``freeze()`` and ``stop()``, and when it stands since Mycodo was off
         (``stands.cut``)."""
         return self._answer("resume")
+
+    def leave(self) -> Answer:
+        """Let it stand as with ``stop()``, since another program is about to begin. The log of its runs says nothing
+        of that: the run is over there once the other one begins."""
+        return self._answer("leave")
+
+    def stay(self, goes_on: bool) -> Answer:
+        """After ``leave()``: no other program begins after all.
+
+        :param goes_on: its time goes on, as it stood only since ``leave()``
+        """
+        return self._answer("stay", goes_on=goes_on)
 
     def set_value(
         self,

@@ -47,6 +47,7 @@ from mycodo.services import (
 )
 from mycodo.services.making import BlueprintMaker
 from mycodo.services.notifications import NotificationService
+from mycodo.services.runs import RunLog
 from mycodo.services.settings import SettingsService
 from mycodo.services.setups import SetupService
 from mycodo.services.statistics import Statistics
@@ -60,12 +61,14 @@ from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web import notifications as notification_pages
+from mycodo.web import runs as run_pages
 from mycodo.web import statistics as statistics_pages
 from mycodo.web import system as system_pages
 from mycodo.web import updates as update_pages
 from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonChecks, DaemonClient
 from mycodo.web.files import OwnFiles
+from mycodo.web.naming import Naming
 from mycodo.web.updates import Updating, look_daily
 
 logger = logging.getLogger("mycodo.web")
@@ -172,6 +175,7 @@ def create_app(
             upgrade(database)
     users = UserService(database, hasher=hasher)
     own_settings, updating = SettingsService(database), updating or Updating()
+    naming = Naming(own_settings)
     statistics = Statistics(own_settings, lambda: len(devices.all(DeviceKind.OUTPUT)), lambda: updating.installed)
     # Where past values are read from. Made when first asked for, inside the server's own loop, and
     # not at all where InfluxDB isn't set up.
@@ -307,6 +311,7 @@ def create_app(
             "density": (user.density if user else None) or DENSITIES[0],
             "menu_place": (user.menu_place if user else None) or MENU_PLACES[0],
             "version": __version__,
+            "title_front": naming.front(),
             "own_file": own_files.address,
             "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
             "menu_dashboards": getattr(request.state, "dashboards", []) if user else [],
@@ -527,6 +532,8 @@ def create_app(
     dashboard_pages.add_pages(app, site, dashboards, past_values)
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
+    runs = RunLog(database)
+    run_pages.add_pages(app, site, runs, past_values)
     setups = SetupService(
         database, registry, blueprints or Blueprints.with_builtin(config.blueprints), devices, dashboards
     )
@@ -534,7 +541,7 @@ def create_app(
     blueprint_file_pages.add_pages(app, site, setups, maker)
     blueprint_pages.add_pages(app, site, setups)
     notification_pages.add_pages(app, site, site.notifications)
-    system_pages.add_pages(app, site, config.data_dir, updating, own_settings, statistics)
+    system_pages.add_pages(app, site, config.data_dir, updating, own_settings, statistics, naming)
     statistics_pages.add_pages(app, site, statistics)
     update_pages.add_pages(app, site, updating, own_settings, config.database)
     # The API is an application of its own: its description lists its addresses and none of the pages'
@@ -550,6 +557,7 @@ def create_app(
         site.notifications,
         setups,
         site.told.tell,
+        runs,
     )
     account_pages.add_pages(
         app, site, users, dashboards, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi

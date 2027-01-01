@@ -62,7 +62,8 @@ MODULE: ActionModule = {
             "min": 0,
             "max": 2592000,
             "required": True,
-            "help": "Those in between are left out, and the next one says how many. 0 sends each.",
+            "help": "Those in between are left out, and the next one says how many. 0 sends each. What's to do in a "
+            "program doesn't wait for this.",
         },
     ],
 }
@@ -79,21 +80,24 @@ class SendMessage(Action):
             raise ModuleError(f"Recipients of the email: {error}") from None
 
     def run(self, values: Mapping[str, Any]) -> str:
-        now, last = time.time(), self.state.get(SENT_AT)
+        now, last, needed = time.time(), self.state.get(SENT_AT), str(values.get("needed") or "")
         left_out = int(self.state.get(LEFT_OUT) or 0)
         # One that seems to be sent later than now is from before the clock was set
-        if last is not None and 0 <= now - last < self.options.pause:
+        if not needed and last is not None and 0 <= now - last < self.options.pause:
             self.state[LEFT_OUT] = left_out + 1
             return f"Not sent: the last message was less than {self.options.pause:g} seconds ago"
         # A title is one line, whatever is put into it
         title = " ".join(self.fill(self.options.title or "", values).split())
         text = self.fill(self.options.text, values).strip() or title
-        if left_out:
+        if left_out and not needed:
             many = "1 message before this one was" if left_out == 1 else f"{left_out} messages before this one were"
             text += f"\n\n{many} left out."
         by = [] if self.options.send_by == "all" else [self.options.send_by]
         to = addresses(self.options.email_to) if self.options.send_by != "ntfy" else []
-        said = self.send_message(text, title, by=by, to=to)
+        said = self.send_message(text, title, by=by, to=to, needed=needed)
+        if needed:
+            # It isn't one of those that have a time between them
+            return said
         self.state[SENT_AT] = now
         if left_out:
             self.state[LEFT_OUT] = 0

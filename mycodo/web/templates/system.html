@@ -62,6 +62,25 @@
   {% endif %}
   {% endif %}
 </section>
+<section class="card" id="title">
+  <h2>{{ _("Title of the browser tab") }}</h2>
+  {% if may_edit %}
+  <form method="post" action="/system/title">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field"><label>{{ _("It begins with") }}<select name="which">
+      <option value=""{% if which == "" %} selected{% endif %}>{{ _("the name of the page") }}</option>
+      <option value="computer"{% if which == "computer" %} selected{% endif %}>{{ _("the name of this computer: %(name)s", name=computer) }}</option>
+      <option value="name"{% if which == "name" %} selected{% endif %}>{{ _("a name of your own") }}</option>
+    </select></label></div>
+    <div class="field{% if title_problem %} invalid{% endif %}"><label>{{ _("A name of your own") }}<input name="name" value="{{ name }}" maxlength="40" autocomplete="off"></label>
+      {% if title_problem %}<span class="error" role="alert">{{ title_problem }}</span>{% endif %}
+      <span class="help">{{ _("To tell the tabs of several Mycodos apart. The login page has it too, so anyone who can open that can read it.") }}</span></div>
+    <div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>
+  </form>
+  {% else %}
+  <p>{% if title_front %}{{ _("It begins with %(name)s.", name=title_front) }}{% else %}{{ _("It begins with the name of the page.") }}{% endif %}</p>
+  {% endif %}
+</section>
 <section class="card" id="statistics">
   <h2>{{ _("Anonymous statistics") }}</h2>
   {% if not statistics.possible %}

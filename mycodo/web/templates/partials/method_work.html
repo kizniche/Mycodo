@@ -122,6 +122,13 @@
             {% endif %}
           </span>
           {% endif %}
+          <details class="step-more"{% if task.heads_up or task.again %} open{% endif %}>
+            <summary>{{ _("Reminders") }}</summary>
+            <div class="step-value step-counts">
+              <label>{{ _("Tell me before") }} <span class="with-unit"><input class="short" name="{{ its }}heads_up" value="{{ task.heads_up }}" placeholder="{{ _("no") }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("minutes") }}</span></span></label>
+              <label>{{ _("Again until it's done, every") }} <span class="with-unit"><input class="short" name="{{ its }}again" value="{{ task.again }}" placeholder="{{ _("no") }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("minutes") }}</span></span></label>
+            </div>
+          </details>
           {% if may_edit %}{{ act("untask." ~ i ~ "." ~ number, "✕", _("Take this away from step %(number)s", number=step)) }}{% endif %}
         </div>
         {% endfor %}

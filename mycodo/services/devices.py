@@ -37,6 +37,7 @@ from mycodo.db import (
     LogLevel,
     Measurement,
     Method,
+    ProgramRun,
     Reference,
     Widget,
 )
@@ -448,6 +449,17 @@ GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
 PERIOD_MIN = 0.1
 # The largest place in a list that's taken: far more than there are devices, and it can be stored
 POSITION_MOST = 2**31 - 1
+
+
+def runs_are_over(session: Session, device_ids: Sequence[str], when: datetime, how: str) -> None:
+    """The runs of a program that these devices still have are over, as the log of runs keeps it
+    (``mycodo.services.runs``)."""
+    session.execute(
+        update(ProgramRun)
+        .where(ProgramRun.device_id.in_(device_ids), ProgramRun.ended.is_(None))
+        .values(ended=when, how=how)
+        .execution_options(synchronize_session=False)
+    )
 
 
 class DeviceService:
@@ -891,6 +903,7 @@ class DeviceService:
                 # It begins anew when it's activated again: a Function, and any device with a method. So do
                 # its Actions, which run only while it does.
                 ending = select(Device.id).where((Device.id == device.id) | (Device.parent_id == device.id))
+                runs_are_over(session, [device.id], utcnow(), "off")
                 session.execute(
                     delete(DeviceState).where(
                         DeviceState.device_id.in_(ending), DeviceState.key.startswith(RUN_KEY, autoescape=True)

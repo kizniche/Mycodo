@@ -326,6 +326,17 @@ def test_a_message_is_filled_in_and_sent():
     assert context.messages[-1]["to"] == [] and context.messages[-1]["by"] == ["ntfy"]
 
 
+def test_whats_to_do_is_sent_in_any_case():
+    context = FakeContext()
+    action = create(message.SendMessage, {"text": "{message}", "pause": 300}, context)
+    for which in ("now", "soon", "now"):
+        assert action.run(VALUES | {"needed": which}) == "To be sent"
+    assert [one["needed"] for one in context.messages] == ["now", "soon", "now"]
+    # Those don't hold up another
+    assert action.run(VALUES) == "To be sent" and "needed" not in context.messages[-1]
+    assert action.run(VALUES).startswith("Not sent")
+
+
 def test_messages_in_quick_succession_are_left_out_and_counted(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(message.time, "time", lambda: now[0])

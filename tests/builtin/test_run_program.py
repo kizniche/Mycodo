@@ -2,12 +2,13 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from mycodo.builtin.functions import run_program
 from mycodo.methods import Answer as MethodAnswer
-from mycodo.methods import Is, Passed, Side, Stands, ToDo
+from mycodo.methods import Is, Passed, Side, Soon, Stands, ToDo
 from mycodo.module import ModuleError
 from mycodo.module.program import Missed
 from mycodo.module.testing import FakeContext, create
@@ -383,7 +384,7 @@ def test_a_step_it_stands_before_begins_as_it_goes_on():
     # As one it came to while the step before was over
     assert goes(function, context, at(1, to_do=(task,))) == [("begins", 1), ("to_do", 1)]
     assert goes(function, context, at(2, cut=True, off=5.0), left(1)) == [("ends", 1), ("stands", 2)]
-    assert goes(function, context, at(2)) == [("begins", 2)]
+    assert goes(function, context, at(2)) == [("begins", 2), ("all_done", 2)]
 
 
 def test_more_time():
@@ -486,7 +487,109 @@ def test_what_was_told_isnt_told_again_as_its_step_ends():
     function.run()
     ran(context)
     passed = [replace(left(1)[0], undone=(("g", "Add the grain"),))]
+    context.program_missed = [Missed("g", "Add the grain", 1)]
     assert goes(function, context, at(2), passed) == [("ends", 1), ("begins", 2)]
+
+
+# Told of before it comes, and again until it's done
+
+
+@pytest.fixture
+def now(monkeypatch):
+    """The time it goes by, which a test sets."""
+    time = SimpleNamespace(is_=1_800_000_000.0)
+    monkeypatch.setattr("mycodo.builtin.functions.run_program.time.time", lambda: time.is_)
+    return time
+
+
+def said(context):
+    found = [(which, values["message"]) for which, values in zip(context.lists_run, context.actions_run, strict=True)]
+    context.lists_run.clear()
+    context.actions_run.clear()
+    return found
+
+
+def test_whats_told_of_before_it_comes_is_told_once_each_round():
+    function, context = made(at(1, soon_in=240.0))
+    function.run()
+    said(context)
+    assert context.again == 240.0
+    hops = Soon("h", "Add the hops", "b", 2, "Boil", 1, 299.6)
+    context.method_values[GROW] = at(1, soon=(hops,), soon_in=60.0)
+    function.run()
+    assert said(context) == [("soon", "In 5 min, in step 2, Boil: Add the hops")]
+    assert context.again == 60.0
+    # Not a second time, also after it stood, and with more time
+    for stands in (at(1, soon=(hops,)), at(1, frozen=True), at(1, soon=(replace(hops, left=250.0),))):
+        context.method_values[GROW] = stands
+        function.run()
+        assert said(context) == []
+    context.method_values[GROW] = at(1, soon=(replace(hops, round=2),))
+    function.run()
+    assert [which for which, _ in said(context)] == ["soon"]
+    # From its beginning again it's all to come once more
+    function.previous_step()
+    assert [which for which, _ in said(context)] == ["begins", "soon"]
+
+
+def test_its_told_again_until_its_done(now):
+    lid = ToDo("l", "Lid off", due=True, again=120.0)
+    function, context = made(at(1, to_do=(lid, GRAIN)))
+    function.run()
+    assert [which for which, _ in said(context)] == ["begins", "to_do", "to_do"]
+    assert context.again == 120.0
+    now.is_ += 60
+    function.run()
+    assert said(context) == [] and context.again == 60.0
+    now.is_ += 60
+    function.run()
+    # The other one isn't told of again
+    assert said(context) == [("to_do", "Still to do in step 1, Germinate: Lid off")]
+    # Also once its step is over, and not while the program stands
+    now.is_ += 120
+    context.program_missed = [Missed("l", "Lid off", 1, "Germinate", again=120.0)]
+    context.method_values[GROW] = at(1, cut=True, stopped=True)
+    function.run()
+    assert [which for which, _ in said(context)] == ["stands"]
+    context.method_values[GROW] = at(1)
+    function.run()
+    assert [message for _, message in said(context)] == [
+        "Step 1, Germinate, goes on",
+        "Still to do in step 1, Germinate: Lid off",
+    ]
+    context.program_missed = []
+    function.run()
+    assert said(context) == [("all_done", "Nothing is left to do")]
+    function.run()
+    assert said(context) == []
+
+
+def test_its_not_told_again_for_ever_nor_once_its_finished(now):
+    lid = ToDo("l", "Lid off", due=True, again=60.0)
+    function, context = made(at(1, to_do=(lid,)))
+    for _ in range(100):
+        function.run()
+        now.is_ += 60
+    assert sum(which == "to_do" for which, _ in said(context)) == 1 + 30
+    context.program_missed = [Missed("l", "Lid off", 1, again=60.0)]
+    context.method_values[GROW] = at(1, finished=True)
+    function.run()
+    assert [which for which, _ in said(context)][-1] == "all_done"
+    now.is_ += 60
+    function.run()
+    assert said(context) == []
+
+
+def test_a_clock_thats_set_back_holds_no_reminder_up(now):
+    lid = ToDo("l", "Lid off", due=True, again=60.0)
+    function, context = made(at(1, to_do=(lid,)))
+    function.run()
+    said(context)
+    now.is_ -= 86400
+    function.run()
+    now.is_ += 61
+    function.run()
+    assert [which for which, _ in said(context)] == ["to_do"]
 
 
 # A program with other values beside its own
