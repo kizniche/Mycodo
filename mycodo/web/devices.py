@@ -754,6 +754,19 @@ def add_pages(app: FastAPI, site: Site) -> None:
         stream = _relay(site.daemon, request, still_allowed, site.told)
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
 
+    @app.get(f"/{OVERVIEW}/{{device_id}}")
+    async def by_id(request: Request, device_id: str) -> Response:
+        """The page of a device by its ID alone, whatever kind it is: what a message of Mycodo's opens."""
+        await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        try:
+            device = await run_in_threadpool(site.devices.get, device_id)
+            if device.parent_id is not None:
+                # An Action is on the page of what it belongs to
+                device = await run_in_threadpool(site.devices.get, device.parent_id)
+        except NotFound:
+            raise site.refused("There's no such device. It was deleted, or the address is wrong", 404) from None
+        return RedirectResponse(next(f"/{kind.path}/{device.id}" for kind in KINDS if kind.key == device.kind), 303)
+
 
 # The readers of the pages' streams, kept until they've closed their connections: nothing else holds on to them
 _READERS: set[asyncio.Task[None]] = set()

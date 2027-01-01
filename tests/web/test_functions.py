@@ -692,3 +692,15 @@ def test_a_number_that_isnt_one_comes_back_with_whats_wrong(client):
         form = action_form(client, name="Fan", without="percent", without_percent=typed)
         said = client.post(f"/functions/{follow.id}", data=form)
         assert said.status_code == 400 and 'class="field invalid"' in said.text, typed
+
+
+def test_a_device_is_found_by_its_id_alone_as_a_message_has_it(client):
+    for kind, module in (("function", "run_program"), ("input", "htu21d")):
+        one = client.devices.add(kind, module)
+        page = client.get(f"/devices/{one.id}")
+        assert page.status_code == 303 and page.headers["location"] == f"/{kind}s/{one.id}"
+        assert client.get(page.headers["location"]).status_code == 200
+    assert client.get("/devices/nothing").status_code == 404
+    # One who isn't logged in gets there after the login
+    client.cookies.clear()
+    assert client.get(f"/devices/{one.id}").headers["location"] == f"/login?next=%2Fdevices%2F{one.id}"
