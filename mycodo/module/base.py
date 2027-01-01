@@ -595,7 +595,10 @@ class Function(Module):
     def waiting(self, why: str) -> None:
         """Say, in a run, that it can't know yet what it wants of the channels it controls: "No
         measurement yet". They stay as they are, for as long as they would have, instead of going off. One
-        that was set "on" without a time stays on for as long as this waits, so give a time."""
+        that was set "on" without a time stays on for as long as this waits, so give a time.
+
+        In a command, it says that one that stood down has a say again: what it can keep off is then kept off
+        even if its next run fails."""
         self._context.waiting(why)
 
     def stand_down(self, why: str) -> None:

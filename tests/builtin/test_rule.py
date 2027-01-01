@@ -270,6 +270,22 @@ def test_after_a_start_of_mycodo_the_actions_are_run_again_if_wanted(played, mon
     assert context.lists_run == runs
 
 
+def test_one_that_began_too_soon_and_is_run_after_a_start_has_an_end(played, monkeypatch):
+    options = {"at_start": "again", "at_most_every": 3600}
+    function, context = made(played, switch("on"), **options)
+    for value in (1.0, 0.0, 1.0):
+        context.now_at(LEVEL, value)
+        function.run()
+    assert context.lists_run == ["begins", "ends"]
+    function.teardown()
+    monkeypatch.setattr(rule, "THIS_START", "another")
+    function, context = made(played, switch("on"), context=again(context, played), **options)
+    function.run()
+    context.now_at(LEVEL, 0.0)
+    function.run()
+    assert context.lists_run == ["begins", "ends"]
+
+
 def test_what_ended_while_mycodo_was_off_is_seen_to(played):
     function, context = made(played, below(5))
     context.now_at(TANK, 4)

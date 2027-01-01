@@ -480,6 +480,10 @@ class Rule(Function):
         elif not so and self._so:
             self._ends(missing=so is None)
         elif so and first and self._another_start and self.options.at_start == AGAIN:
+            # Also one whose beginning was left out as it came too soon: now it has an end too
+            self._ran = True
+            self._first = self._last = now
+            self._save()
             self._run(BEGINS, self._said(True))
         elif so and self.options.again_every and self._due_again() <= 0:
             self._once_more()
@@ -824,6 +828,8 @@ class Rule(Function):
             return "It wasn't paused"
         self.run_state.pop(PAUSED, None)
         self.setup()
+        # It has a say again from now on, also when its first run fails
+        self.waiting("It hasn't looked yet")
         self.run_again(0)
         return "It goes on"
 

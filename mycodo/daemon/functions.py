@@ -855,8 +855,12 @@ class FunctionRunner(Runner):
         self._outputs.late = ""
         self._outputs.forget()
         self._forget_noted()
+        waited = self._context.waits
         try:
             said = await super()._in_its_turn(name, values)
+            if self._stands_down and self._context.waits and self._context.waits != waited:
+                # It was paused, and isn't any more: known from here on, and not only once a run has worked
+                self._save_stands_down(False)
             await self._outputs.count()
             self._start_noted()
             return said
@@ -926,12 +930,16 @@ class FunctionRunner(Runner):
         """Whether it wanted no say over its channels as it ran last, maybe before a restart."""
         return bool(self._context.state.get(STANDS_DOWN_KEY))
 
+    def _save_stands_down(self, does: bool) -> None:
+        if not self._context.run_state.ended:
+            writing = self._context.state.save(STANDS_DOWN_KEY, True, gone=not does)
+            writing.add_done_callback(self._context.state.written)
+
     def _see_to_its_channels(self) -> None:
         """What a run that worked says of its channels: it controls them, can't know yet, or stands down."""
         context = self._context
-        if bool(context.stands_down) != self._stands_down and not context.run_state.ended:
-            writing = context.state.save(STANDS_DOWN_KEY, True, gone=not context.stands_down)
-            writing.add_done_callback(context.state.written)
+        if bool(context.stands_down) != self._stands_down:
+            self._save_stands_down(bool(context.stands_down))
         if context.stands_down:
             self._outputs.stand_down()
         else:

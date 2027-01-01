@@ -372,3 +372,29 @@ async def test_the_sensor_is_deleted_and_the_rule_is_taken_up_at_once(daemon, de
     await eventually(lambda: daemon.status_of(rule.id) is None)
     await eventually(lambda: wanted(daemon, tank)["kept_off_by"] == [])
     assert devices.not_kept_off_without(tank.id) == []
+
+
+async def test_one_thats_resumed_and_then_fails_keeps_it_off(
+    daemon, devices, valves, builtin, registry, monkeypatch, database, store, tmp_path
+):
+    tank = add(devices, settings={0: {"default": "on"}})
+    pump, drain = tank.channels[0], tank.channels[1]
+    rule = made(devices, "function", "rule", "Dry", conditions=[is_on(drain)], outputs=[keep_off(pump)])
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(rule.id).doing.startswith("Not met: "))
+    await daemon.command(rule.id, "pause", {})
+    await eventually(lambda: daemon.status_of(rule.id).doing == "Paused")
+    monkeypatch.setattr(registry.find("function", "rule").cls, "_look", lambda self, *given: 1 / 0)
+    assert await daemon.command(rule.id, "resume", {}) == "It goes on"
+    await at(daemon, tank, "off", "Dry, which keeps it off")
+    await daemon.stop()
+    valves.calls.clear()
+    # Nor does it come on after a restart, where its first run fails too
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
+    await later.start()
+    try:
+        await eventually(lambda: later.status_of(rule.id).state == "error")
+        await at(later, tank, "off")
+        assert [call for call in valves.calls if call[:2] == (0, "on")] == []
+    finally:
+        await later.stop()

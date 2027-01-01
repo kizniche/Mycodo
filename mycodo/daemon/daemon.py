@@ -2388,7 +2388,7 @@ class Daemon:
         # One that was taken up while the database was read isn't again: what was read is from before
         changed = [one for one in changed if self._changed_at.get(one) == known_at.get(one)]
         for device_id in changed:
-            logger.info("Device %s changed without the daemon being told: taking it up now", device_id)
+            logger.info("Device %s changed in the database: taking it up now", device_id)
         await asyncio.gather(*(self.reload(device_id) for device_id in (*changed, *returned)))
         actions: dict[str, list[DeviceInfo]] = {}
         for device in listed:
