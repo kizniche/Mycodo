@@ -82,7 +82,7 @@ def test_a_file_that_isnt_one(client, tmp_path):  # noqa: F811
     ):
         refused = upload(client, content)
         assert refused.status_code == 400 and said in text(refused), said
-    assert [one.id for one in blueprints.all()] == ["brew_day", "brewing", "keep_temperature", "system_measurements"]
+    assert [one.id for one in blueprints.all()] == ["all_grain_brewing", "brewing", "keep_temperature", "system_measurements"]
     assert not (tmp_path / "blueprints").exists()
 
 

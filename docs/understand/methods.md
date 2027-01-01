@@ -40,7 +40,7 @@ A program consists of steps, and each of them specifies how long it lasts and wh
 | Growth | 40 days | **Follows a schedule**: 26 °C during the day, 20 °C at night |
 | Flowering | 60 days | **Follows a schedule**: 24 °C during the day, 17 °C at night |
 
-A step can stay at a value, change gradually to the value of the next step, follow a schedule, or do nothing. If a step is set to **then it waits for you**, the program remains in it until you press **Next step**, which is useful when the next phase depends on what you see rather than on the calendar.
+A step can stay at a value, change gradually to the value of the next step, follow a schedule, or do nothing. What a step waits for, what you have to do in it, and the longest it can take are said below its values, and **Change** is where you set them. If a step is set to **then it waits for you**, the program remains in it until you press **Next step**, which is useful when the next phase depends on what you see rather than on the calendar.
 
 What happens after the last step is up to you. The program can end, which turns off whatever was following it, continue with its last value, or start over. These are the settings **It runs** and **When it's over**.
 
@@ -48,7 +48,7 @@ What happens after the last step is up to you. The program can end, which turns 
 
 A mash is supposed to be at 66 °C for an hour. That hour begins when the water reaches 66 °C, and how long the heating takes depends on the kettle, the amount of water, and how cold it was to begin with. If the time of the step were simply counted from its beginning, a slow kettle would shorten the mash. Holding a value for a certain time once it's been reached is called a *soak*, and besides brewing it's used for kilns, incubators, and pasteurization.
 
-In the steps of a program that has temperatures or other values that can be measured, change **Its time counts all the time** to **Its time counts while the measurement is there**. The step then sets the value, waits until the measurement reaches it, and counts from that moment on.
+In the steps of a program that has temperatures or other values that can be measured, press **Change** and turn **Its time counts all the time** into **Its time counts while the measurement is there**. The step then sets the value, waits until the measurement reaches it, and counts from that moment on.
 
 | Step | Lasts | What it does | Its time counts |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ Whether the measurement is there is judged by one of three rules, which you sele
 - **is at it or more** is for heating up. Water that has to be at least 72 °C before you can use it is ready at 72 °C, and just as ready at 74 °C. With **is near it**, a kettle that shoots past its setpoint would have you waiting for it to cool down again.
 - **is at it or less** is the same for cooling, such as chilling the wort to 20 °C.
 
-With the last two, the time only waits again once the measurement is on the wrong side by more than what's close enough.
+With the last two, **Close enough** is how far the measurement can fall back once it was there. The time only waits again when it's on the wrong side by more than that.
 
 ### Boiling is different
 
@@ -87,11 +87,11 @@ Use two steps instead. The first heats up to something your kettle certainly rea
 | Heat to the boil | 0 minutes | **Stays at** 94 °C, until it **is at it or more** | while the measurement is there |
 | Boil | 60 minutes | 75 % power | all the time |
 
-The 60 minutes are 60 minutes, whatever the sensor says. How vigorously it boils depends on the power and not on a temperature, which is why the second step sets a power. That's one of the program's [other values](#several-values-in-one-program), and the power your kettle needs is something to find out with plain water. If you'd rather keep it to temperatures, set the second step to a value that can't be reached, such as 105 °C, and the heater will be on all the time.
+The 60 minutes are 60 minutes, whatever the sensor says. How vigorously it boils depends on the power and not on a temperature, which is why the second step sets a power. That's one of [several values in the program](#several-values-in-one-program), and the power your kettle needs is something to find out with plain water. If you'd rather keep it to temperatures, set the second step to a value that can't be reached, such as 105 °C, and the heater will be on all the time.
 
 ### The longest a step can take
 
-Under **Longest time, and whether somebody should be there**, a step can have a limit. **It lasts at most** is counted from the beginning of the step, including the time it spends waiting, and not while you've frozen the program. When it's reached, one of two things happens:
+Under **Change**, a step can have a limit. **It lasts at most** is counted from the beginning of the step, including the time it spends waiting, and not while you've frozen the program. When it's reached, one of two things happens:
 
 - **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 12, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again. If you can see that it'll take longer, press **More time** before that: while the step is still waiting, what you add is added to its longest time.
 - **then the next step begins** is for when it doesn't matter that much, and going on is better than waiting.
@@ -129,7 +129,7 @@ The time counts whenever the measurement is close enough, regardless of whether 
 
 ## Steps with something for you to do
 
-A heater can be switched, but somebody has to add the hops. What you have to do yourself can be part of a step: press **+ To do**, and enter what it is and when. The time is counted from the step's beginning or back from its end, whichever is more natural. The aroma hops of a boil go in 10 minutes before the end, whether it lasts 60 minutes or 90.
+A heater can be switched, but somebody has to add the hops. What you have to do yourself can be part of a step: press **Change** and **+ To do**, and enter what it is and when. The time is counted from the step's beginning or back from its end, whichever is more natural. The aroma hops of a boil go in 10 minutes before the end, whether it lasts 60 minutes or 90.
 
 | In the step | What there is to do | When | If it isn't done |
 | --- | --- | --- | --- |
@@ -173,7 +173,7 @@ A PID, a Bang-Bang Control, and a Follow can run a program on their own, but the
 
 A step often has more to it than one temperature. While the mash is held at 66 °C, the water for rinsing has to be at 76 °C in another vessel, and a pump has to be running. All of that belongs to the same step, so it can be in the same program.
 
-Add what else there is under **Its other values** in the settings of the program, with **Add a value**. Each has a name and is either on and off, a kind of measurement, or a plain number. For how much power something gets, select "Duty cycle, %". Every step then has a field for each of them, and one that you leave empty is off in that step.
+Add what else there is under **More values** in the settings of the program, with **Add a value**. Each has a name and is either on and off, a kind of measurement, or a plain number. For how much power something gets, select "Duty cycle, %". In a step, **+ Value** lists them, and you add the ones it needs. What isn't in a step is off for as long as it lasts, and **✕** takes a value out again. That way a step shows what it does and nothing else, even in a program with ten values.
 
 | Step | Mash | Hot water | Pump | Kettle full | Boil power | It's over |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -189,7 +189,7 @@ This isn't only for beer. A greenhouse can have the temperature, the light, and 
 - __What a step waits for__ can be any of these values. Select it beside **Its time counts while the measurement is there**. A value that's on and off can be waited for too, such as a level switch or a door contact.
 - __What follows the program__ selects one of its values. In a PID, a Bang-Bang Control, and a Follow, that's **Which value of the program**. So there's one PID for the mash, one for the hot water, and a Follow for the pump, and all of them have the same run under **Goes by the run**.
 - __A power instead of a temperature__ is what **Power from the program** in a PID is for. In a step that has a value for it, the output gets that much, and the PID doesn't calculate anything. In all other steps it holds its setpoint. So a single PID heats the kettle to the boil and then keeps it boiling at 75 %. The output has to be able to give that much: a Bang-Bang Control can only turn a relay on and off, so 75 % is refused there, while a PID turns it on for three quarters of the time.
-- __What measures them__ is selected in [Run a Program](../reference/functions/run_program.md), under **Measurements for its other values**. Only those that a step waits for need one.
+- __What measures them__ is selected in [Run a Program](../reference/functions/run_program.md), under **Measurements for more values**. Only those that a step waits for need one.
 
 The program's own value is the one that's drawn. It's also the only one that can change in a line, follow a schedule, or be shifted by another method. The others stay the same for the whole step.
 
@@ -211,7 +211,7 @@ These only reach what goes by the run and what its Actions switched. If you turn
 
 A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under **Starts on** is.
 
-The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for its other values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.
+The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for more values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.
 
 ## What happened in a run
 

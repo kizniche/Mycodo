@@ -804,12 +804,12 @@ def test_a_program_gets_other_values_in_its_settings(client, methods):  # noqa: 
     # As it was: to the last digit
     client.post(page, data=settings(client, mash))
     assert methods.get(mash.id).settings["others"] == [water, pump]
-    assert "2 steps, 2 h, with 2 other values" in said(client.get("/methods"))
+    assert "2 steps, 2 h, with 2 more values" in said(client.get("/methods"))
     for wrong, why in (
         ({"other.0.name": ""}, "It needs a name"),
         ({"other.0.near": "0"}, "A number above 0 is needed"),
         ({"other.0.highest": "hot"}, "A number is needed"),
-        ({"other.1.name": "Hot water"}, 'Two of its other values are called "Hot water"'),
+        ({"other.1.name": "Hot water"}, 'Two of its values are called "Hot water"'),
     ):
         refused = client.post(page, data=settings(client, mash) | wrong)
         assert refused.status_code == 400 and why in said(refused), wrong
@@ -825,7 +825,9 @@ def test_a_program_gets_other_values_in_its_settings(client, methods):  # noqa: 
 def test_a_step_has_the_other_values_and_waits_for_one(client, methods):  # noqa: F811
     mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
     rows, form = f"/methods/{mash.id}/rows", table(client, mash)
-    assert [form[f"row.0.other{number}"] for number in range(3)] == ["", "", ""]
+    # None of them is in it yet, and each can be added
+    assert not [name for name in form if name.startswith("row.0.other")]
+    assert client.get(f"/methods/{mash.id}").text.count('value="give.0.') == 3
     # What can be waited for: nothing measures a plain number
     assert client.get(f"/methods/{mash.id}").text.count(">Hot water</option>") == 2
     assert ">Power</option>" not in client.get(f"/methods/{mash.id}").text
@@ -838,7 +840,7 @@ def test_a_step_has_the_other_values_and_waits_for_one(client, methods):  # noqa
     assert sent.status_code == 303, said(sent)
     first = methods.get(mash.id).rows[0].options
     assert first["others"] == {"hot_water": pytest.approx(75), "kettle_full": True, "power": 75.0}
-    assert (first["counts"], first["by"], first["side"], first["near"]) == ("near", "hot_water", "above", None)
+    assert (first["counts"], first["by"], first["side"], first["near"]) == ("near", "hot_water", "above", 5.0)
     assert (first["longest"], first["then"], first["attended"]) == (7200, "stop", True)
     client.post(rows, data=table(client, mash))
     assert methods.get(mash.id).rows[0].options == first
@@ -952,3 +954,57 @@ def test_what_a_step_waits_for_is_said_before_its_added(client, methods, step, h
     made = methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius"})
     info = methods.set_rows(made.id, [{"name": "It", "value": 60} | step])
     assert [one.how for one in pages.steps_in_words(client.registry.units, info)] == [how]
+
+
+def test_a_step_shows_only_the_values_it_has(client, methods):  # noqa: F811
+    mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
+    rows = f"/methods/{mash.id}/rows"
+
+    def after(form, do):
+        return fields(client.post(rows, data=form | {"do": do}, headers=HTMX).text, 'id="rows-form"')
+
+    form = after(table(client, mash), "give.0.0")
+    # Empty at first, and it stays while other buttons are pressed
+    assert form["row.0.other0"] == "" and after(form, "add.0")["row.0.other0"] == ""
+    form = after(form | {"row.0.other0": "167"}, "give.0.1")
+    assert (form["row.0.other0"], form["row.0.other1"]) == ("167", "on")
+    # A new step has the same ones to fill in
+    new = after(form, "add.0")
+    assert (new["row.1.other0"], new["row.1.other1"], "row.1.other2" in new) == ("", "", False)
+    # The program's own as well
+    form = after(form, "drop.0.own")
+    assert form["row.0.does"] == "nothing" and "row.0.value" not in form
+    assert client.post(rows, data=form | {"row.0.counts": "always"}).status_code == 303
+    first = methods.get(mash.id).rows[0].options
+    assert (first["value"], first["others"]) == (None, {"hot_water": pytest.approx(75), "kettle_full": True})
+    form = after(after(table(client, mash), "drop.0.0"), "give.0.own")
+    assert "row.0.other0" not in form and (form["row.0.does"], form["row.0.value"]) == ("stay", "")
+    assert client.post(rows, data=form | {"row.0.value": "150"}).status_code == 303
+    assert methods.get(mash.id).rows[0].options["others"] == {"kettle_full": True}
+
+
+def test_the_rest_of_a_step_is_in_words_and_open_where_it_has_to_be(client, methods):  # noqa: F811
+    mash = soaks(methods, others=[HOT, KETTLE])
+    page, rows = f"/methods/{mash.id}", f"/methods/{mash.id}/rows"
+    shut = '<details class="step-more step-rest">'
+    steps = len(methods.get(mash.id).rows)
+    assert client.get(page).text.count(shut) == steps
+    typed = {"row.0.other0": "167", "row.0.counts": "near", "row.0.by": "0", "row.0.side": "above"}
+    typed |= {"row.0.longest": "4", "row.0.longest_unit": "hours", "row.0.within": "45", "row.0.within_unit": "minutes"}
+    added = client.post(rows, data=table(client, mash) | typed | {"do": "task.0"}, headers=HTMX)
+    assert added.text.count(shut) == steps - 1
+    form = fields(added.text, 'id="rows-form"')
+    form |= {"row.0.task0_text": "Add the grain", "row.0.task0_waits": "wait", "row.0.attended": "1"}
+    says = (
+        'Its time counts while "Hot water" is at 167 °F or more, which should take 45 min at most. Waits until it\'s '
+        'done: "Add the grain". At most 4 h, then it stops there. Somebody should be there.'
+    )
+    # As it's typed, too
+    assert says in said(client.post(rows, data=form | {"do": "draw"}, headers=HTMX))
+    saved = client.post(rows, data=form)
+    assert saved.status_code == 303 and saved.headers["location"].endswith("&open=0")
+    there = client.get(saved.headers["location"])
+    assert says in said(there) and there.text.count(shut) == steps - 1
+    # What's wrong in a shut one is seen
+    refused = client.post(rows, data=table(client, mash) | {"row.0.open": "", "row.0.longest": "long"})
+    assert refused.status_code == 400 and refused.text.count(shut) == steps - 1

@@ -396,6 +396,12 @@
     if (Object.keys(unsaved).length) { event.preventDefault(); }
   });
 
+  // Which steps are open goes with the form, so they're open again after a button or after saving
+  document.addEventListener("toggle", function (event) {
+    if (!event.target.matches || !event.target.matches(".step-rest")) { return; }
+    event.target.querySelector("input[name$='.open']").value = event.target.open ? "1" : "";
+  }, true);
+
   // What a method gives under the pointer: its line is read at that place, and said under the drawing with
   // the time there. The numbers in the drawing's data say which times and values its edges stand for.
   function heightAt(line, x) {

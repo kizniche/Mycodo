@@ -1,6 +1,6 @@
-# A brew day
+# All-grain brewing
 
-Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the [Blueprint](blueprints.md) __Brew Day__ sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.
+Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the [Blueprint](blueprints.md) __All-Grain Brewing__ sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.
 
 If you don't brew, this page may still be of use. Nothing in this Blueprint was made only for brewing. It's a program, two PIDs, a few Functions that follow the program, and Rules that prevent the worst, and the same parts will run a kiln, a dye bath, or a batch of cheese.
 
@@ -20,11 +20,11 @@ With three vessels and no pump for the wort, nothing can heat the mash once it's
 ## Setting it up
 
 1. Add your sensors and outputs first, and give them names you'll recognize, such as "Kettle element". You can also add them while answering the questions, but with this many it's easier to have them ready.
-2. Open **Blueprints**, press **Set up** at Brew Day, and answer its questions. The last group is your first recipe. It's filled in with common values, and you can change all of it later.
+2. Open **Blueprints**, press **Set up** at All-Grain Brewing, and answer its questions. The last group is your first recipe. It's filled in with common values, and you can change all of it later.
 3. Look over what would be added. The steps of the program are listed under **Its steps**, and they already fit what you have.
 4. Press **Add all of it**.
 5. [Try the outputs](blueprints.md#trying-the-outputs) before you activate the rest. A pump and a heating element that got mixed up are much easier to find now than with 30 liters of wort in between. Put water on the heaters first.
-6. Press **Activate all of it**. The brew day begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.
+6. Press **Activate all of it**. The program begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.
 
 If you want messages on your phone, set them up under [Notifications](notifications.md). Until that's done, the Actions that send them report that they can't.
 
@@ -71,9 +71,9 @@ Mycodo never begins to move anything from one vessel to another without you. Bef
 
 ## Your own recipes
 
-The recipe you entered is an ordinary [program](methods.md#programs) under **Methods**. To brew something else, copy it, change the steps, and select it on the dashboard under **Another program**. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep the other values of the program when you copy it, since that's how they're connected.
+The recipe you entered is an ordinary [program](methods.md#programs) under **Methods**. To brew something else, copy it, change the steps, and select it on the dashboard under **Another program**. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep what's listed under **More values** when you copy it, since that's how they're connected.
 
-What happened in each brew is kept under **Runs** on the page of the Function "Brew day": when each step began and ended, and what you changed.
+What happened in each brew is kept under **Runs** on the page of the Function "Brew": when each step began and ended, and what you changed.
 
 ## Tuning
 
