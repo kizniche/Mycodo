@@ -3,8 +3,8 @@
 import pytest
 
 from mycodo.registry import Registry
-from mycodo.registry.blueprints import ADDRESS, Blueprints, read
-from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
+from mycodo.registry.blueprints import ADDRESS, EQUIPMENT, Blueprints, read
+from mycodo.services import DashboardService, DeviceService, MethodService, NotFound, ServiceError
 from mycodo.services.making import BlueprintMaker
 from mycodo.services.setups import SetupService
 
@@ -16,8 +16,8 @@ SECRET, CODE = "k3y-that-stays-here", "print('mine')"
 
 
 @pytest.fixture
-def maker(registry, devices, boards):  # noqa: F811
-    return BlueprintMaker(registry, devices, boards)
+def maker(database, registry, devices, boards):  # noqa: F811
+    return BlueprintMaker(registry, devices, boards, MethodService(database, registry))
 
 
 @pytest.fixture
@@ -239,7 +239,7 @@ def test_whats_somebodys_own_stays_out(database, tmp_path):
         "application": "my-application", "device": "my-node", "key": KEY,
         "values": [{"path": "temperature", "kind": "temperature", "unit": "celsius"}]})  # fmt: skip
     devices.update(other.id, start_offset=5)
-    maker = BlueprintMaker(registry, devices, DashboardService(database, registry))
+    maker = BlueprintMaker(registry, devices, DashboardService(database, registry), MethodService(database, registry))
     made = maker.make(name="Mine", description="Mine.", devices=[one.id, other.id], asked=[])
     for text in (*own.values(), "my-client", "my-application", "my-node", KEY):
         assert text not in made.text and text not in made.typed, text
@@ -279,11 +279,13 @@ def test_what_a_blueprint_of_mycodo_adds_can_be_saved_as_one(database, tmp_path,
     boards = DashboardService(database, registry)  # noqa: F811
     setups = SetupService(database, registry, Blueprints.with_builtin(), devices, boards)
     started = setups.begin(blueprint)
-    if blueprint == "keep_temperature":
-        new = {"probe": {"new": "htu21d", "channel": 0}, "heater": {"new": "gpio_on_off", "channel": 0}}
-        setups.answer(started.id, answers=new)
+    for question in setups.look(started.id).questions:
+        if question["type"] in EQUIPMENT and question.get("required"):
+            kind = "htu21d" if question["type"] == "measurement" else "gpio_on_off"
+            new = next(one for one in setups.offered(question) if one.module == kind)
+            setups.answer(started.id, answers={question["id"]: {"new": kind, "channel": new.channel}})
     done = setups.add(started.id)
-    maker = BlueprintMaker(registry, devices, boards)
+    maker = BlueprintMaker(registry, devices, boards, MethodService(database, registry))
     made = maker.make(
         name="Again",
         description="It.",

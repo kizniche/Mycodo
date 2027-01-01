@@ -932,3 +932,23 @@ def test_which_value_of_a_program_is_chosen_on_a_devices_page(client, methods): 
     # One that's chosen is there all the same
     was = shown(plain, **{"option.setpoint_value": "hot_water", "shown.setpoint_value": "1"})
     assert "hot_water · not a value of this program" in was
+
+
+@pytest.mark.parametrize(
+    ("step", "how"),
+    [
+        ({"length": 600}, "10 min"),
+        ({"length": 0, "ends": "user"}, 'until you press "Next step"'),
+        ({"length": 0, "tasks": [{"text": "Fill it", "waits": True}]}, "until what's to do is done"),
+        ({"length": 0, "counts": "near", "tasks": [{"text": "Be there", "waits": True}]},
+         "until 60 °C, then until what's to do is done"),
+        ({"length": 600, "tasks": [{"text": "It's full", "ends": True}]}, "10 min, or until one of these is done"),
+        ({"length": 0, "ends": "user", "longest": 1200, "tasks": [{"text": "It's full", "ends": True}]},
+         "until one of these is done, 20 min at most"),
+        ({"length": 600, "counts": "near", "side": "above"}, "10 min at 60 °C or more"),
+    ],
+)  # fmt: skip
+def test_what_a_step_waits_for_is_said_before_its_added(client, methods, step, how):  # noqa: F811
+    made = methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius"})
+    info = methods.set_rows(made.id, [{"name": "It", "value": 60} | step])
+    assert [one.how for one in pages.steps_in_words(client.registry.units, info)] == [how]

@@ -1302,8 +1302,15 @@ def summary_of(info: MethodInfo) -> str:
     seconds = sum(
         (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
     )
-    longer = any(row.options.get("ends") == "user" or row.options.get("counts") == "near" for row in info.rows)
-    how = f"{count} step{'' if count == 1 else 's'}, {'at least ' if longer else ''}{lasts(seconds)}"
+    longer = any(
+        row.options.get("ends") == "user"
+        or row.options.get("counts") == "near"
+        or any(task.get("waits") for task in row.options.get("tasks") or ())
+        for row in info.rows
+    )
+    how = f"{count} step{'' if count == 1 else 's'}"
+    if seconds or not longer:
+        how += f", {'at least ' if longer else ''}{lasts(seconds)}"
     repeat = str(saved.get("repeat", "once"))
     more = {
         "times": f"{saved.get('times')} times",
@@ -1349,19 +1356,71 @@ def small_drawing(site: Site, method_id: str, every: Mapping[str, calculation.Me
 
 def value_picks(site: Site) -> dict[str, list[forms.Pick]]:
     """By the ID of each program that has other values beside its own: these, for an option that names one."""
-    units, found = site.registry.units, {}
-    for info in site.methods.all():
-        others = others_of(units, info)
-        if others:
-            found[info.id] = [
-                forms.Pick(
-                    one.id,
-                    f"{one.name} · {one.shown.words}",
-                    type=ON_OFF if one.shown.on_off else "number",
-                    kind=one.shown.kind,
-                )
-                for one in others
-            ]
+    found = {info.id: others_picks(site.registry.units, info) for info in site.methods.all()}
+    return {id: picks for id, picks in found.items() if picks}
+
+
+def others_picks(units: Units, info: MethodInfo) -> list[forms.Pick]:
+    """The values one program has beside its own, for an option that names one."""
+    return [
+        forms.Pick(
+            one.id,
+            f"{one.name} · {one.shown.words}",
+            type=ON_OFF if one.shown.on_off else "number",
+            kind=one.shown.kind,
+        )
+        for one in others_of(units, info)
+    ]
+
+
+@dataclass(frozen=True)
+class StepInWords:
+    """A step of a program for reading: where it's looked over before it's there."""
+
+    name: str
+    # How long, and what it waits for
+    how: str
+    # What it gives, each by its name
+    gives: list[tuple[str, str]]
+    tasks: list[str]
+
+
+def steps_in_words(units: Units, info: MethodInfo) -> list[StepInWords]:
+    """The steps of a program. Nothing for a schedule: its line says it."""
+    if info.type != PROGRAM:
+        return []
+    shown, others, found = Shown.of_method(units, info), others_of(units, info), []
+    for index, row in enumerate(info.rows):
+        step = row.options
+        days, length = step.get("counted") == "days", float(step.get("length") or 0)
+        how = [lasts(length * (DAY if days else 1))] if length else []
+        by, side = str(step.get("by") or ""), str(step.get("side") or "near")
+        waited = next((one for one in others if one.id == by), None)
+        to = (step.get("others") or {}).get(by) if by else step.get("value")
+        if step.get("counts") == "near":
+            values = waited.shown.values if waited is not None else shown.values
+            goal = values.text(to) if to is not None else "it's there"
+            if waited is not None:
+                goal = f"{waited.name} {goal}"
+            goal += {"above": " or more", "below": " or less"}.get(side, "")
+            how = [f"{how[0]} at {goal}" if how else f"until {goal}"]
+        then, ends = "then " if how else "", any(task.get("ends") for task in step.get("tasks") or ())
+        if any(task.get("waits") for task in step.get("tasks") or ()):
+            how.append(f"{then}until what's to do is done")
+        elif step.get("ends") == "user":
+            how.append(f"{then}until one of these is done" if ends else f'{then}until you press "Next step"')
+        elif ends:
+            how.append("or until one of these is done")
+        if step.get("longest"):
+            how.append(f"{lasts(step['longest'])} at most")
+        gives = [("", shown.values.text(step["value"]))] if step.get("value") is not None else []
+        gives += [
+            (one.name, one.shown.values.text(value))
+            for one in others
+            if (value := (step.get("others") or {}).get(one.id)) is not None
+        ]
+        tasks = [str(task.get("text")) for task in step.get("tasks") or () if task.get("text")]
+        found.append(StepInWords(step.get("name") or f"Step {index + 1}", ", ".join(how), gives, tasks))
     return found
 
 

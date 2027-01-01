@@ -100,6 +100,7 @@ class SetupOut(BaseModel):
     equipment: list[EquipmentOut] = Field(description="Its hardware, which can be changed in one place")
     devices: dict[str, str] = Field(description="The ids of its devices, by their names in the Blueprint")
     dashboards: list[str] = Field(description="The ids of its dashboards")
+    methods: dict[str, str] = Field(description="The ids of its programs and schedules, by their names there")
 
 
 class DeviceChoice(_Taken):
@@ -144,6 +145,15 @@ class SwapIn(_Taken):
     question: str = Field(description="One of the setup's `equipment`")
 
 
+class ExchangeIn(_Taken):
+    questions: tuple[str, str] = Field(description="Two outputs of the setup's `equipment`, by their questions")
+    connected: bool = Field(
+        default=False,
+        description="What's connected to the two is the other way around: their names, limits and what they're never "
+        "on together with are exchanged too",
+    )
+
+
 class MoreParts(_Taken):
     parts: list[str]
 
@@ -178,6 +188,19 @@ class PlannedOut(BaseModel):
     tried: TriedOut | None = Field(description="null: not tried with these options")
 
 
+class PlannedMethodOut(BaseModel):
+    name: str = Field(description="Its name in the Blueprint")
+    part: str
+    type: str = Field(description="program or schedule")
+    title: str = Field(description="What it will be called")
+    take: str = Field(description="add, leave_out, or there (it was added before)")
+    why: str = Field(description="Why it's left out")
+    problem: str = Field(description="Why it can't be added")
+    can_be_left_out: bool
+    settings: dict[str, Any] = Field(description="As in /methods")
+    rows: list[dict[str, Any]] = Field(description="Its steps or points, as in /methods")
+
+
 class PlannedDashboardOut(BaseModel):
     name: str
     widgets: list[dict[str, Any]]
@@ -189,6 +212,7 @@ class PlanOut(BaseModel):
     questions: list[dict[str, Any]] = Field(description="Those that are asked, given the parts")
     answers: dict[str, Any]
     devices: list[PlannedOut]
+    methods: list[PlannedMethodOut]
     dashboards: list[PlannedDashboardOut]
     replaces: str | None = Field(description="While its hardware is being changed: the id of the device there is now")
     will_use_it: list[str] = Field(description="Then: the ids of the devices and widgets that use the new one")
@@ -220,6 +244,8 @@ class GoneOut(BaseModel):
     staying: list[str] = Field(
         description="Those of its devices that stay: another part uses them, or they were there before"
     )
+    methods: list[str]
+    methods_staying: list[str] = Field(description="Those of its methods that stay, as something else goes by them")
 
 
 def _plain(options: Any) -> list[dict[str, Any]]:
@@ -270,6 +296,7 @@ def _setup_of(info: SetupInfo, equipment: Sequence[Held]) -> SetupOut:
         ],
         devices={one.name: one.device_id for one in info.pieces if one.device_id},
         dashboards=[one.dashboard_id for one in info.pieces if one.dashboard_id],
+        methods={one.name: one.method_id for one in info.pieces if one.method_id},
     )
 
 
@@ -312,6 +339,21 @@ def _plan(plan: Plan) -> PlanOut:
         questions=_plain(plan.questions),
         answers=plan.answers,
         devices=[_planned(one) for one in plan.devices],
+        methods=[
+            PlannedMethodOut(
+                name=one.name,
+                part=one.part,
+                type=one.type,
+                title=one.title,
+                take=one.take,
+                why=one.why,
+                problem=one.problem,
+                can_be_left_out=one.optional,
+                settings=one.method.settings if one.method is not None else {},
+                rows=[row.options for row in one.method.rows] if one.method is not None else [],
+            )
+            for one in plan.methods
+        ],
         dashboards=[
             PlannedDashboardOut(
                 name=board.name,
@@ -331,6 +373,8 @@ def _gone(going: Going) -> GoneOut:
         devices=[one.id for one in going.devices],
         dashboards=[board for board, _ in going.dashboards],
         staying=[one.id for one in going.staying],
+        methods=[id for id, _ in going.methods],
+        methods_staying=[id for id, _ in going.methods_staying],
     )
 
 
@@ -557,6 +601,21 @@ def add_blueprints(
         await edits(request)
         return await shown(await run_in_threadpool(setups.begin_swap, setup_id, wanted.question))
 
+    @api.post(
+        "/setups/{setup_id}/exchange",
+        summary="Exchange two of its outputs",
+        description="Everything of the setup that uses the one uses the other. To see what an output is, switch it on "
+        "for some seconds with /channels/{channel_id}/set.",
+        tags=tags,
+    )
+    async def exchange_outputs(request: Request, setup_id: str, wanted: ExchangeIn) -> SetupOut:
+        await edits(request)
+        info, changed = await run_in_threadpool(setups.exchange, setup_id, *wanted.questions, wanted.connected)
+        for device_id in changed:
+            await daemon.reload(device_id)
+        arranged()
+        return await shown(info)
+
     @api.post("/setups/{setup_id}/parts", summary="Begin to set up more of its parts", tags=tags)
     async def more_parts(request: Request, setup_id: str, wanted: MoreParts) -> SetupOut:
         await edits(request)
@@ -579,7 +638,7 @@ def add_blueprints(
         info = await run_in_threadpool(setups.get, setup_id)
         if info.added_at is None:
             await run_in_threadpool(setups.forget, setup_id)
-            return GoneOut(devices=[], dashboards=[], staying=[])
+            return GoneOut(devices=[], dashboards=[], staying=[], methods=[], methods_staying=[])
         if part is not None and not set(part) <= set(info.parts):
             raise refuse(400, "It hasn't all of these parts")
         gone = await run_in_threadpool(setups.remove, setup_id, part, clear_uses)

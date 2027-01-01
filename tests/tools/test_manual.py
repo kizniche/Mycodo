@@ -10,7 +10,7 @@ import pytest
 from mycodo.db import Database, upgrade
 from mycodo.registry import Registry, pre_output
 from mycodo.registry.blueprints import Blueprints
-from mycodo.services import DashboardService, DeviceService, notifications, rescale
+from mycodo.services import DashboardService, DeviceService, MethodService, notifications, rescale
 from mycodo.services.setups import SetupService
 from mycodo.web.app import MENU
 from mycodo.widgets import WIDGETS
@@ -76,7 +76,7 @@ def test_every_module_has_its_page(tmp_path: Path) -> None:
 def test_the_example_of_a_blueprint_works(tmp_path: Path) -> None:
     """As someone would who copies it: it can be imported, and answered it can be added."""
     page = (DOCS / "understand" / "blueprint-file.md").read_text(encoding="utf-8")
-    (example,) = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+    example, _ = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
     database = Database(tmp_path / "mycodo.db")
     upgrade(database)
     registry = Registry.with_builtin()
@@ -90,6 +90,34 @@ def test_the_example_of_a_blueprint_works(tmp_path: Path) -> None:
     plan = setups.look(begun.id)
     assert [(one.title, one.problem) for one in plan.devices if one.problem] == []
     assert len(setups.add(begun.id).pieces) == 4
+
+
+@pytest.mark.parametrize(
+    ("fan", "tasks"), [(False, ["Put the herbs in", "Open the flap"]), (True, ["Put the herbs in"])]
+)
+def test_the_example_of_a_program_works(tmp_path: Path, fan: bool, tasks: list[str]) -> None:
+    """Put in a file with the questions it goes by."""
+    page = (DOCS / "understand" / "blueprint-file.md").read_text(encoding="utf-8")
+    _, example = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+    questions = [
+        {"id": "warm", "type": "number", "label": "Warm", "default": 35},
+        {"id": "fan", "type": "channel", "label": "Fan"},
+    ]
+    about = {"id": "herbs", "name": "Herbs", "version": "1.0", "description": "Dries herbs.", "questions": questions}
+    database = Database(tmp_path / "mycodo.db")
+    upgrade(database)
+    registry = Registry.with_builtin()
+    blueprints = Blueprints(tmp_path / "blueprints")
+    blueprints.save(f"BLUEPRINT = {about | {'add': 'HERE'}!r}".replace("'HERE'", f"[{example}]"))
+    devices, methods = DeviceService(database, registry), MethodService(database, registry)
+    boards = DashboardService(database, registry)
+    setups = SetupService(database, registry, blueprints, devices, boards, methods)
+    begun = setups.begin("herbs")
+    setups.answer(begun.id, answers={"fan": {"new": "gpio_on_off", "channel": 0}} if fan else {})
+    added = setups.methods_of(setups.add(begun.id))["drying"]
+    first, gentle, warmer = (row.options for row in added.rows)
+    assert [one["text"] for one in first["tasks"]] == tasks
+    assert (gentle["value"], gentle["others"], warmer["value"]) == (35, {"fan": True} if fan else {}, 40)
 
 
 def test_every_page_is_in_the_menu() -> None:

@@ -1,0 +1,69 @@
+{# The outputs of a setup, to see one after the other whether each is what it's taken for #}
+{% set at = setups_path ~ "/" ~ info.id ~ "/outputs" %}
+{% macro posts(address) %} method="post" action="{{ address }}" hx-post="{{ address }}" hx-target="#outputs" hx-swap="innerHTML"{% endmacro %}
+{% if outputs_problem %}<p class="error" role="alert" data-refused>{{ outputs_problem }}</p>{% endif %}
+{% if outputs_note %}<p class="note" role="status">{{ outputs_note }}</p>{% endif %}
+{% if may_run and outputs|rejectattr("active")|selectattr("added")|list %}
+<form class="bar"{{ posts(at ~ "/activate") }}>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="primary">{{ _("Activate only the outputs") }}</button>
+  <span class="muted small">{{ _("They can be tried then, while nothing else switches them yet.") }}</span>
+</form>
+{% endif %}
+{% for one in outputs %}
+<div class="tried-output" id="output-{{ one.question }}">
+  <div class="state-line">
+    <b>{{ one.label }}</b> <a class="muted" href="{{ one.href }}">{{ one.called }}</a>
+    {% if one.right %}<span class="tag running">{{ _("Tried: it's the right one") }}</span>{% endif %}
+  </div>
+  {% if trying == one.question %}
+  {% if wrong == "nothing" %}
+  <p>{{ _("Is it connected and has power? Is its pin or address the one it's connected to? Its page shows whether it was switched and what went wrong.") }} <a href="{{ one.href }}">{{ _("Open %(name)s", name=one.called) }}</a></p>
+  {% elif wrong == "inverted" %}
+  <p>{{ _("It works the other way around, as many relay boards do. Change that in its settings, which for a pin is “On is”, and try it again.") }} <a href="{{ one.href }}">{{ _("Open %(name)s", name=one.called) }}</a></p>
+  {% elif wrong == "other" %}
+  <form class="form"{{ posts(at ~ "/" ~ one.question ~ "/said") }}>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="what" value="other">
+    {% set others = outputs|rejectattr("question", "equalto", one.question)|selectattr("type", "equalto", one.type)|list %}
+    {% if others %}
+    <div class="field"><label>{{ _("What came on instead?") }}
+      <select name="other" required><option value="">{{ _("Choose one") }}</option>{% for each in others %}<option value="{{ each.question }}">{{ each.label }}</option>{% endfor %}</select></label>
+      <span class="help">{{ _("The two are exchanged in all of this setup. Was it something else? Then choose the right output under Hardware.") }}</span>
+    </div>
+    <div class="field"><span class="label">{{ _("Why?") }}</span><div class="checks">
+      <label class="check"><input type="radio" name="why" value="chosen" checked> {{ _("I chose the wrong one for each") }}</label>
+      <span class="help">{{ _("The outputs keep their names and settings.") }}</span>
+      <label class="check"><input type="radio" name="why" value="connected"> {{ _("They're connected the other way around") }}</label>
+      <span class="help">{{ _("Their names, their limits and what they're never on together with are exchanged too.") }}</span>
+    </div></div>
+    <div class="bar"><button type="submit">{{ _("Exchange them") }}</button></div>
+    {% else %}<p>{{ _("This setup has no other output of its type. Choose the right one under Hardware.") }}</p>{% endif %}
+  </form>
+  {% else %}
+  <form class="bar"{{ posts(at ~ "/" ~ one.question ~ "/said") }}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <b>{% if seconds %}{{ _("It's on for %(count)s s. What happened?", count=seconds|plain) }}{% else %}{{ _("It was switched off. What happened?") }}{% endif %}</b>
+    {% if may_edit %}
+    <button type="submit" name="what" value="right">{{ _("The right one came on") }}</button>
+    <button type="submit" name="what" value="other">{{ _("Another one came on") }}</button>
+    <button type="submit" name="what" value="inverted">{{ _("It went off instead") }}</button>
+    <button type="submit" name="what" value="nothing">{{ _("Nothing") }}</button>
+    {% endif %}
+  </form>
+  {% endif %}
+  {% endif %}
+  {% if one.users %}<p class="muted small">{{ _("%(names)s is active and uses it. Deactivate that to try this.", names=one.users|join(", ")) }}</p>
+  {% elif one.type not in ("on_off", "pwm") %}<p class="muted small">{{ _("It gives amounts: try it on its own page.") }}</p>
+  {% elif not one.active %}<p class="muted small">{{ _("Not active") if one.added else _("Not active, and it was there before. You can activate it on its own page.") }}</p>
+  {% elif may_run %}
+  {% if one.before %}<p class="small">{{ one.before }}</p>{% endif %}
+  <form class="inline-field"{{ posts(at ~ "/" ~ one.question ~ "/try") }}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if one.type == "pwm" %}<label>{{ _("At") }} <input name="amount" value="50" inputmode="decimal" autocomplete="off" aria-label="{{ _('Duty cycle') }}"> %</label>{% endif %}
+    <label>{{ _("For") }} <input name="seconds" value="{{ try_for }}" inputmode="decimal" autocomplete="off" aria-label="{{ _('Seconds') }}"> s</label>
+    <button type="submit">{{ _("Switch it on") }}</button>
+    {% if trying == one.question and not wrong and seconds %}<button type="submit" name="off" value="1">{{ _("Off now") }}</button>{% endif %}
+  </form>
+  {% endif %}
+</div>
+{% endfor %}

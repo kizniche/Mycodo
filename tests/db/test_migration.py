@@ -533,3 +533,41 @@ def test_widgets_and_what_they_show_stay_when_a_phone_gets_an_order(new_database
         session.execute(text("DELETE FROM widget"))
     with new_database.read() as session:
         assert session.execute(text("SELECT count(*) FROM reference")).scalar() == 0
+
+
+def test_what_belongs_to_a_setup_stays_when_a_method_can_too(new_database):
+    upgrade(new_database, "0015")
+    with new_database.write() as session:
+        session.execute(text("INSERT INTO dashboard (id, name, position, options) VALUES ('d', 'Tent', 0, '{}')"))
+        session.execute(
+            text(
+                "INSERT INTO setup (id, name, blueprint, blueprint_version, answers, created_at) "
+                "VALUES ('s', 'Tent', 'tent', '1.0', '{}', '2026-12-31')"
+            )
+        )
+        session.execute(
+            text(
+                "INSERT INTO setup_piece (id, setup_id, position, part, name, dashboard_id, added) "
+                "VALUES ('p', 's', 3, 'grow', 'dashboard', 'd', 1)"
+            )
+        )
+    upgrade(new_database)
+    with new_database.read() as session:
+        row = session.execute(text("SELECT * FROM setup_piece")).mappings().one()
+        assert (row["id"], row["position"], row["part"], row["dashboard_id"]) == ("p", 3, "grow", "d")
+        assert row["method_id"] is None
+    with new_database.write() as session:
+        session.execute(
+            text("INSERT INTO method (id, type, name, position, options) VALUES ('m', 'program', 'Grow', 0, '{}')")
+        )
+        session.execute(
+            text(
+                "INSERT INTO setup_piece (id, setup_id, position, part, name, method_id, added) "
+                "VALUES ('q', 's', 4, 'grow', 'weeks', 'm', 1)"
+            )
+        )
+    # It goes with its method, and the setup's other pieces don't
+    with new_database.write() as session:
+        session.execute(text("DELETE FROM method"))
+    with new_database.read() as session:
+        assert session.execute(text("SELECT id FROM setup_piece")).scalars().all() == ["p"]

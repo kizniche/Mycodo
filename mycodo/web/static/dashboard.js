@@ -129,6 +129,22 @@
   sizes(document);
   fits(document);
 
+  // A list of steps shows the one that the program is in, below the one before it. Only as another one begins: after
+  // that it stays where someone scrolled it to.
+  function follows(within) {
+    Array.prototype.forEach.call(within.querySelectorAll(".w-steps"), function (list) {
+      var body = list.closest(".w-body");
+      var now = list.querySelector("li.now");
+      var which = now ? now.querySelector(".s-at").textContent : "";
+      if (!body || body.stepShown === which) { return; }
+      body.stepShown = which;
+      if (!now) { return; }
+      var first = now.previousElementSibling || now;
+      body.scrollTop += first.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    });
+  }
+  follows(document);
+
   // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. One is
   // sent at a time, and the newest after it. The answer draws the widget again, but not under someone who has moved
   // the slider on meanwhile: then it's drawn after the last one. With the keyboard the slider stays the one in use.
@@ -224,6 +240,7 @@
   document.addEventListener("htmx:after:swap", function (event) {
     sizes(event.target || document);
     fits(event.target || document);
+    follows(event.target || document);
     var slider = keyed && document.querySelector("#" + CSS.escape(keyed) + " [data-slides]");
     if (!slider) { return; }
     keyed = "";

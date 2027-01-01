@@ -6,16 +6,21 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% for part in parts %}<input type="hidden" name="part" value="{{ part }}">{% endfor %}
   <h2>{{ _("Delete %(parts)s of %(name)s?", parts=named|join(", "), name=info.name) if parts else _("Delete %(name)s?", name=info.name) }}</h2>
-  {% if going.devices or going.dashboards %}
+  {% if going.devices or going.dashboards or going.methods %}
   <p>{{ _("These go, with their settings and what was changed in them since. What they have recorded so far stays stored.") }}</p>
   <ul>
     {% for one in going.devices %}<li>{{ one.name }} <span class="muted">({{ kinds.get(one.kind, one.kind) }})</span></li>{% endfor %}
     {% for _id, name in going.dashboards %}<li>{{ name }} <span class="muted">({{ _("Dashboard") }})</span></li>{% endfor %}
+    {% for _id, name in going.methods %}<li>{{ name }} <span class="muted">({{ _("Method") }})</span></li>{% endfor %}
   </ul>
   {% endif %}
   {% if going.staying %}
   <p>{{ _("These stay, as they were there before or another part uses them:") }}</p>
   <ul>{% for one in going.staying %}<li>{{ one.name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if going.methods_staying %}
+  <p>{{ _("These methods stay, as something else goes by them:") }}</p>
+  <ul>{% for _id, name in going.methods_staying %}<li>{{ name }}</li>{% endfor %}</ul>
   {% endif %}
   {% if going.uses %}
   <input type="hidden" name="clear" value="1">

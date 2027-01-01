@@ -42,7 +42,7 @@ If you know that a device is going to fail, such as a sensor that's unplugged fo
 
 The Action **Send a message** sends any text you like. Add it to a Timer to be reminded to refill the reservoir every Sunday, or to a program under **When a step begins** to be told that the lights have switched to flowering. The text can contain values in curly braces, which are filled in when it's sent: `{name}` is the name of the Function and `{message}` is what it says about this run. [All its settings](../reference/actions/message.md) are in the reference.
 
-Added to an Input, it runs with every measurement that's stored. It can't yet be limited to measurements above or below a certain value, so for "tell me when the freezer is warmer than -10 °C" you currently need [a module of your own](modules.md), in which a message is sent with `self.send_message("The freezer is too warm")`.
+To be told when something happens, such as a freezer getting warmer than -10 °C, add it to the Function Rule. [Rules](rules.md#a-freezer-thats-been-left-open) has this very example. Added to an Input instead, it runs with every measurement that's stored. In [a module of your own](modules.md), a message is sent with `self.send_message("The freezer is too warm")`.
 
 Two limits prevent a mistake from turning into hundreds of messages. **Shortest time between two messages** applies to each Action, and is 5 minutes by default. The maximum number per hour applies to all messages from Actions and modules together. When that number is reached, further ones aren't sent, and the log of the device says so. They're counted separately from messages about problems, so a chatty Function can't prevent you from hearing about a broken heater.
 

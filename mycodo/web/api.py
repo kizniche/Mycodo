@@ -1427,7 +1427,7 @@ def create_api(
     if runs is not None:
         add_runs(api, runs, devices, user_of)
     add_dashboards(api, dashboards, devices, registry, store, user_of, ApiError)
-    maker = BlueprintMaker(registry, devices, dashboards)
+    maker = BlueprintMaker(registry, devices, dashboards, methods)
     add_blueprints(api, setups, maker, devices, registry, daemon, user_of, ApiError, arranged)
     return api
 

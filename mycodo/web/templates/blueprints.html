@@ -17,7 +17,7 @@
     <tr>
       <td>
         <a href="{{ setups_path }}/{{ one.id }}{% if not one.added_at %}/questions{% endif %}">{{ one.name }}</a>
-        <div class="muted small">{{ named.get(one.blueprint_id, one.blueprint_id) }}{% if not one.added_at %} · {{ _("Not added yet") }}{% elif one.changing %} · {{ _("A change of its hardware was begun") }}{% elif one.draft %} · {{ _("More parts begun, not added yet") }}{% endif %}</div>
+        <div class="muted small">{{ named.get(one.blueprint_id, one.blueprint_id) }} {{ one.blueprint_version }}{% if not one.added_at %} · {{ _("Not added yet") }}{% elif one.changing %} · {{ _("A change of its hardware was begun") }}{% elif one.draft %} · {{ _("More parts begun, not added yet") }}{% endif %}</div>
       </td>
       <td class="actions">
         {% if may_edit and one.draft is not none %}

@@ -28,7 +28,7 @@ def brewing(api):
 
 def test_the_blueprints_there_are(api):
     found = {one["id"]: one for one in api.get("/blueprints").json()}
-    assert set(found) == {"brewing", "keep_temperature", "system_measurements"}
+    assert set(found) == {"brew_day", "brewing", "keep_temperature", "system_measurements"}
     assert [part["id"] for part in found["brewing"]["parts"]] == ["boil", "ferment"]
     assert found["system_measurements"]["parts"] == [] and "every" in str(found["system_measurements"]["questions"])
     assert api.get("/blueprints/brewing").json() == found["brewing"]
@@ -93,7 +93,8 @@ def test_whats_wrong_is_said(api):
     assert api.patch(at, json={"devices": {"nothing": {"take": "leave_out"}}}).status_code == 404
     assert api.post("/setups", json={"blueprint": "nothing"}).status_code == 404
     # A draft is given up, and nothing goes with it
-    assert api.delete(at).json() == {"devices": [], "dashboards": [], "staying": []}
+    nothing = dict.fromkeys(("devices", "dashboards", "staying", "methods", "methods_staying"), [])
+    assert api.delete(at).json() == nothing
     assert api.get("/setups").json() == []
 
 

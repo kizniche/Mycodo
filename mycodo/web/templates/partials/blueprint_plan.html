@@ -123,6 +123,46 @@
   </tbody></table>
 </section>
 {% endif %}
+{% if methods %}
+<section class="card flush">
+  <h2 class="padded">{{ _("Programs and schedules") }}</h2>
+  <table class="list plan"><tbody>
+    {% for view in methods %}
+    {% set one = view.one %}
+    <tr{% if one.take == "leave_out" %} class="left-out"{% endif %}>
+      <td>
+        {% if view.href %}<a href="{{ view.href }}">{{ view.name }}</a>{% else %}<b>{{ view.name }}</b>{% endif %}
+        <div class="muted small">{{ _("Program") if view.type == "program" else _("Schedule") }}{% if view.summary %} · {{ view.summary }}{% endif %}</div>
+        {% if one.about %}<div class="small">{{ one.about }}</div>{% endif %}
+        {% if view.steps %}
+        <details class="steps-planned">
+          <summary>{{ _("Its steps") }}</summary>
+          <ol>{% for step in view.steps %}<li><b>{{ step.name }}</b>{% if step.how %}: {{ step.how }}{% endif %}{% for name, value in step.gives %}<span class="muted"> · {% if name %}{{ name }} {% endif %}{{ value }}</span>{% endfor %}{% for text in step.tasks %}<div class="small">{{ text }}</div>{% endfor %}</li>{% endfor %}</ol>
+        </details>
+        {% endif %}
+      </td>
+      <td>
+        {% if one.problem %}<p class="error" role="alert">{{ one.problem }}</p>{% endif %}
+        {% if one.take == "leave_out" %}<span class="muted">{{ one.why or _("Left out") }}</span>{% elif one.take == "there" %}<span class="muted">{{ _("There already") }}</span>{% endif %}
+      </td>
+      <td class="actions">
+        {% if one.optional and one.take != "there" %}
+        <form class="inline-field"{{ sends("take") }}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="device" value="{{ one.name }}">
+          <select name="take" aria-label="{{ _('What to do with %(name)s', name=view.name) }}" hx-post="{{ here }}/take" hx-trigger="change" hx-include="closest form" hx-target="#plan" hx-swap="innerHTML"{% if trying %} disabled{% endif %}>
+            <option value="add"{% if one.take == "add" %} selected{% endif %}>{{ _("Add it") }}</option>
+            <option value="leave_out"{% if one.take == "leave_out" %} selected{% endif %}>{{ _("Leave it out") }}</option>
+          </select>
+          {% if not request.headers.get("HX-Request") %}<noscript><button type="submit">{{ _("Choose") }}</button></noscript>{% endif %}
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
 {% for board in boards %}
 <section class="card">
   <h2>{{ _("Dashboard: %(name)s", name=board.name) }}</h2>
@@ -133,6 +173,20 @@
   </svg>
 </section>
 {% endfor %}
+{% if chosen_twice %}
+<section class="card">
+  <h2>{{ _("Chosen more than once") }}</h2>
+  <p>{{ _("You chose the same output for these. It's on while any of them wants it, so go back if that isn't what you meant.") }}</p>
+  <ul>{% for labels in chosen_twice %}<li>{{ labels|join(", ") }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if used_already %}
+<section class="card">
+  <h2>{{ _("Outputs that are in use") }}</h2>
+  <p>{{ _("Something else switches these already. An output is on while any of those that use it wants it, so if they don't belong together, have only one of them active at a time.") }}</p>
+  <ul>{% for name, users in used_already %}<li><b>{{ name }}</b>: {{ users|join(", ") }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% for said in problems %}<p class="error" role="alert">{{ said }}</p>{% endfor %}
 <form class="bar" method="post" action="{{ here }}/add">
   <input type="hidden" name="csrf" value="{{ csrf }}">

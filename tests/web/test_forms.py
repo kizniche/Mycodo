@@ -5,6 +5,7 @@ import sys
 import pytest
 from starlette.datastructures import FormData
 
+from mycodo.registry import options as option_tools
 from mycodo.web import forms
 
 linux = pytest.mark.skipif(sys.platform == "win32", reason="The system's buses are links in /sys")
@@ -493,3 +494,41 @@ def test_what_is_chosen_is_read_as_a_reference_to_it():
     # Not on the form, it keeps what it has
     only = FormData([("shown.label", "1"), ("option.label", "North"), ("option.fan", "c-dimmer")])
     assert forms.read(CHOOSING, only, {"fan": {"channel": "c-fan"}}) == {"fan": {"channel": "c-fan"}, "label": "North"}
+
+
+@pytest.mark.parametrize(
+    ("typed_in", "typed", "seconds", "shown"),
+    [
+        ("min", "60", 3600, 60),
+        ("min", "1.5", 90, 1.5),
+        ("h", "2", 7200, 2),
+        ("min", "0", 0, 0),
+        ("min", "", None, None),
+    ],
+)
+def test_a_time_can_be_typed_in_minutes_or_hours_and_is_kept_in_seconds(typed_in, typed, seconds, shown):
+    options = [{"id": "wait", "type": "duration", "label": "Wait", "typed_in": typed_in}]
+    values = forms.read(options, FormData([("shown.wait", "1"), ("option.wait", typed)]), {})
+    assert values == {"wait": seconds}
+    assert forms.fields(options, values)[0].value == shown
+
+
+@pytest.mark.parametrize("typed_in", ["min", "h"])
+def test_a_time_that_doesnt_come_out_even_stays_when_the_page_is_saved_again(typed_in):
+    options = [{"id": "wait", "type": "duration", "label": "Wait", "typed_in": typed_in}]
+    for seconds in (1, 7, 50, 100, 3601, 86399, 0.25):
+        shown = forms.fields(options, {"wait": seconds})[0].value
+        again = forms.read(options, FormData([("shown.wait", "1"), ("option.wait", str(shown))]), {"wait": seconds})
+        assert again == {"wait": seconds}
+
+
+def test_whats_wrong_with_a_time_is_said_in_what_its_typed_in():
+    options = [{"id": "wait", "type": "duration", "label": "Wait", "typed_in": "min", "min": 60}]
+    values = forms.read(options, FormData([("shown.wait", "1"), ("option.wait", "0.5")]), {})
+    with pytest.raises(option_tools.InvalidOptions) as refused:
+        option_tools.validate(option_tools.build_model("options", options), values)
+    found = forms.fields(options, values, refused.value.errors)[0]
+    assert (found.value, found.error) == (0.5, "Input should be greater than or equal to 1")
+    # What isn't a number is shown as it was typed
+    values = forms.read(options, FormData([("shown.wait", "1"), ("option.wait", "an hour")]), {})
+    assert forms.fields(options, values)[0].value == "an hour"

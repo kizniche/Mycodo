@@ -104,6 +104,8 @@ class StepLine:
     # over, now, or nothing for one to come
     state: str = ""
     lasts: str = ""
+    # That's what it waits for, and no time
+    until: bool = False
     # It can last longer: it waits for something
     at_least: bool = False
     left: str = ""
@@ -275,7 +277,7 @@ def _others(
 def _over(program: Program, line: StepLine) -> StepLine:
     """A step that's over: what it waited for isn't said any more."""
     length = line.lasts if nominal(program.steps[line.number - 1]) else ""
-    return dataclasses.replace(line, state="over", lasts=length)
+    return dataclasses.replace(line, state="over", lasts=length, until=False)
 
 
 def _value(run: RunNow, index: int, values: Values) -> str:
@@ -287,6 +289,8 @@ def _value(run: RunNow, index: int, values: Values) -> str:
     if step.value is None and any(value is not None for _, value in step.others):
         # Its others say what it does
         return ""
+    if step.value is None and run.program.others and not calc.is_line(run.program, index):
+        return "all off"
     if calc.is_line(run.program, index):
         goes_to = values.text(run.program.steps[index + 1].value)
         begins = values.text(step.value)
@@ -580,6 +584,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
             _value(run, index, values),
             _others(step, others),
             lasts=_lasts(step, others),
+            until=not nominal(step),
             at_least=nominal(step) > 0 and _holds_up(step),
         )
         for index, step in enumerate(program.steps)
@@ -649,7 +654,8 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         by_date = program.repeat is Repeat.UNTIL and to_come.finishes == program.until
         rounds = program.repeat is not Repeat.ONCE
         still = program.steps if rounds else program.steps[index:]
-        found.about = not by_date and any(task.ends for step in still for task in step.tasks)
+        # A step without a length can't be over sooner than it's drawn
+        found.about = not by_date and any(task.ends for step in still if nominal(step) for task in step.tasks)
         found.earliest = not (by_date or found.about) and (bool(found.why) or any(_holds_up(step) for step in still))
     for one in _to_do_here(run):
         task = Task(
@@ -899,6 +905,8 @@ async def drawn(
         lines.append(_line("plan", value.id, options, "plan", "orange", "steps" if values.on_off else "line"))
     if measured is not None:
         lines.append(_line("measured", measured.measurement.id, options, "measured", "blue", "auto"))
+        if options.get("others", True):
+            lines += _beside(known, device, measured)
     if STEP in own:
         lines.append(_line("step", own[STEP].id, options, "plan", "gray", "steps") | {"own_axis": True})
     wanted = {"lines": lines, "gaps": options.get("gaps", True), "band": options.get("band", True)}
@@ -964,6 +972,21 @@ def _line(id: str, measurement: str, options: Mapping[str, Any], of: str, color:
     chosen, own = options.get(f"{of}_color") or "auto", options.get(f"{of}_own_color")
     named = {"color": color} if chosen == "auto" else {"color": chosen, "own_color": own}
     return {"id": id, "measurement": {"measurement": measurement}, "drawn": drawn, **named}
+
+
+def _beside(
+    known: Mapping[str, graphs.Measured], device: DeviceInfo, measured: graphs.Measured
+) -> list[dict[str, Any]]:
+    """What the program goes by for its other values, where it's the same kind as what's drawn: all on one axis."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in device.options.get("others") or []:
+        chosen = str((row.get("measurement") or {}).get("measurement") or "")
+        one = known.get(chosen)
+        if one is None or chosen == measured.measurement.id or one.measurement.kind != measured.measurement.kind:
+            continue
+        if not graphs.is_on_off(one.measurement):
+            found[chosen] = _line(f"other-{len(found)}", chosen, {}, "", "auto", "auto")
+    return list(found.values())
 
 
 def _without_axis(found: dict[str, Any], line: Mapping[str, Any] | None) -> None:

@@ -3,6 +3,9 @@
 {% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ info.name }}{% endblock %}
 {% block content %}
 {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if beside %}
+<p class="notice">{% for one in beside %}{{ _("Version %(version)s is set up as", version=one.blueprint_version) }} <a href="{{ path }}/setups/{{ one.id }}">{{ one.name }}</a>. {% endfor %}{{ _("This is version %(version)s. It's set up beside that and changes nothing of it.", version=blueprint.version) }}</p>
+{% endif %}
 <form class="card form" method="post" action="{{ form_at }}" id="settings">
   {% if plan.swap %}
   <h2>{{ _("Another one for: %(question)s", question=plan.swap.held.question.label) }}</h2>

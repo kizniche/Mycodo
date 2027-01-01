@@ -111,7 +111,7 @@
   {% elif f.type in ("integer", "number", "duration") %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <span class="with-unit"><input name="{{ f.name }}" value="{{ text_value(f.value) }}" inputmode="decimal" autocomplete="off"{{ redraw(f) }}>
-      {% if f.type == "duration" %}<span class="muted">{{ _("seconds") }}</span>{% elif d.get("unit") %}<span class="muted">{{ d.get("unit") }}</span>{% endif %}</span>
+      {% if f.type == "duration" %}<span class="muted">{{ {"min": _("minutes"), "h": _("hours")}.get(d.get("typed_in"), _("seconds")) }}</span>{% elif d.get("unit") %}<span class="muted">{{ d.get("unit") }}</span>{% endif %}</span>
     </label>
   {% elif f.type == "measurement_value" %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
