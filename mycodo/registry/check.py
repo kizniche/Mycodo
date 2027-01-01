@@ -183,8 +183,12 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         problems += _check_lists(declaration.get("actions", False))
         if not isinstance(declaration.get("on_change", False), bool):
             problem("on_change", "on_change is True or False")
-        if "clock" in declaration and not _is_option(declaration, declaration["clock"], "boolean"):
-            problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
+        if "clock" in declaration:
+            clock = declaration["clock"]
+            named = clock if isinstance(clock, list) else [clock]
+            if not named or not all(_is_option(declaration, one, "boolean") for one in named):
+                said = "clock names a boolean option of the module, or several in a list: whether to wait until the "
+                problem("clock", said + "clock is right")
         listed = declaration.get("options", [])
         methods = [
             one.get("id")
@@ -292,16 +296,16 @@ def _check_waiting(declaration: Mapping[str, Any]) -> list[Problem]:
     """The option of a tracked value that says to wait for the clock does that only when ``clock`` names it."""
     options = declaration.get("options", [])
     ids = [str(one.get("id")) for one in options if isinstance(one, Mapping)] if isinstance(options, list) else []
+    clock = declaration.get("clock")
+    named = clock if isinstance(clock, list) else [clock]
     return [
         Problem(
             f"options.{one}",
             "clock doesn't name this option, so it does nothing. Name it there, or give tracking.options() "
-            "wait_for_clock=False: a module with several tracked values declares one option that's for all of them",
+            "wait_for_clock=False. With several tracked values, clock is a list",
         )
         for one in ids
-        if one.endswith(WAIT_FOR_CLOCK)
-        and f"{one.removesuffix(WAIT_FOR_CLOCK)}_source" in ids
-        and declaration.get("clock") != one
+        if one.endswith(WAIT_FOR_CLOCK) and f"{one.removesuffix(WAIT_FOR_CLOCK)}_source" in ids and one not in named
     ]
 
 

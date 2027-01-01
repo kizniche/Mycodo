@@ -245,6 +245,8 @@ def test_a_mycodo_8_module_is_named_as_one(write_module):
         (REGULATOR.replace("def run(self):", "def changed(self, change):\n        pass\n\n    def run(self):"),
          "class", "needs 'on_change': True"),
         (REGULATOR.replace('"actions": True,', '"actions": True, "clock": "setpoint",'), "clock", "a boolean option"),
+        (REGULATOR.replace('"actions": True,', '"actions": True, "clock": ["setpoint"],'), "clock", "a boolean option"),
+        (REGULATOR.replace('"actions": True,', '"actions": True, "clock": [],'), "clock", "a boolean option"),
         (REGULATOR.replace('"types": ["on_off"]}', '"types": ["on_off"], "controls": True, "live": True}'),
          "options.raise_output", "can't be live"),
         (REGULATOR.replace('"types": ["on_off"]}', '"types": ["on_off"], "live": True}'),

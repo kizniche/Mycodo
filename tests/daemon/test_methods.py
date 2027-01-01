@@ -952,6 +952,27 @@ class Two(Function):
 """
 
 
+async def test_two_tracked_values_wait_only_for_the_one_that_goes_by_the_clock(
+    unset, devices, registry, write_module, probe, day, clock
+):
+    each = '"clock": ["day_wait_for_clock", "night_wait_for_clock"]'
+    two = registry.add_file(
+        write_module(TWO.replace('"clock": "wait"', each).replace(", wait_for_clock=False", ""), "two.py"), "builtin"
+    ).cls
+    assert registry.problems == {}
+    night = {"night_source": "schedule", "night_method": by(day)}
+    numbers, waits, anyway = (
+        devices.add("function", "two", options={"measurement": temperature(probe), "day": 25} | options)
+        for options in ({"night": 19}, night, night | {"night_wait_for_clock": False})
+    )
+    for device in (numbers, waits, anyway):
+        devices.update(device.id, enabled=True)
+    await unset.start()
+    await eventually(lambda: sorted(two.answers) == [(25.0, 19.0), (25.0, 20.0)])
+    await eventually(lambda: unset.status_of(waits.id).waits_for_clock)
+    assert not any(unset.status_of(one.id).waits_for_clock for one in (numbers, anyway))
+
+
 async def test_two_tracked_values_wait_with_one_option(unset, devices, registry, write_module, probe, day, clock):
     two = registry.add_file(write_module(TWO, "two.py"), "builtin").cls
     assert registry.problems == {}

@@ -485,7 +485,8 @@ class FunctionRunner(Runner):
         self._run_timeout = run_timeout if run_timeout is not None else RUN_TIMEOUT
         self._by_changes = bool(module.declaration.get("on_change", False))
         self._takes_changes = "changed" in module.methods
-        self._clock_option = module.declaration.get("clock")
+        named = module.declaration.get("clock") or []
+        self._clock_options = [named] if isinstance(named, str) else list(named)
         # What it's run for: a period, a time it asked for, or changes that wait
         self._due: float | None = None
         # When a run that failed between two periods is tried again
@@ -801,7 +802,7 @@ class FunctionRunner(Runner):
     @property
     def by_the_clock(self) -> bool:
         """Whether it goes by the time of day, or follows a method."""
-        return self._clock_option is not None or bool(self.picked)
+        return bool(self._clock_options or self.picked)
 
     def clock_was_set(self) -> None:
         """The clock is right now, or jumped: what goes by the time of day is worked out again."""
@@ -811,13 +812,12 @@ class FunctionRunner(Runner):
         self._wake.set()
 
     def _needs_the_clock(self) -> bool:
-        if self._clock_option is None or self._clock.right:
+        if not self._clock_options or self._clock.right:
             return False
         options = (self._new or self.device).options
-        if self._clock_option not in option_tools.shown_options(self._module.options, options):
-            # It's for something that isn't chosen: a timer that doesn't go by the time of day
-            return False
-        if not options.get(self._clock_option, True):
+        # One that isn't shown is for something that isn't chosen: a timer that doesn't go by the time of day
+        shown = option_tools.shown_options(self._module.options, options)
+        if not any(one in shown and options.get(one, True) for one in self._clock_options):
             return False
         # One with methods waits only for those that need the clock: a program that begins now runs at once
         return self._context.methods.needs_the_clock(self._new_methods) is not False

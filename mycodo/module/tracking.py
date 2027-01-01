@@ -88,9 +88,8 @@ def options(
     up while the Function runs.
 
     With ``wait_for_clock`` there's one among them that says whether to wait until the system's clock is right,
-    and the module names it: ``"clock": "<name>_wait_for_clock"``. A module names one option there. So one with
-    several such values leaves it out of each, declares a boolean option of its own that's for all of them, and
-    names that.
+    and the module names it: ``"clock": "<name>_wait_for_clock"``. One with several such values names
+    all of them in a list. Or it leaves them out, and names a boolean option of its own that's for all.
 
     :param name: the ID of the option with the number. The others' IDs begin with it
     :param of: the ID of the option with the measurement that the value is one of

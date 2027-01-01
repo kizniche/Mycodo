@@ -96,6 +96,8 @@ class About:
     level: bool = False
     # Whether what this Function asked of it last still counts: its time isn't over, and no failure ended it
     asked: bool = False
+    # For an amount that's given once: its Output says itself what it's at, so it's "off" once all of it was given
+    reports: bool = False
 
 
 class Outputs(Protocol):

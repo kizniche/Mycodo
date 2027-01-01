@@ -125,12 +125,14 @@ nav:
   - Functions:
     - About Functions: functions/index.md
     - Holding a setpoint: functions/holding.md
+    - Regulating pH and EC: functions/dosing.md
     - Rules: functions/rules.md
     - All Functions:
       - reference/functions/at_time.md
       - reference/functions/bang_bang.md
       - reference/functions/follow.md
       - reference/functions/pid.md
+      - reference/functions/regulate_ph_ec.md
       - reference/functions/rule.md
       - reference/functions/run_program.md
       - reference/functions/run_actions.md

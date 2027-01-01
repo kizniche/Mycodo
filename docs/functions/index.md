@@ -17,6 +17,7 @@ A Function decides what the Outputs do, and when. It may go by a measurement, by
 | --- | --- |
 | Regulate within a couple of degrees, with a device that shouldn't switch often, such as a fridge or the heating of a room | [Bang-Bang Control](../reference/functions/bang_bang.md) |
 | Regulate closely, such as a grow tent or a sous-vide bath | [PID](../reference/functions/pid.md) |
+| Keep the pH and the nutrients of a reservoir in range | [Regulate pH and EC](../reference/functions/regulate_ph_ec.md), explained under [Regulating pH and EC](dosing.md) |
 | Run a light, a fan, or a pump by the time of day | [Follow](../reference/functions/follow.md), with a schedule |
 | Set the speed of a fan according to the temperature | [Follow](../reference/functions/follow.md), with a measurement |
 | Do something at 8:00, or half an hour before sunset | [At Set Times](../reference/functions/at_time.md), with Actions |

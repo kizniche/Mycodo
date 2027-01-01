@@ -264,8 +264,9 @@ class FunctionModule(_Module, total=False):
     # period unless one is declared. Not for the channels it controls itself.
     on_change: bool
     # For a Function that goes by the time of day: the id of its boolean option "wait until the clock is
-    # right". While that's true it isn't run before then. It's run again when the clock is set.
-    clock: str
+    # right". While that's true it isn't run before then. It's run again when the clock is set. With several
+    # such options, a list of them: it waits while any that's shown is true.
+    clock: str | list[str]
 
 
 class ActionModule(_Module, total=False):
