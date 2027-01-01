@@ -8,7 +8,7 @@ Almost every kind of measurement is stored in one particular unit, and displayed
 
 Lengths of time and amounts of data are the exception, since no single unit suits them: a computer has been running for 40 seconds or for 40 days. They're set to **Automatic, by how large it is**, which writes them as "1 d 1 h 36 min" or "4.34 GB". Select a unit if you want them all in hours, for example.
 
-All of the [kinds of measurement and their units](../reference/units.md) are listed in the reference.
+All of the [kinds of measurement and their units](../reference/units.md) have a page of their own.
 
 ## Rescaling
 

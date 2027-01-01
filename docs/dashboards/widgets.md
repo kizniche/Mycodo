@@ -1,39 +1,19 @@
-# Dashboards
+# Widgets
 
-A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs, and to change what a PID holds.
+A widget is one of the boxes on a [dashboard](index.md). Press **Edit** on the dashboard, and then **Add widget**, to add one. Each kind has settings of its own, and its size and place can be changed at any time.
 
-You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.
-
-If you'd like to have one right away, the [System Measurements Blueprint](blueprints.md) creates a dashboard for the computer Mycodo runs on.
-
-## Creating one
-
-1. Open **Dashboards** in the menu, and **Manage dashboards** if you already have one. Enter a name, and press **Add dashboard**.
-2. Press **Add widget** and select what to add. A widget is one of the boxes on a dashboard.
-3. Choose what it should show, such as a measurement or an Output, and then press **Save**. A graph can have several measurements: press **Add measurement** for each further one.
-4. Drag the widget to where you want it, and drag one of its lower corners to change its size. It's saved as you go.
-5. Press **Done**.
-
-From then on nothing can be moved by accident, since a dashboard only changes after you press **Edit**. While you're editing, each widget has three buttons in its corner, which open its settings, duplicate it, and remove it. If you remove a widget and regret it, press **Undo** at the top of the page.
-
-The grid is 24 columns wide. If you need more precision than the mouse allows, a widget's settings have its **Column**, **Row**, and size as numbers, under **Place and size**. **Height of a row** applies to the whole dashboard, and makes every widget on it taller or shorter.
-
-Your arrangement stays as it is on every screen. On a narrower one the widgets keep their places and get narrower along with it.
-
-On a phone, or in a window less than 700 pixels wide, the widgets are shown one below the other, each as high as what it shows. The order is that of the wide screen, from top to bottom, and from left to right where several are side by side.
-
-### An order for phones
-
-What you want to see first on a phone may not be at the top of your wide arrangement. You can therefore give a dashboard an order of its own for phones, without changing how it looks elsewhere:
-
-1. Press **Edit**, and then **Phone**. The widgets are shown the way a phone shows them. On a phone, **Edit** opens this view directly.
-2. Drag a widget by its name, or use the arrows beside it, to move it.
-3. Pull the bar under a widget to change its height, which is mostly useful for graphs. **Automatic height** makes it as high as what it shows again.
-4. Press the crossed-out eye to leave a widget out on phones. It's then listed at the end, where **Show** brings it back.
-
-It's saved as you go. As long as you haven't moved anything, the order keeps following the wide screen. Once you have, it stays as you set it, and a widget you add later is shown at the end. **Back to automatic** undoes all of it.
-
-A widget's own settings are the same everywhere. Its height on a phone, and whether it's left out there, can also be set on its settings page under **Place and size**.
+| To see or do this | Widget |
+| --- | --- |
+| How something changes over time | [Graph](#graph) |
+| The newest value, in digits | [Measurement](#measurement) |
+| The newest value on a scale, with ranges in color | [Gauge](#gauge) |
+| Whether something is on, in range, or running | [Indicator](#indicator) |
+| How often and how long something was on | [On/Off History](#onoff-history) |
+| Switch an output | [Output](#output) |
+| Operate a PID or a Bang-Bang Control | [Control](#control) |
+| Follow a program, and take over | [Program, Steps, and To Do](#a-program-and-its-steps) |
+| How a device is doing | [Device](#device) |
+| A heading, a note, or some room | [Text](#text) |
 
 ## Graph
 
@@ -84,7 +64,7 @@ A graph that isn't high enough for everything shows the most important part. Bel
 
 This widget shows the newest value of one or more measurements. The numbers are as large as the widget has room for, so to make them larger, make the widget larger. If you'd rather choose a size yourself, turn off **Fit the value to the widget**. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set **Max Age** if you want to decide it yourself.
 
-Lengths of time and amounts of data are written the way you'd say them: "1 d 1 h 36 min" instead of 92,160 seconds, and "4.34 GB" instead of 4,342 MB. If you'd rather have one particular unit, [select it for the measurement](measurements.md).
+Lengths of time and amounts of data are written the way you'd say them: "1 d 1 h 36 min" instead of 92,160 seconds, and "4.34 GB" instead of 4,342 MB. If you'd rather have one particular unit, [select it for the measurement](../inputs/measurements.md).
 
 In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.
 
@@ -143,28 +123,28 @@ There are four ways it can go, and the button of the present one is marked:
 | --- | --- |
 | **Auto** | It regulates, as it does when you activate it. |
 | **Hold** | The output stays as it is, whatever is measured. |
-| **By hand** | You [set the output yourself](holding.md#setting-the-output-by-hand), in percent, or on and off for a relay of a Bang-Bang Control. |
+| **By hand** | You [set the output yourself](../functions/holding.md#setting-the-output-by-hand), in percent, or on and off for a relay of a Bang-Bang Control. |
 | **Pause** | It lets go of the output, which then goes to its default state. |
 
-If it [holds the setpoint for a set time](holding.md#holding-it-for-a-set-time), the widget shows what's left, and has a button for 5 minutes more.
+If it [holds the setpoint for a set time](../functions/holding.md#holding-it-for-a-set-time), the widget shows what's left, and has a button for 5 minutes more.
 
 Every part can be turned off, and there's more to choose: how much − and + change the setpoint by, how far back the drawing goes, and how many minutes the button adds. **Show PID Info** shows how much is asked of each output, along with the P, I, and D values if you've turned on their recording. A widget that's too small for everything keeps the values and the buttons the longest.
 
 ## A program and its steps
 
-Three widgets show a [program](methods.md#programs) that's run by [Run a Program](../reference/functions/run_program.md). Put them next to each other for a brew or a firing, or use only the one you need.
+Three widgets show a [program](../methods/programs.md) that's run by [Run a Program](../reference/functions/run_program.md). Put them next to each other for a brew or a firing, or use only the one you need.
 
-**Program** draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's [close enough](methods.md#steps-that-wait-for-the-measurement) in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.
+**Program** draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's [close enough](../methods/waiting.md) in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.
 
-Above the drawing are the step, the time that's left, what it's waiting for, and when the program ends. If a step to come can take longer than planned, it says "at the earliest", since nobody can know how long your kettle takes to heat up. If one can also be over sooner, because it ends when you press **Done**, it says "Ends about". The program's [other values](methods.md#several-values-in-one-program), such as a pump, are listed below the step, but not drawn. What's measured for them is, if it's of the same kind, such as the temperatures of three vessels. Turn off **Draw the other measurements, too** if that's more than you want to see. **You're needed** says when you have to do something next, and what. The part that's still to come is drawn as if everything goes on without waiting, and moves along for as long as it does wait.
+Above the drawing are the step, the time that's left, what it's waiting for, and when the program ends. If a step to come can take longer than planned, it says "at the earliest", since nobody can know how long your kettle takes to heat up. If one can also be over sooner, because it ends when you press **Done**, it says "Ends about". The program's [other values](../methods/programs.md#several-values-in-one-program), such as a pump, are listed below the step, but not drawn. What's measured for them is, if it's of the same kind, such as the temperatures of three vessels. Turn off **Draw the other measurements, too** if that's more than you want to see. **You're needed** says when you have to do something next, and what. The part that's still to come is drawn as if everything goes on without waiting, and moves along for as long as it does wait.
 
-The buttons are for [taking over](methods.md#taking-over-while-it-runs): they freeze the program or stop it, go back or ahead a step, add 5 minutes, set one of its values for the rest of the step, and begin another program. A value that you've set has "by hand" beside it. Before a step is left, you're asked whether you mean it, which you can turn off with **Ask before a step is left**. If the display is somewhere others can reach it, **Values can be set** and **Another program can be picked** take those two buttons away.
+The buttons are for [taking over](../methods/running.md): they freeze the program or stop it, go back or ahead a step, add 5 minutes, set one of its values for the rest of the step, and begin another program. A value that you've set has "by hand" beside it. Before a step is left, you're asked whether you mean it, which you can turn off with **Ask before a step is left**. If the display is somewhere others can reach it, **Values can be set** and **Another program can be picked** take those two buttons away.
 
 A program that lasts for months is hard to read in one drawing: set **The drawing shows** to **The step it's in** or **Some time before and after now**.
 
 **Steps** lists all steps, with a check mark for those that are over, how much of the current one is left, and how long the others last.
 
-**To Do** lists what [you have to do yourself](methods.md#steps-with-something-for-you-to-do): what's due now with the button **Done**, and whether a sensor can tick it off, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.
+**To Do** lists what [you have to do yourself](../methods/to-do.md): what's due now with the button **Done**, and whether a sensor can tick it off, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.
 
 ## Device
 
@@ -173,25 +153,3 @@ This one tells you how any Input, Output, or Function is doing: whether it's run
 ## Text
 
 Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off **Frame and background** to have it stand on its own, and leave the text empty to use it as a spacer. **Where it stands** and **At what height** determine its place in the widget.
-
-## Switching between them
-
-Press **Dashboards** in the menu to see a list of your dashboards, on whichever page you are, and select the one you want to open. You'll find the same list by pressing the name at the top of a dashboard.
-
-At the end of the list, **Manage dashboards** opens the page where you can add, rename, duplicate, and delete dashboards, and drag them into the order you want them listed in.
-
-On the page of your account, **Opens after login** determines what you see first: a certain dashboard, the first one in the list, or the **Overview**. Each user has their own setting.
-
-## On a display on the wall
-
-Press **Full screen** at the top of a dashboard to see only its widgets, without the menu and the bar. Move the mouse or touch the screen to bring up **Leave full screen**, or press Escape. As long as it's shown this way, the display stays on, if the browser is able to do that. Browsers only allow this over HTTPS.
-
-The address of the page then ends with `?full=1`. If you set that address as the start page of the browser on your display, the dashboard opens this way by itself.
-
-Log in there as a user with the role Kiosk. That user can look at the dashboards, but can't change them, or anything else: the widgets have no buttons then, and say "by a user" in place of the name of whoever switched something. If you do want to switch your lights at that display, it takes the role Editor, which can change the settings as well.
-
-## When a device is deleted or changed
-
-A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another one. If you replaced a broken sensor by adding a new Input, that's all you have to do.
-
-If you rescale a measurement to another unit, such as from volts to pH, its marked values, its color ranges, and the ends of its axis or gauge are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.

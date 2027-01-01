@@ -40,13 +40,13 @@ If you know that a device is going to fail, such as a sensor that's unplugged fo
 
 ## A message from a Function
 
-The Action **Send a message** sends any text you like. Add it to a Timer to be reminded to refill the reservoir every Sunday, or to a program under **When a step begins** to be told that the lights have switched to flowering. The text can contain values in curly braces, which are filled in when it's sent: `{name}` is the name of the Function and `{message}` is what it says about this run. [All its settings](../reference/actions/message.md) are in the reference.
+The Action **Send a message** sends any text you like. Add it to a Timer to be reminded to refill the reservoir every Sunday, or to a program under **When a step begins** to be told that the lights have switched to flowering. The text can contain values in curly braces, which are filled in when it's sent: `{name}` is the name of the Function and `{message}` is what it says about this run. [All its settings](reference/actions/message.md) are in the reference.
 
-To be told when something happens, such as a freezer getting warmer than -10 °C, add it to the Function Rule. [Rules](rules.md#a-freezer-thats-been-left-open) has this very example. Added to an Input instead, it runs with every measurement that's stored. In [a module of your own](modules.md), a message is sent with `self.send_message("The freezer is too warm")`.
+To be told when something happens, such as a freezer getting warmer than -10 °C, add it to the Function Rule. [Rules](functions/rules.md#a-freezer-thats-been-left-open) has this very example. Added to an Input instead, it runs with every measurement that's stored. In [a module of your own](develop/modules.md), a message is sent with `self.send_message("The freezer is too warm")`.
 
 Two limits prevent a mistake from turning into hundreds of messages. **Shortest time between two messages** applies to each Action, and is 5 minutes by default. The maximum number per hour applies to all messages from Actions and modules together. When that number is reached, further ones aren't sent, and the log of the device says so. They're counted separately from messages about problems, so a chatty Function can't prevent you from hearing about a broken heater.
 
-What there is to do in a [program](methods.md#being-told-in-time) is an exception to both. You asked to be told in time, so these messages don't wait for the 5 minutes, and have a limit of their own: 60 in an hour. After 40 of them, nothing is repeated any more, which leaves room for what comes up for the first time.
+What there is to do in a [program](methods/to-do.md#being-told-in-time) is an exception to both. You asked to be told in time, so these messages don't wait for the 5 minutes, and have a limit of their own: 60 in an hour. After 40 of them, nothing is repeated any more, which leaves room for what comes up for the first time.
 
 With **Address of this Mycodo** filled in, tapping a message in ntfy opens the page of the device it's about, and an email contains the link. Enter it the way you open Mycodo in your browser, such as `https://192.168.1.20`. An address like that only works while your phone is on the same network. It's part of the message, so the servers the message passes through can see it.
 

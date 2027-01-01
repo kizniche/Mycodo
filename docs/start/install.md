@@ -41,7 +41,7 @@ sudo python3 -B -m mycodo.admin install --from-source . --uv ~/mycodo-uv/bin/uv
 
 The first install takes several minutes. The installer reports each step as it goes, asks before it disables the "Welcome" page that comes with nginx, and finishes by showing the address of the web interface.
 
-Mycodo sends [anonymous statistics](../understand/statistics.md) once a day, and you can turn this off on the **System** page.
+Mycodo sends [anonymous statistics](../system/statistics.md) once a day, and you can turn this off on the **System** page.
 
 ## 4. Create the first user
 
@@ -74,7 +74,7 @@ The web interface uses ports 80 and 443, or 8080 and 8443 if Mycodo 8 or another
 
 ### Updating
 
-From then on, Mycodo is updated from its **System** page, or with `sudo mycodo-admin update`. You no longer need the source from step 2 for that. [What happens during an update](../understand/updating.md).
+From then on, Mycodo is updated from its **System** page, or with `sudo mycodo-admin update`. You no longer need the source from step 2 for that. [What happens during an update](../system/updating.md).
 
 ### Uninstalling
 

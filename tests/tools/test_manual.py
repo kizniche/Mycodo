@@ -70,12 +70,35 @@ def test_every_module_has_its_page(tmp_path: Path) -> None:
         page = tmp_path / f"{module.kind}s" / f"{module.id}.md"
         assert page.read_text(encoding="utf-8").startswith(f"# {module.name}\n"), module.id
         # The list of its kind leads to it
-        assert f"({module.id}.md)" in (tmp_path / f"{module.kind}s" / "index.md").read_text(encoding="utf-8")
+        listed = (tmp_path / "_lists" / f"{module.kind}s.md").read_text(encoding="utf-8")
+        assert f"/reference/{module.kind}s/{module.id}.md)" in listed
+
+
+@pytest.mark.parametrize("kind", ["input", "output", "function", "action"])
+def test_every_device_is_in_the_menu(kind: str) -> None:
+    """In the order of their names. A new module's page is added to "nav" in mkdocs.yml."""
+    menu = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    modules = sorted(Registry.with_builtin().all(kind), key=lambda one: one.name.casefold())
+    assert re.findall(rf"- (reference/{kind}s/\w+\.md)\n", menu) == [
+        f"reference/{kind}s/{one.id}.md" for one in modules
+    ]
+
+
+def test_every_blueprint_has_its_page(tmp_path: Path) -> None:
+    """A written one, which takes in what the file of the Blueprint says."""
+    manual_reference.write(tmp_path)
+    for blueprint in Blueprints.with_builtin().all():
+        page = DOCS / "blueprints" / manual_reference.BLUEPRINT_PAGES[blueprint.id]
+        said = page.read_text(encoding="utf-8")
+        assert said.startswith(f"# {blueprint.name}\n") and f'--8<-- "blueprint_{blueprint.id}.md"' in said
+        asked = (tmp_path / "_lists" / f"blueprint_{blueprint.id}.md").read_text(encoding="utf-8")
+        for question in blueprint.questions_of([part.id for part in blueprint.parts]):
+            assert manual_reference.text(question["label"]) in asked
 
 
 def test_the_example_of_a_blueprint_works(tmp_path: Path) -> None:
     """As someone would who copies it: it can be imported, and answered it can be added."""
-    page = (DOCS / "understand" / "blueprint-file.md").read_text(encoding="utf-8")
+    page = (DOCS / "blueprints" / "writing.md").read_text(encoding="utf-8")
     example, _ = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
     database = Database(tmp_path / "mycodo.db")
     upgrade(database)
@@ -97,7 +120,7 @@ def test_the_example_of_a_blueprint_works(tmp_path: Path) -> None:
 )
 def test_the_example_of_a_program_works(tmp_path: Path, fan: bool, tasks: list[str]) -> None:
     """Put in a file with the questions it goes by."""
-    page = (DOCS / "understand" / "blueprint-file.md").read_text(encoding="utf-8")
+    page = (DOCS / "blueprints" / "writing.md").read_text(encoding="utf-8")
     _, example = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
     questions = [
         {"id": "warm", "type": "number", "label": "Warm", "default": 35},

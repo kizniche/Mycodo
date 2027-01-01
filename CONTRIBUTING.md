@@ -80,7 +80,9 @@ mycodo-admin status
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).
 - `docs/`: the manual, in plain Markdown, with its menu in `mkdocs.yml`. A change to what a user sees or does changes the manual in the same pull request.
-  - `docs/reference/` isn't in the repository: `tools/manual_reference.py` writes it from the modules, the units, the boards, `mycodo-admin`, the settings file and the API. What a module, an option or a setting says of itself is changed where it's declared.
+  - Its sections have the names of Mycodo's own menu. Each begins with a page that says what it's about, how one is added and which to choose.
+  - `docs/reference/` isn't in the repository: `tools/manual_reference.py` writes it from the modules, the units, the boards, `mycodo-admin`, the settings file and the API. What a module, an option or a setting says of itself is changed where it's declared. A line such as `--8<-- "inputs.md"` in a written page takes in a list it wrote.
+  - A new module's page is added to the menu in `mkdocs.yml`, and a new Blueprint gets a written page (`BLUEPRINT_PAGES` in `tools/manual_reference.py`). `tests/tools/test_manual.py` says so if one is missing.
   - In the other pages, `**bold**` is for a name on Mycodo's pages, such as a button or a setting, written exactly as it's there: `tests/tools/test_manual.py` checks each one. For emphasis write `__so__`, which looks the same.
   - To see it: `uv run python tools/manual_reference.py`, then `pip install -r docs/requirements.txt` in an environment of its own, and `mkdocs serve`. CI runs `mkdocs build --strict`, which stops at a link that leads nowhere.
 

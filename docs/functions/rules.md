@@ -46,7 +46,7 @@ An output under **Outputs while it's so** is tied to the conditions. When they'r
 
 An Action does something once, at the moment the conditions begin or end. This is the right choice for a message, for a button that toggles a light, or for anything that should go on after the conditions have ended.
 
-**Kept off** and **On** also differ in what they do to everything else that uses the output. **Kept off** overrules all of it. **On** is an ordinary request, so the output is also on while another Function wants it on. [Who decides about an output](outputs.md) has the details.
+**Kept off** and **On** also differ in what they do to everything else that uses the output. **Kept off** overrules all of it. **On** is an ordinary request, so the output is also on while another Function wants it on. [Who decides about an output](../outputs/control.md) has the details.
 
 ## When a sensor fails
 
@@ -75,7 +75,7 @@ A Rule remembers whether its conditions were met, so you don't get the same mess
 
 **For at least** continues counting if Mycodo itself was restarted within ten minutes, such as by an update. After a power outage or a restart of the computer, it starts over.
 
-Conditions about the time of day or the day of the week wait until the computer has the [correct time](running.md).
+Conditions about the time of day or the day of the week wait until the computer has the [correct time](../system/running.md).
 
 ## Pausing a Rule
 

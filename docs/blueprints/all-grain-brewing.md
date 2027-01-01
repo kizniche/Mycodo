@@ -1,6 +1,6 @@
-# All-grain brewing
+# All-Grain Brewing
 
-Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the [Blueprint](blueprints.md) __All-Grain Brewing__ sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.
+Brewing beer is a long list of temperatures and times with a few moments in between when somebody has to do something. That makes it a good example of what Mycodo can do when its parts work together, and the [Blueprint](index.md) __All-Grain Brewing__ sets all of it up at once. It heats the water, holds the mash, moves the wort, watches over the boil, and cools it down at the end. When it needs you, it tells you.
 
 If you don't brew, this page may still be of use. Nothing in this Blueprint was made only for brewing. It's a program, two PIDs, a few Functions that follow the program, and Rules that prevent the worst, and the same parts will run a kiln, a dye bath, or a batch of cheese.
 
@@ -23,10 +23,10 @@ With three vessels and no pump for the wort, nothing can heat the mash once it's
 2. Open **Blueprints**, press **Set up** at All-Grain Brewing, and answer its questions. The last group is your first recipe. It's filled in with common values, and you can change all of it later.
 3. Look over what would be added. The steps of the program are listed under **Its steps**, and they already fit what you have.
 4. Press **Add all of it**.
-5. [Try the outputs](blueprints.md#trying-the-outputs) before you activate the rest. A pump and a heating element that got mixed up are much easier to find now than with 30 liters of wort in between. Put water on the heaters first.
+5. [Try the outputs](index.md#trying-the-outputs) before you activate the rest. A pump and a heating element that got mixed up are much easier to find now than with 30 liters of wort in between. Put water on the heaters first.
 6. Press **Activate all of it**. The program begins with its first step, which waits for you. Nothing heats or pumps until you've said that it's filled.
 
-If you want messages on your phone, set them up under [Notifications](notifications.md). Until that's done, no messages are sent, and the setup's page reminds you of it.
+If you want messages on your phone, set them up under [Notifications](../notifications.md). Until that's done, no messages are sent, and the setup's page reminds you of it.
 
 ## Try it with water first
 
@@ -63,7 +63,7 @@ Mycodo never begins to move anything from one vessel to another without you. Bef
 ## When something goes differently
 
 - __You need a moment.__ **Freeze** stops the clock and goes on holding the temperatures, but the pumps are turned off in a step that you should watch. **Stop** turns off everything the program controls, heaters included, until you press **Resume**.
-- __The step isn't what you need.__ **Next step** and **Previous step** take you anywhere. **Set a value** changes a temperature for this step only, and [taking over](methods.md#taking-over-while-it-runs) explains the rest.
+- __The step isn't what you need.__ **Next step** and **Previous step** take you anywhere. **Set a value** changes a temperature for this step only, and [taking over](../methods/running.md) explains the rest.
 - __The power goes out.__ After less than half an hour, it goes on by itself where it was, and a mash first has to be at its temperature again before its time counts. In a step you should watch, and after a longer time, everything stays off until you say that it goes on.
 - __The mash doesn't get to its temperature.__ It loses heat on the way, and how much depends on your hoses, your pump, and the weather. You're told after 45 minutes. Change "Hot water" with **Set a value** for now, and in the steps of the program for next time. If the mash gets too warm, do the opposite.
 - __It never boils.__ Water boils at 95 °C at an altitude of about 1,500 meters, and at less if your sensor shows too little. The step then waits for a temperature that won't come. Press **Next step** when you see it boil, and change the value in the program. You're told after an hour, and after 2 hours the heater is turned off and the program waits for you, so the kettle doesn't boil dry.
@@ -71,12 +71,14 @@ Mycodo never begins to move anything from one vessel to another without you. Bef
 
 ## Your own recipes
 
-The recipe you entered is an ordinary [program](methods.md#programs) under **Methods**. To brew something else, copy it, change the steps, and select it on the dashboard under **Another program**. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep what's listed under **More values** when you copy it, since that's how they're connected.
+The recipe you entered is an ordinary [program](../methods/programs.md) under **Methods**. To brew something else, copy it, change the steps, and select it on the dashboard under **Another program**. A second mash temperature is a second step: copy "Mash" and change its values. The pumps, the heaters, and the dashboards stay as they are, because they follow whichever program is running. Keep what's listed under **More values** when you copy it, since that's how they're connected.
 
 What happened in each brew is kept under **Runs** on the page of the Function "Brew": when each step began and ended, and what you changed.
 
 ## Tuning
 
-Both heaters are controlled by a PID with starting values that suit most kettles. If yours overshoots or takes too long for the last degrees, open the second dashboard, "Vessels", where you can see both and the graph of all temperatures. [Holding a setpoint](holding.md) explains which number does what. It's best done with water, and with as much of it as you'll brew with.
+Both heaters are controlled by a PID with starting values that suit most kettles. If yours overshoots or takes too long for the last degrees, open the second dashboard, "Vessels", where you can see both and the graph of all temperatures. [Holding a setpoint](../functions/holding.md) explains which number does what. It's best done with water, and with as much of it as you'll brew with.
 
 With a relay, the heater is turned on for a part of every 10 seconds. That's fine for a solid state relay. A mechanical relay or a contactor wears out quickly this way, so set the period on the pages of "Kettle" and "Hot water" to a minute or more if you have one of these.
+
+--8<-- "blueprint_all_grain_brewing.md"

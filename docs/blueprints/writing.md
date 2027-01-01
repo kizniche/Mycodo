@@ -2,7 +2,7 @@
 
 A Blueprint is a single Python file that contains one thing, a dictionary called `BLUEPRINT`. Mycodo reads it as data and never runs it, so there's no code in it, no import, and no calculation. This is what makes it safe to open one that a stranger wrote, and it means you don't have to be a programmer to write one.
 
-The easiest way to begin is with a file that already works. Set something up by hand, turn it into a Blueprint with [Save as a Blueprint](blueprints.md#saving-your-own-setup), and change what you'd like to be different. Every Blueprint that comes with Mycodo also shows its file at the bottom of its page.
+The easiest way to begin is with a file that already works. Set something up by hand, turn it into a Blueprint with [Save as a Blueprint](index.md#saving-your-own-setup), and change what you'd like to be different. Every Blueprint that comes with Mycodo also shows its file at the bottom of its page.
 
 ## An example
 
@@ -108,7 +108,7 @@ A question is written just like an option of a module, with an `id`, a `type`, a
 The types that ask for equipment are what makes a Blueprint work with whatever someone owns:
 
 - `measurement` asks what measures something. `kinds` says what it has to measure, such as `["temperature"]`. The list shows what's there already, followed by every Input that could be added for it.
-- `channel` asks for a channel of an Output. `types` says what it has to be able to do: `on_off`, `pwm`, or `amount`. With `before_trying` you can name something to see to before someone [tries that output](blueprints.md#trying-the-outputs), such as `"Fill the tank first, or the pump runs dry."`
+- `channel` asks for a channel of an Output. `types` says what it has to be able to do: `on_off`, `pwm`, or `amount`. With `before_trying` you can name something to see to before someone [tries that output](index.md#trying-the-outputs), such as `"Fill the tank first, or the pump runs dry."`
 - `measurement_value` asks for a value of the measurement chosen in the question named by `of`. It's typed in the unit the person uses, while the `default` in the file is in the unit the measurement is stored in. Add `"difference": True` if it's a distance between two values, such as "how far off it may be", since 1 °C apart is 1.8 °F and not 33.8 °F.
 
 The others are `text`, `multiline_text`, `integer`, `number`, `boolean`, `select`, `multi_select`, `duration`, `time_of_day`, `date`, and `color`. A `duration` is in seconds. With `"typed_in": "min"` or `"h"` it's typed in minutes or hours on the page, while the file still gives its `default`, `min`, and `max` in seconds.
@@ -154,7 +154,7 @@ An `if` can be put on a device, on a program or a schedule, and on any entry of 
 
 ## Programs and schedules
 
-A [program or schedule](methods.md) is an entry of `add` too. Instead of a module it has `method`, which is `program` or `schedule`:
+A [program or schedule](../methods/index.md) is an entry of `add` too. Instead of a module it has `method`, which is `program` or `schedule`:
 
 ```python
 {
@@ -185,7 +185,7 @@ A [program or schedule](methods.md) is an entry of `add` too. Instead of a modul
 
 Someone without a fan gets a program that has no value for one and asks them to open the flap. A step can go on giving a value that was left out, as `others` does here: it's taken out of every step for you.
 
-`options` are the settings of the method, a program has `steps`, and a schedule has `points`. Times are in seconds, and values are in the unit they're stored in, so a temperature is in °C. I wouldn't write a long one by hand. Make it on its own page, where you can see it, and let [Save as a Blueprint](blueprints.md#saving-your-own-setup) write it down.
+`options` are the settings of the method, a program has `steps`, and a schedule has `points`. Times are in seconds, and values are in the unit they're stored in, so a temperature is in °C. I wouldn't write a long one by hand. Make it on its own page, where you can see it, and let [Save as a Blueprint](index.md#saving-your-own-setup) write it down.
 
 To have something go by it, name it where an option asks for a method, such as `{"program": {"method": "drying"}}` for the Function Run a Program. Set up, it's a method like any other, with a page of its own under **Methods**.
 
@@ -203,4 +203,4 @@ For something larger, replace `add` and `dashboard` with `parts`. Each has an `i
 
 ## Giving it to others
 
-The file is all there is, so you can send it to a friend or put it anywhere on the web. Read it once more before you do: names you've given to devices and widgets are in it, and they may say more about your home than you'd like. If you change a file that others already use, raise its `version`. It doesn't change what they've set up, and if they set up the new one too, its version is part of the name, so they can [tell the two apart](blueprints.md#a-newer-version).
+The file is all there is, so you can send it to a friend or put it anywhere on the web. Read it once more before you do: names you've given to devices and widgets are in it, and they may say more about your home than you'd like. If you change a file that others already use, raise its `version`. It doesn't change what they've set up, and if they set up the new one too, its version is part of the name, so they can [tell the two apart](index.md#a-newer-version).
