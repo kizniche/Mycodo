@@ -1519,7 +1519,9 @@ class _Planner:
             planned.problem, planned.errors = _in_words(error, planned.module), dict(error.errors)
             return
         labels = {str(one["id"]): str(one.get("label", one["id"])) for one in planned.module.options}
-        missing = option_tools.missing_required(planned.module.options, stored)
+        # The program of a run is filled in once that's there
+        filled = {one["id"] for one in planned.module.options if one.get("by") and planned.options.get(one["by"])}
+        missing = [one for one in option_tools.missing_required(planned.module.options, stored) if one not in filled]
         planned.missing = [labels.get(one, one) for one in missing if one not in planned.options or one in given]
 
     def _as_typed(self, module: LoadedModule, options: Mapping[str, Any]) -> dict[str, Any]:

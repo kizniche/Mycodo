@@ -47,6 +47,8 @@ def brewery(database):
         setups.answer(begun.id, answers=given | answers)
         plan = setups.look(begun.id)
         assert plan.problems == {}, plan.problems
+        # Nor does the review ask for anything else, such as the program that's filled in later
+        assert {one.name: one.missing for one in plan.devices if one.missing} == {}
         return setups.add(begun.id)
 
     set_up.setups, set_up.devices, set_up.methods, set_up.boards = setups, devices, methods, boards
