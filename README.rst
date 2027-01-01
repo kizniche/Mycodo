@@ -43,7 +43,7 @@ Mycodo 9 is a rewrite of Mycodo. It isn't finished, but it can already be instal
 
 It requires a 64-bit Debian 12 or 13, or a version of Raspberry Pi OS based on one of them. It can be installed beside Mycodo 8 and doesn't change it, but a GPIO pin can only be used by one of the two at a time.
 
-To install it, follow `Install Mycodo <https://kizniche.github.io/Mycodo/9/start/install/>`__ in its manual. If something doesn't work or isn't clear, please `create an issue <https://github.com/kizniche/Mycodo/issues>`__ and mention that it's about Mycodo 9.
+To install it, follow `Install Mycodo <https://kizniche.github.io/Mycodo/9/start/install/>`__ in its manual. If something doesn't work or isn't clear, please `create an issue <https://github.com/kizniche/Mycodo/issues>`__ and mention that it's about Mycodo 9. To read what's planned, ask a question or suggest something, see the `discussion about Mycodo 9 <https://github.com/kizniche/Mycodo/discussions/1550>`__.
 
 Support
 -------
