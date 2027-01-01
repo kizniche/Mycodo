@@ -152,6 +152,11 @@ def gone_on(
 # After Mycodo was off
 
 
+# When something ran last is written down once a minute, so a time off that's shorter than this, in seconds, can be a
+# restart of a moment
+OFF_LEAST = 120.0
+
+
 @dataclass(frozen=True, slots=True)
 class Ran:
     """When something that has a program with steps that wait for the measurement ran last, as it's kept under
@@ -180,6 +185,29 @@ class Ran:
         return {"run": self.run, "up": self.up, "at": at, "right": self.right}
 
 
+def _off(ran: Ran, now: datetime, right: bool) -> float | None:
+    """Seconds since something ran last. None: that isn't known."""
+    off = uptime.since(ran.up)
+    if off is None and ran.at is not None and ran.right and right:
+        off = max((now - ran.at).total_seconds(), 0.0)
+    return off
+
+
+def went_on_after(kept: Mapping[str, Any], looked: Mapping[str, Any], now: datetime, right: bool) -> float | None:
+    """For how many seconds Mycodo was off while a program ran that went on by itself after that. None for one that
+    stands, or stood or hadn't begun before, and where it isn't known or is too short to tell from a restart.
+
+    :param kept: its place before, and ``looked`` as ``after_off`` gave it
+    """
+    ran, before, after = Ran.of(kept), record_of(kept, now), record_of(looked, now)
+    if ran is None or calc.Soak.of_more(before.more).cut or calc.Soak.of_more(after.more).cut:
+        return None
+    if before.began is None or before.finished is not None or ran.at is None or ran.at < before.began:
+        return None
+    off = _off(ran, now, right)
+    return off if off is not None and off >= OFF_LEAST else None
+
+
 def after_off(
     program: Method | None, chosen: Chosen, kept: Mapping[str, Any], now: datetime, run: str, right: bool
 ) -> dict[str, Any] | None:
@@ -206,9 +234,7 @@ def after_off(
     if soak.cut and not soak.asks:
         # It stood already
         return looked
-    off = uptime.since(ran.up)
-    if off is None and ran.at is not None and ran.right and right:
-        off = max((now - ran.at).total_seconds(), 0.0)
+    off = _off(ran, now, right)
     asks = off is None and ran.at is not None and ran.right
     if asks and soak.asks:
         return None

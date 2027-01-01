@@ -141,7 +141,8 @@ def in_words(units: Units, run: RunInfo, entry: Entry) -> str:
         case What.TOO_LONG:
             return "Stands: it lasted the longest it can"
         case What.OFF:
-            return f"Mycodo was off for {seconds}" if seconds else "Mycodo was off"
+            went_on = ", and it went on by itself" if more.get("went_on") else ""
+            return f"Mycodo was off for {seconds}{went_on}" if seconds else "Mycodo was off"
         case What.GOES_ON:
             return "Goes on"
         case What.MORE_TIME:

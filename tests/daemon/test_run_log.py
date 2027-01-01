@@ -114,6 +114,26 @@ async def test_what_happened_while_mycodo_was_off(
     assert log.of_device(device.id)[0].measured == (kettle.measurement["measurement"],)
 
 
+@pytest.mark.parametrize("minutes, entries", [(20, [("begins", 1), ("off", 1)]), (1, [("begins", 1)])])
+async def test_a_short_time_off_is_logged_too(
+    daemon, devices, database, builtin, notes, clock, service, kettle, store, tmp_path, computer, log, minutes, entries
+):
+    # It goes on by itself then. A restart of a moment isn't worth a line
+    device = brew(devices, soaks(service), kettle)
+    await daemon.start()
+    await logged(log, device, ("begins", 1))
+    await daemon.stop()
+    clock.on(minutes=minutes)
+    computer.seconds += minutes * 60
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await logged(log, device, *entries)
+        found = log.entries(log.of_device(device.id)[0].id)[-1].more
+        assert ("went_on" in found) is (minutes == 20)
+    finally:
+        await later.stop()
+
+
 async def test_another_program_goes_on_in_the_same_run(daemon, devices, notes, clock, service, log):
     method = brew_day(service, BOIL, COOL)
     device = brew(devices, method, NOTHING)

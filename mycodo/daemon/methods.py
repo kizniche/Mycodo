@@ -47,6 +47,7 @@ from mycodo.services.places import (
     new_day,
     passed_too,
     record_of,
+    went_on_after,
 )
 from mycodo.services.runs import LOG, PICKED, Entry, Over, RunLog, Said, What, happened
 from mycodo.zone import system_zone
@@ -311,7 +312,8 @@ class Methods:
                 looked = after_off(picked.method, picked.chosen, kept, now, self.run, right)
                 if looked is not None:
                     # Before anything reads by it: after a long time off nothing is switched on
-                    looked, said = _said(run_id, picked, kept, looked, _newly_passed(kept, looked), now)
+                    off = went_on_after(kept, looked, now, right)
+                    looked, said = _said(run_id, picked, kept, looked, _newly_passed(kept, looked), now, off=off)
                     logs += [said] if said is not None else []
                     row.value = kept = looked
             if row is not None and kept is not None and picked is not None and old is not None:
@@ -370,6 +372,7 @@ def _said(
     at: datetime,
     do: str = "",
     given: Mapping[str, Any] | None = None,
+    off: float | None = None,
 ) -> tuple[dict[str, Any], Said | None]:
     """What to log of a run that was at a place and is at another now, as they're kept. Returns the second one, which
     says which run of the log it is, and what's said, or None for nothing."""
@@ -384,7 +387,7 @@ def _said(
     now = {**now, LOG: dict(log)}
     if record.began is None or record.began > at or (before is None and _is_over(kept)):
         return now, None
-    entries = happened(program, before, record, passed, at.astimezone(UTC), do, given)
+    entries = happened(program, before, record, passed, at.astimezone(UTC), do, given, off)
     if not entries:
         return now, None
     now[LOG]["began"] = True
@@ -546,7 +549,8 @@ class DeviceMethods:
         looked = after_off(one.method, one.chosen, kept, now, self._methods.run, self._right)
         if looked is None:
             return False
-        self._keep(option, self._logged(option, one, kept, looked, _newly_passed(kept, looked)))
+        off = went_on_after(kept, looked, now, self._right)
+        self._keep(option, self._logged(option, one, kept, looked, _newly_passed(kept, looked), off=off))
         return True
 
     def _go_on(self, option: str, old: Picked, new: Picked, now: datetime) -> dict[str, Any] | None:
@@ -576,11 +580,12 @@ class DeviceMethods:
         passed: Sequence[Passed],
         do: str = "",
         given: Mapping[str, Any] | None = None,
+        off: float | None = None,
     ) -> dict[str, Any]:
         """Have logged what happened to a run between two of its places, as they're kept. Returns the second one."""
         if self._run is None or option != PROGRAM:
             return now
-        now, said = _said(self._run()[0], one, kept, now, passed, self._now(), do, given)
+        now, said = _said(self._run()[0], one, kept, now, passed, self._now(), do, given, off)
         if said is not None:
             self._write_down(dataclasses.replace(said, keep=self._log_of(), clock_right=self._right))
         return now

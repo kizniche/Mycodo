@@ -143,11 +143,13 @@ def happened(
     now: datetime,
     do: str = "",
     given: Mapping[str, Any] | None = None,
+    off: float | None = None,
 ) -> list[Entry]:
     """What happened to a run between two of its places, in its order.
 
     :param before: None: it began since
     :param do: what a user did for it, as ``mycodo.module.program`` calls it, with what was ``given``
+    :param off: for how many seconds Mycodo was off before it went on by itself
     """
     if after.entered is None:
         return []
@@ -159,6 +161,8 @@ def happened(
     here, found = _step(program, after), []
     begins = before is None or (before.step, before.round, before.entered) != (after.step, after.round, after.entered)
     there = _step(program, before) if before is not None else here
+    if off is not None:
+        found.append(Entry(now, What.OFF, *there, {"seconds": off, "went_on": True}))
     by_hand = str(given.get("task") or "") if do == "done" else ""
     if by_hand:
         found.append(Entry(now, What.DONE, *there, {"task": texts.get(by_hand, "")}))
