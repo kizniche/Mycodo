@@ -1,3 +1,12 @@
+## 8.20.5 (Unreleased)
+
+### Bugfixes
+
+ - Fix the keypad login sending the code as part of the address, which the web server writes to its log: users with the View Logs permission could read the code of another user there and log in as them. Choose new keypad codes after upgrading, because the old ones are still in the log. An address with a code no longer logs in
+ - Fix a wrong keypad code being written to the login log, which could be a real code with a typing error
+ - Fix The Things Network Inputs writing their API key to the daemon log when Log Level: Debug is on
+
+
 ## 8.20.4 (2026.12.25)
 
 ### Bugfixes

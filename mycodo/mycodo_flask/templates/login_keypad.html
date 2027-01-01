@@ -31,9 +31,11 @@
     <div class="text-center">
       <h2 class="form-signin-heading">Mycodo {{dict_translation['login']['title']}}</h2>
       <h4 style="text-align: center;">{{host}}</h4>
+      <form method="post" action="/login_keypad">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="btn-group-vertical btn-group-justified" role="group" aria-label="Keypad Login">
         <div class="btn-group">
-          <input class="text-center form-control-lg mb-2" id="code" type="password">
+          <input class="text-center form-control-lg mb-2" id="code" name="code" type="password" autocomplete="off">
         </div>
         <div class="btn-group">
           <button type="button" style="font-family: monospace;" class="btn btn-outline-secondary btn-lg py-3" onclick="document.getElementById('code').value=document.getElementById('code').value + '1';">1</button>
@@ -56,9 +58,10 @@
           <button type="button" style="font-family: monospace;" class="btn btn-outline-secondary btn-lg py-3" onclick="document.getElementById('code').value='';">X</button>
         </div>
         <div class="btn-group">
-          <button type="button" class="btn btn-primary btn-lg py-3" onclick="location.href='/login_keypad_code/'+encodeURIComponent(document.getElementById('code').value);">{{_('Log In')}}</button>
+          <button type="submit" class="btn btn-primary btn-lg py-3">{{_('Log In')}}</button>
         </div>
       </div>
+      </form>
 
       <div style="text-align: center; padding-top: 1em">
         <a href="/login_password">{{_('Password Login')}}</a>

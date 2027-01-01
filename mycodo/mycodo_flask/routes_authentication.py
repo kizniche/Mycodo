@@ -300,51 +300,21 @@ def login_keypad():
             "minutes before attempting to log in again",
             min=int((LOGIN_BAN_SECONDS - session['ban_time_left']) / 60) + 1),
                 "info")
+    elif request.method == 'POST':
+        # The code is only taken from the form. In an address it would be written
+        # to the log of the web server
+        code = request.form.get('code', '').strip()
+        if not code:
+            time.sleep(2)
+            flash("Please enter a code", "error")
+            return redirect(url_for('routes_authentication.login_keypad'))
 
-    return render_template('login_keypad.html',
-                           dict_translation=TRANSLATIONS,
-                           host=host)
-
-
-@blueprint.route('/login_keypad_code/', methods=('GET', 'POST'))
-def login_keypad_code_empty():
-    """Forward to keypad when no code entered."""
-    time.sleep(2)
-    flash("Please enter a code", "error")
-    return redirect('/login_keypad')
-
-
-@blueprint.route('/login_keypad_code/<code>', methods=('GET', 'POST'))
-def login_keypad_code(code):
-    """Check code from keypad."""
-    if not admin_exists():
-        return redirect('/create_admin')
-
-    elif flask_login.current_user.is_authenticated:
-        flash(gettext("Cannot access login page if you're already logged in"),
-              "error")
-        return redirect(url_for('routes_general.home'))
-
-    try:
-        host = Misc.query.first().hostname_override
-    except:
-        host = None
-    if not host:
-        host = socket.gethostname()
-
-    # Check if the user is banned from logging in (too many incorrect attempts)
-    if banned_from_login():
-        flash(gettext(
-            "Too many failed login attempts. Please wait %(min)s "
-            "minutes before attempting to log in again",
-            min=int((LOGIN_BAN_SECONDS - session['ban_time_left']) / 60) + 1),
-                "info")
-    else:
         user = User.query.filter(User.code == code).first()
         user_ip = utils_general.get_ip_address()
 
         if not user:
-            login_log(code, 'NA', user_ip, 'FAIL')
+            # Without the code, which may be a real one with a typing error
+            login_log('keypad', 'NA', user_ip, 'FAIL')
             failed_login()
             flash("Invalid Code", "error")
             time.sleep(2)
@@ -364,6 +334,17 @@ def login_keypad_code(code):
     return render_template('login_keypad.html',
                            dict_translation=TRANSLATIONS,
                            host=host)
+
+
+@blueprint.route('/login_keypad_code/', methods=('GET', 'POST'))
+@blueprint.route('/login_keypad_code/<code>', methods=('GET', 'POST'))
+def login_keypad_code(code=None):
+    """Logged in with a code in the address until 8.20.4. Forward to the keypad."""
+    if code:
+        flash("A code in the address no longer logs in. Please enter it here, and "
+              "choose a new one if the address was used before: it's in the log of "
+              "the web server.", "error")
+    return redirect(url_for('routes_authentication.login_keypad'))
 
 
 @blueprint.route("/logout")
