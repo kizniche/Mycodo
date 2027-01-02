@@ -867,6 +867,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../reference/inputs/analog_ph_ec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADS1115: Generic Analog pH/EC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../reference/inputs/atlas_co2/" class="md-nav__link">
         
   
@@ -1407,6 +1435,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/inputs/mh_z19b/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MH-Z19B
   
 
     
@@ -3937,7 +3993,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
-<p>The Inputs for the DS18B20, the SHT3x, the SCD4x, the ADS1115 and the boards of Atlas Scientific are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, <a href="https://github.com/kizniche/Mycodo/issues">tell us</a> whether it works, and above all if it doesn't.</p>
+<p>The Inputs for the DS18B20, the SHT3x, the SCD4x, the ADS1115 (also with pH and EC probes), the MH-Z19B and the boards of Atlas Scientific are new. They were written from the datasheets and tested with simulated sensors, but not yet with real ones. If you have one of them, <a href="https://github.com/kizniche/Mycodo/issues">tell us</a> whether it works, and above all if it doesn't.</p>
 <p>If your sensor isn't among them, it takes a <a href="../develop/modules/">module</a>, which is a file that describes how the sensor is read.</p>
 <h2 id="a-sensor-on-a-serial-port-or-usb">A sensor on a serial port or USB<a class="headerlink" href="#a-sensor-on-a-serial-port-or-usb" title="Permanent link">&para;</a></h2>
 <p>Some sensors send text or bytes over two wires, TX and RX, instead of using a bus. That's a serial port, also called a UART. A Raspberry Pi has one on its pins, and an adapter with an FTDI chip or a similar one adds more over USB.</p>
@@ -3959,6 +4015,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><a href="../reference/inputs/ads1115/">ADS1115</a></td>
 <td>Four voltages, each between its pin and ground. It's how a sensor with an analog output is connected to a Raspberry Pi, which can't measure a voltage itself.</td>
+</tr>
+<tr>
+<td><a href="../reference/inputs/analog_ph_ec/">ADS1115: Generic Analog pH/EC</a></td>
+<td>pH and electrical conductivity from probes whose boards give a voltage, measured by an ADS1115.</td>
 </tr>
 <tr>
 <td><a href="../reference/inputs/atlas_co2/">Atlas CO2 (Carbon Dioxide Gas)</a></td>
@@ -4041,6 +4101,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>How much memory (RAM) the computer Mycodo runs on has left, and how much Mycodo itself takes: its daemon and its web server.</td>
 </tr>
 <tr>
+<td><a href="../reference/inputs/mh_z19b/">MH-Z19B</a></td>
+<td>Carbon dioxide, over a serial port.</td>
+</tr>
+<tr>
 <td><a href="../reference/inputs/mqtt_subscribe/">MQTT: values from topics</a></td>
 <td>Records values published to MQTT topics, by a sensor that publishes them (Tasmota, ESPHome, Zigbee2MQTT, Shelly) or anything else. Each value is a measurement of its own: the whole payload, or what a JMESPATH expression finds in the JSON it holds.</td>
 </tr>
@@ -4081,7 +4145,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tbody>
 <tr>
 <td>Carbon dioxide</td>
-<td><a href="../reference/inputs/atlas_co2/">Atlas CO2 (Carbon Dioxide Gas)</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a></td>
+<td><a href="../reference/inputs/atlas_co2/">Atlas CO2 (Carbon Dioxide Gas)</a>, <a href="../reference/inputs/mh_z19b/">MH-Z19B</a>, <a href="../reference/inputs/scd4x/">SCD4x (40, 41)</a></td>
 </tr>
 <tr>
 <td>Color (blue)</td>
@@ -4100,11 +4164,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><a href="../reference/inputs/atlas_rgb/">Atlas Color</a></td>
 </tr>
 <tr>
-<td>Color (y)</td>
+<td>Color (Y)</td>
 <td><a href="../reference/inputs/atlas_rgb/">Atlas Color</a></td>
 </tr>
 <tr>
-<td>Color (Y)</td>
+<td>Color (y)</td>
 <td><a href="../reference/inputs/atlas_rgb/">Atlas Color</a></td>
 </tr>
 <tr>
@@ -4149,7 +4213,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Electrical conductivity</td>
-<td><a href="../reference/inputs/atlas_ec/">Atlas EC</a></td>
+<td><a href="../reference/inputs/analog_ph_ec/">ADS1115: Generic Analog pH/EC</a>, <a href="../reference/inputs/atlas_ec/">Atlas EC</a></td>
 </tr>
 <tr>
 <td>Electrical potential</td>
@@ -4169,7 +4233,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Ion concentration</td>
-<td><a href="../reference/inputs/atlas_ph/">Atlas pH</a></td>
+<td><a href="../reference/inputs/analog_ph_ec/">ADS1115: Generic Analog pH/EC</a>, <a href="../reference/inputs/atlas_ph/">Atlas pH</a></td>
 </tr>
 <tr>
 <td>Light</td>

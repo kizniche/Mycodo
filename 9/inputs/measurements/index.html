@@ -889,6 +889,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../reference/inputs/analog_ph_ec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADS1115: Generic Analog pH/EC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../reference/inputs/atlas_co2/" class="md-nav__link">
         
   
@@ -1429,6 +1457,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/inputs/mh_z19b/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MH-Z19B
   
 
     
@@ -3939,6 +3995,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Then select what the result represents, under <strong>Rescaled Measurement</strong> and <strong>Rescaled Unit</strong>. From that point on, everything in Mycodo uses the rescaled value, including graphs, setpoints, and Functions. Values that were recorded earlier aren't converted.</p>
 <p>A measurement that's already used by a Function can't be turned into a different kind of measurement, because the setpoint in that Function would silently change its meaning, from 2.5 V to 2.5 psi for instance. Select a different measurement in the Function first.</p>
 <p>Related to this, the duty cycle of an output can be recorded inverted, for a dimmer that's at full brightness at 0 %. This is the setting <strong>Record the duty cycle inverted</strong> of the channel.</p>
+<p>For analog pH and EC probes on an ADS1115, there's an Input that does more than this: <a href="../../reference/inputs/analog_ph_ec/">ADS1115: Generic Analog pH/EC</a>. You calibrate it with the probe in two solutions, and it corrects for the temperature of the water.</p>
 <h2 id="selecting-a-value-from-a-message">Selecting a value from a message<a class="headerlink" href="#selecting-a-value-from-a-message" title="Permanent link">&para;</a></h2>
 <p>Devices that publish to MQTT, and LoRaWAN nodes on The Things Network, commonly send several values in one message, formatted as JSON:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"battery"</span><span class="p">:</span><span class="w"> </span><span class="mf">3.1</span><span class="p">,</span><span class="w"> </span><span class="nt">"sensors"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"roof"</span><span class="p">,</span><span class="w"> </span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.4</span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cellar"</span><span class="p">,</span><span class="w"> </span><span class="nt">"t"</span><span class="p">:</span><span class="w"> </span><span class="mf">14.9</span><span class="p">}]}</span>

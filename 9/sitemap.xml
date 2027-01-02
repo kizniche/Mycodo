@@ -193,6 +193,10 @@
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/analog_ph_ec/</loc>
+         <lastmod>2027-01-02</lastmod>
+    </url>
+    <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/atlas_co2/</loc>
          <lastmod>2027-01-02</lastmod>
     </url>
@@ -250,6 +254,10 @@
     </url>
     <url>
          <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/htu21d/</loc>
+         <lastmod>2027-01-02</lastmod>
+    </url>
+    <url>
+         <loc>https://kizniche.github.io/Mycodo/9/reference/inputs/mh_z19b/</loc>
          <lastmod>2027-01-02</lastmod>
     </url>
     <url>
