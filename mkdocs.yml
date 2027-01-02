@@ -100,6 +100,7 @@ nav:
       - reference/inputs/gpio_switch.md
       - reference/inputs/htu21d.md
       - reference/inputs/system_memory.md
+      - reference/inputs/mh_z19b.md
       - reference/inputs/mqtt_subscribe.md
       - reference/inputs/raspberry_pi_power.md
       - reference/inputs/scd4x.md
