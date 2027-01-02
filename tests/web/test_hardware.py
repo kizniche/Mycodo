@@ -1,5 +1,6 @@
 """The System page's pins, I2C devices and computer."""
 
+import re
 import sys
 from html import unescape
 from types import SimpleNamespace
@@ -302,6 +303,14 @@ def test_an_address_thats_hidden_is_nobodys(client, daemon, four_buses):  # noqa
     client.devices.update(board.id, options=board.options | hidden)
     text = client.get("/system/i2c", headers=HTMX).text
     assert "By USB" in text and "1 set up" in text and "0 found" in text
+
+
+def test_the_page_is_one_column_of_sections(client, daemon):  # noqa: F811
+    daemon.pin_list = pin_list()
+    page = client.get("/system").text
+    sections = [unescape(name) for name in re.findall(r'^ *<section class="card"[^>]*>\s*<h2>(.*?)</h2>', page, re.M)]
+    rest = ["Updates", "Title of the browser tab", "Anonymous statistics", "This installation"]
+    assert sections == ["Daemon", "Pins", "I2C devices", "Computer", *rest]
 
 
 @linux
