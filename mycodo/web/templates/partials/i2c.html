@@ -1,0 +1,18 @@
+{# The I2C devices, the empty buses together in one line, and searching. A search draws all of it again, the
+   timer only the devices: the list of buses stays open then. #}
+<div hx-get="/system/i2c" hx-trigger="refresh" data-every="30" hx-swap="innerHTML">{% include "partials/i2c_lines.html" %}</div>
+{% if i2c.every %}
+<details class="i2c-bus">
+  <summary>{% if i2c.empty %}{{ ngettext("Nothing found on %(num)d bus:", "Nothing found on %(num)d buses:", i2c.empty|length) }} {{ i2c.empty|join(", ") }}{% else %}{{ ngettext("The bus of this computer", "All %(num)d buses of this computer", i2c.every|length) }}{% endif %}</summary>
+  <ul class="small">
+    {% for bus in i2c.every %}<li>{{ _("Bus %(number)s", number=bus.number) }}{% if bus.words %}: {{ bus.words }}{% endif %}{% if bus.unasked %}. {{ _("Its adapter can't ask every address, so more may be there") }}{% endif %}</li>{% endfor %}
+  </ul>
+</details>
+{% else %}<p>{{ _("This computer shows no I2C bus. On a Raspberry Pi, turn I2C on with raspi-config.") }}</p>{% endif %}
+{% if i2c.every and may_search %}
+<form class="bar" method="post" action="/system/i2c" hx-post="/system/i2c" hx-target="#i2c-part" hx-swap="innerHTML">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">{{ _("Search again") if i2c.searched_at else _("Search") }}</button>
+  <span class="muted small">{% if i2c.searched_at %}{{ _("Last searched:") }} <time data-with-day datetime="{{ i2c.searched_at }}">{{ i2c.searched_at }}</time>{% else %}{{ _("Asks each address whether something is there. The ones in use are left alone.") }}{% endif %}</span>
+</form>
+{% endif %}

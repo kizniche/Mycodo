@@ -35,7 +35,7 @@ This Input has four measurements. The sensor itself reports temperature and humi
 
 If the state is **Error**, the line beside it gives the reason. With an I2C sensor, it's usually one of these:
 
-- __Nothing answers at the address.__ A wire is loose or two are swapped, or the sensor uses a different address than the one selected. **See what answers** will tell you which: if the sensor appears at another address, select that one, and if nothing appears at all, check the wiring.
+- __Nothing answers at the address.__ A wire is loose or two are swapped, or the sensor uses a different address than the one selected. **See what answers** will tell you which: if the sensor appears at another address, select that one, and if nothing appears at all, check the wiring. The **System** page [searches all buses at once](../system/computer.md#i2c-devices).
 - __There's no I2C bus.__ I2C hasn't been enabled yet. Do the first step above, then restart the computer.
 
 You don't have to reactivate the Input after correcting the problem. It tries again at every period, and the error clears with the first measurement that succeeds.

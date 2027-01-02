@@ -31,6 +31,15 @@ class Daemon:
     async def status(self):
         return self.answer
 
+    async def pins(self, levels=False):
+        return None
+
+    async def devices(self):
+        return {}
+
+    async def channels(self):
+        return {}
+
     async def close(self):
         self.closed = True
 

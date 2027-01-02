@@ -80,6 +80,7 @@ from mycodo.daemon.trying import TURN_TIMEOUT, Forgetful, Heard, Trial, Tried, f
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
+from mycodo.hardware.levels import levels
 from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.module import ModuleError
@@ -360,9 +361,14 @@ class Daemon:
         pages to offer. Reads the kernel's list of lines, so it's for a thread."""
         board = self.pins.board
         return {
-            "board": {"id": board.id, "name": board.name, "tested": board.tested},
+            "board": {"id": board.id, "name": board.name, "tested": board.tested, "power": dict(board.power)},
             "pins": [asdict(state) for state in self.pins.states()],
         }
+
+    def pin_levels(self) -> dict[str, dict[str, Any]]:
+        """What each pin is set to do now and whether it's high, by its name. Empty where nothing says so.
+        Runs a program of the system's, so it's for a thread."""
+        return {name: asdict(level) for name, level in levels(self.pins.board).items()}
 
     async def stop_outputs(self) -> bool:
         """Set every active Output to what it stops as, when a daemon ended without doing it.

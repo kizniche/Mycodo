@@ -129,7 +129,7 @@ class Daemon:
     async def log(self, device_id):
         return self.lines.get(device_id, [])
 
-    async def pins(self):
+    async def pins(self, levels=False):
         return getattr(self, "pin_list", None) if self.up else None
 
     async def bus(self, bus, path=None):

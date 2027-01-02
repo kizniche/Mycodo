@@ -1,0 +1,10 @@
+{# How the computer is doing. What it doesn't say is left out. #}
+<dl class="facts">
+  {% if of.model %}<dt>{{ _("Model") }}</dt><dd>{{ of.model }}</dd>{% endif %}
+  {% if of.weak is not none %}<dt>{{ _("Power supply") }}</dt><dd>{% if of.weak %}<span class="bad-text">{{ _("too weak: the voltage is too low") }}</span>{% else %}{{ _("enough voltage") }}{% endif %}</dd>{% endif %}
+  {% if of.celsius is not none %}<dt>{{ _("Processor") }}</dt><dd>{{ "%.0f"|format(of.celsius) }} °C</dd>{% endif %}
+  {% if of.memory %}<dt>{{ _("Memory") }}</dt><dd>{{ _("%(used)s of %(total)s GB in use", used="%.1f"|format(of.memory[0]), total="%.1f"|format(of.memory[1])) }}</dd>{% endif %}
+  {% if of.disk %}<dt>{{ _("Free space for data") }}</dt><dd>{{ _("%(free)s GB, %(used)s GB in use", free="%.1f"|format(of.disk[1]), used="%.1f"|format(of.disk[0])) }}</dd>{% endif %}
+  {% if of.on_for %}<dt>{{ _("On for") }}</dt><dd>{% set count, unit = of.on_for %}{% if unit == "days" %}{{ ngettext("%(num)d day", "%(num)d days", count) }}{% elif unit == "hours" %}{{ ngettext("%(num)d hour", "%(num)d hours", count) }}{% else %}{{ ngettext("%(num)d minute", "%(num)d minutes", count) }}{% endif %}</dd>{% endif %}
+  {% if of.address %}<dt>{{ _("Address") }}</dt><dd>{{ of.address }}{% if of.wireless is not none %} ({{ _("Wi-Fi") if of.wireless else _("cable") }}){% endif %}</dd>{% endif %}
+</dl>

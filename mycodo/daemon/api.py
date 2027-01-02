@@ -382,8 +382,12 @@ def create_app(daemon: Daemon) -> Starlette:
         return JSONResponse({})
 
     async def pins(request: Request) -> Response:
-        """The system's pins, each with who has it now."""
-        return JSONResponse(await run_in_threadpool(daemon.pin_states))
+        """The system's pins, each with who has it now. With ``?levels=1`` also what each is set to do and
+        whether it's high."""
+        said = await run_in_threadpool(daemon.pin_states)
+        if request.query_params.get("levels"):
+            said["levels"] = await run_in_threadpool(daemon.pin_levels)
+        return JSONResponse(said)
 
     async def bus(request: Request) -> Response:
         """What answers on an I2C bus."""

@@ -45,7 +45,9 @@ def test_the_40_pin_header():
     headers = [pin.header for pin in board.pins]
     assert len(set(headers)) == 28 and all(1 <= header <= 40 for header in headers)
     # The power and ground pins of the header aren't GPIOs
-    assert not set(headers) & {1, 2, 4, 6, 9, 14, 17, 20, 25, 30, 34, 39}
+    assert sorted((*headers, *board.power)) == list(range(1, 41))
+    by_kind = {name: [number for number, kind in board.power.items() if kind == name] for name in board.power.values()}
+    assert by_kind == {"3.3 V": [1, 17], "5 V": [2, 4], "Ground": [6, 9, 14, 20, 25, 30, 34, 39]}
     by_name = {pin.name: pin for pin in board.pins}
     assert (by_name["GPIO17"].header, by_name["GPIO2"].header, by_name["GPIO21"].header) == (11, 3, 40)
     assert by_name["GPIO2"].also == "I2C1 SDA" and by_name["GPIO17"].also == ""

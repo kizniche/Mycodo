@@ -106,10 +106,13 @@ class DaemonClient:
             return {}
         return found
 
-    async def pins(self) -> dict[str, Any] | None:
-        """The system's board and pins, each with who has it now. None when the daemon isn't running."""
+    async def pins(self, levels: bool = False) -> dict[str, Any] | None:
+        """The system's board and pins, each with who has it now. None when the daemon isn't running.
+
+        :param levels: also say what each is set to do and whether it's high, under ``levels``
+        """
         try:
-            found: dict[str, Any] = await self._get("/pins")
+            found: dict[str, Any] = await self._get("/pins?levels=1" if levels else "/pins")
         except (DaemonDown, DaemonRefused):
             return None
         return found

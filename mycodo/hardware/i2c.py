@@ -109,6 +109,15 @@ def identity(bus: int, sys: Path = SYS) -> str | None:
     return "/".join(stable)
 
 
+def for_hdmi(bus: int, sys: Path = SYS) -> bool:
+    """Whether a bus is an HDMI port's own, which asks a monitor what it is and isn't for sensors."""
+    try:
+        made_for = (sys / "bus/i2c/devices" / f"i2c-{bus}" / "of_node" / "compatible").read_bytes()
+    except OSError:
+        return False
+    return b"hdmi" in made_for
+
+
 def what(bus: int, sys: Path = SYS) -> str:
     """A bus in words a person can pick it by, beside its number. Empty when there are none.
 
@@ -127,15 +136,13 @@ def what(bus: int, sys: Path = SYS) -> str:
     if any(re.fullmatch(r"usb\d+", part) for part in parts):
         return "a USB adapter"
     entry = sys / "bus/i2c/devices" / f"i2c-{bus}"
-    driver, made_for = "", ""
+    driver = ""
     with contextlib.suppress(OSError):
         # The bus is a folder in its device's folder, which links to the driver that runs it
         driver = os.path.basename(os.readlink(entry.resolve().parent / "driver"))
-    with contextlib.suppress(OSError):
-        made_for = (entry / "of_node" / "compatible").read_bytes().decode("ascii", "replace")
     if driver == "i2c-gpio":
         return "software I2C on GPIO pins"
-    if "hdmi" in made_for:
+    if for_hdmi(bus, sys):
         return "an HDMI port's own bus, not for sensors"
     if re.fullmatch(r"platform/soc/[0-9a-f]*804000\.i2c", found):
         # The Raspberry Pi's I2C bus for sensors, on every model up to the 4

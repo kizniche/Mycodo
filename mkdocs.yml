@@ -167,6 +167,7 @@ nav:
   - Notifications: notifications.md
   - System:
     - Starting, stopping and failing: system/running.md
+    - The computer, its pins and its I2C devices: system/computer.md
     - Updating Mycodo, and going back: system/updating.md
     - Anonymous statistics: system/statistics.md
     - The mycodo-admin command: reference/mycodo-admin.md
