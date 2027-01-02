@@ -80,29 +80,42 @@ def test_the_calibration_is_kept_and_can_be_cleared_and_entered(tank):
     module = tank.probes(context=tank.context)
     assert module.show_calibration() == said and module.measure()[0] == pytest.approx(4.0)
     cleared = module.clear_ph_calibrate_slots()
-    assert cleared.count("(typical, not calibrated)") == 2 and "1.5 V at pH 7" in cleared
+    assert cleared == "pH: not calibrated, it goes by typical values"
     entered = module.enter_ph_calibration(
         ph_cal_v1=1.6, ph_cal_ph1=7.0, ph_cal_t1=25.0, ph_cal_v2=2.11, ph_cal_ph2=4.0, ph_cal_t2=25.0
     )
     assert said.startswith(entered)
-    assert "typical" not in module.show_calibration()
-    assert module.clear_ec_calibrate_slots().startswith("EC, slot 1: 0.232 V at 1413 µS/cm")
+    assert module.show_calibration() == said
+    assert module.clear_ec_calibrate_slots() == "EC: not calibrated, it goes by typical values"
 
 
-@pytest.mark.parametrize(("slot", "ph", "other"), [(1, 7.0, 4.0), (2, 4.0, 7.0), (1, 4.0, 7.0), (2, 7.0, 4.0)])
-def test_either_slot_can_be_the_first_with_either_solution(tank, slot, ph, other):
+@pytest.mark.parametrize("slot", [1, 2])
+@pytest.mark.parametrize("neutral", [1.5, 2.5])
+@pytest.mark.parametrize("ph", [4.0, 7.0, 10.0])
+def test_with_one_solution_the_typical_slope_goes_through_it(tank, slot, neutral, ph):
+    volts = [neutral + (7 - ph) * 0.1773]
+    tank.volts = lambda channel: (volts[0], False)
     module = tank.probes()
-    tank.ph = ph
     said = getattr(module, f"calibrate_ph_slot_{slot}")(ph)
-    assert said.count("(typical, not calibrated)") == 1 and f"pH {other:g}" in said
+    assert f"slot {3 - slot}: not calibrated" in said
     assert module.measure()[0] == pytest.approx(ph)
+    # A board whose pH 7 is at another voltage than the typical one is right as well, and not the wrong way around
+    volts[0] = neutral + (7 - 5.5) * 0.1773
+    assert module.measure()[0] == pytest.approx(5.5, abs=0.01)
+
+
+def test_the_typical_voltage_can_be_the_first_one_that_is_calibrated(tank):
+    tank.volts = lambda channel: (2.032, False)
+    module = tank.probes()
+    module.calibrate_ph_slot_1(7.0)
+    assert module.measure()[0] == pytest.approx(7.0)
 
 
 def test_a_calibration_that_cant_be_right_changes_nothing(tank):
     module = tank.probes()
     calibrate(tank, module)
     before = module.show_calibration()
-    with pytest.raises(ModuleError, match="Both slots have the same pH"):
+    with pytest.raises(ModuleError, match="Both slots have the same pH.*clear the slots first"):
         module.calibrate_ph_slot_2(7.0)
     # Still in the first solution, with the second one's pH
     tank.ph = 7.0

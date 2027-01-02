@@ -17,7 +17,7 @@ class Point(NamedTuple):
     temperature: float
 
 
-# What it goes by where nothing was calibrated, for each slot
+# What it goes by where nothing was calibrated. With one solution, what a volt makes is still taken from these
 TYPICAL = {
     PH: (Point(1.5, 7.0, 25.0), Point(2.032, 4.0, 25.0)),
     EC: (Point(0.232, 1413.0, 25.0), Point(2.112, 12880.0, 25.0)),
@@ -194,7 +194,10 @@ def line(which: str, points: tuple[Point, Point]) -> tuple[float, float]:
         (point.volts, at_temperature(which, point.value, point.temperature)) for point in points
     )
     if points[0].value == points[1].value or x == other_x:
-        raise ModuleError(f"Both slots have the same {NAMES[which]}. They need two different solutions")
+        raise ModuleError(
+            f"Both slots have the same {NAMES[which]}, and they need two different solutions. To calibrate anew in "
+            "another order, clear the slots first"
+        )
     if abs(volts - other_volts) < APART:
         raise ModuleError(
             f"The {NAMES[which]} probe gives the same voltage in both solutions: {volts:.3f} V and {other_volts:.3f} "
@@ -219,7 +222,7 @@ class AnalogPHEC(Input):
         values, beyond = {}, []
         for which, number in self.recorded.items():
             volts, too_far = self.adc.volts(self.channels_of[which])
-            slope, start = line(which, self._points(which))
+            slope, start = self._line(which)
             value = value_of(which, slope * volts + start, temperature)
             # A dry EC probe is a little beside 0
             values[number] = max(value, 0.0) if which == EC else value
@@ -242,17 +245,17 @@ class AnalogPHEC(Input):
         self.last_temperature = temperature
         return temperature, ""
 
-    def _points(self, which: str) -> tuple[Point, Point]:
-        """What a probe goes by. Where only one slot was calibrated, the other one has the typical solution that's
-        further from it."""
+    def _line(self, which: str) -> tuple[float, float]:
+        """What a probe goes by."""
         first, second = self._calibrated(which)
         if first and second:
-            return first, second
-        if not first and not second:
-            return TYPICAL[which]
-        known: Any = first or second
-        other = max(TYPICAL[which], key=lambda point: abs(point.value - known.value))
-        return (known, other) if first else (other, known)
+            return line(which, (first, second))
+        slope, start = line(which, TYPICAL[which])
+        known = first or second
+        if known:
+            # The typical slope, through the one solution that it was in
+            start = at_temperature(which, known.value, known.temperature) - slope * known.volts
+        return slope, start
 
     def _calibrated(self, which: str) -> list[Point | None]:
         kept = self.state.get(which) or [None, None]
@@ -272,21 +275,23 @@ class AnalogPHEC(Input):
         return self._keep(which, points)
 
     def _keep(self, which: str, points: list[Point | None]) -> str:
-        before = self.state.get(which)
+        first, second = points
+        if first and second:
+            # Nothing is saved when this can't be right
+            line(which, (first, second))
         self.state[which] = [list(point) if point else None for point in points]
-        try:
-            line(which, self._points(which))
-        except ModuleError:
-            self.state[which] = before
-            raise
         return self._says(which)
 
     def _says(self, which: str) -> str:
-        calibrated = self._calibrated(which)
+        points = self._calibrated(which)
+        if not any(points):
+            return f"{NAMES[which]}: not calibrated, it goes by typical values"
         slots = [
             f"slot {slot}: {point.volts:.4g} V at {'pH ' if which == PH else ''}{point.value:.6g}{UNITS[which]} and "
-            f"{point.temperature:.4g} °C{'' if calibrated[slot - 1] else ' (typical, not calibrated)'}"
-            for slot, point in enumerate(self._points(which), start=1)
+            f"{point.temperature:.4g} °C"
+            if point
+            else f"slot {slot}: not calibrated"
+            for slot, point in enumerate(points, start=1)
         ]
         return f"{NAMES[which]}, {', '.join(slots)}"
 

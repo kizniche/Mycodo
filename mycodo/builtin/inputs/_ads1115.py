@@ -49,7 +49,7 @@ DONE = 0x8000
 # The pin and the gain
 WHICH = 0x7E00
 MEASURE_TIME = 0.009
-# How often it's looked whether it's done, and how often it's measured anew after another Input had it do something else
+# How often it's looked whether it's done, and how often it's measured anew after something else told it to do another
 LOOKS, TRIES = 10, 5
 # The gain's bits, and the voltage at the end of its range
 GAINS = {0: (0, 6.144), 1: (1, 4.096), 2: (2, 2.048), 4: (3, 1.024), 8: (4, 0.512), 16: (5, 0.256)}
@@ -75,10 +75,13 @@ class Converter:
         """One measurement, from -32768 to 32767."""
         asked = ONCE | (0b100 + channel) << 12 | self._gain << 9
         for _ in range(TRIES):
-            self._device.write_register(CONFIGURATION, asked.to_bytes(2, "big"))
-            is_now = self._when_done()
-            value = int.from_bytes(self._device.read_register(VALUE, 2), "big", signed=True)
-            # Two Inputs can use one ADS1115, which only does what it was told last
+            # Two Inputs can use one ADS1115. While it measures for one of them it takes no other order, but shows it as
+            # its own, so the other one has to wait
+            with self._device.held():
+                self._device.write_register(CONFIGURATION, asked.to_bytes(2, "big"))
+                is_now = self._when_done()
+                value = int.from_bytes(self._device.read_register(VALUE, 2), "big", signed=True)
+            # And this is for a program that isn't Mycodo's
             if is_now & WHICH == asked & WHICH:
                 return value
         raise ModuleError("The ADS1115 is kept busy by something else that uses it")

@@ -1,5 +1,7 @@
 """The ADS1115, played by its two registers as the datasheet describes them."""
 
+import contextlib
+
 import pytest
 
 from mycodo.builtin.inputs import ads1115
@@ -79,14 +81,50 @@ def test_an_adc_that_isnt_there_or_never_finishes():
         module.measure()
 
 
-def test_two_inputs_on_one_adc_dont_take_each_others_values():
+def test_two_inputs_on_one_adc_take_turns():
+    """The chip takes no order while it measures, but its register shows the new one, as the datasheet says."""
+    context = FakeContext(measurements={0: None})
+    adc = context.bus.device(0x48)
+    held, measuring, orders = [0], [None], []
+
+    @contextlib.contextmanager
+    def hold():
+        held[0] += 1
+        yield
+        held[0] -= 1
+
+    def write_register(register, data):
+        assert held[0], "the other Input could give it an order in between"
+        orders.append(data[0] >> 4 & 0b111)
+        adc.registers[0x01] = bytes([data[0] & 0x7F, data[1]])
+        if measuring[0] is None:
+            measuring[0] = orders[-1]
+
+    def read_register(register, count):
+        if register == 0x01:
+            if measuring[0] is not None:
+                adc.registers[0x00] = (measuring[0] * 1000).to_bytes(2, "big")
+                adc.registers[0x01] = bytes([adc.registers[0x01][0] | 0x80, adc.registers[0x01][1]])
+                measuring[0] = None
+        else:
+            assert held[0]
+        return adc.registers[register]
+
+    adc.registers = {0x01: b"\x85\x83"}
+    adc.held, adc.write_register, adc.read_register = hold, write_register, read_register
+    module = create(ads1115.ADS1115, {"measurements_for_average": 2}, context)
+    module.setup()
+    assert module.measure() == {0: pytest.approx(4000 * 0.000125)}
+    assert orders == [4, 4] and held == [0]
+
+
+def test_what_another_program_had_it_measure_is_not_taken():
     _, adc, module, told = an_adc([[100, 300], [], [], []], recorded=[0], measurements_for_average=1)
     ours, others = adc.write_register, [b"\xd3\x83"]
 
     def write_register(register, data):
         ours(register, data)
         if others:
-            # The other one has it measure channel 1 before this one's is done
             adc.registers.update({0x01: others.pop(), 0x00: b"\x7f\x00"})
 
     adc.write_register = write_register
