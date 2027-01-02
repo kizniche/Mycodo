@@ -124,7 +124,16 @@ async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
         # What the pages ask for: the board, and each pin with who has it
         async with httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://d") as api:
             said = (await api.get("/pins")).json()
-        assert said["board"] == {"id": "raspberry_pi_cm4", "name": "Raspberry Pi Compute Module 4", "tested": True}
+        power = said["board"]["power"]
+        assert said["board"] == {
+            "power": power,
+            "id": "raspberry_pi_cm4",
+            "name": "Raspberry Pi Compute Module 4",
+            "tested": True,
+        }
+        assert (len(power), power["1"], power["2"], power["39"]) == (12, "3.3 V", "5 V", "Ground")
+        # What they're set to is read only when it's asked for
+        assert "levels" not in said
         by_name = {pin["name"]: pin for pin in said["pins"]}
         assert len(by_name) == 28
         assert (by_name["GPIO17"]["holder"], by_name["GPIO17"]["device_id"]) == (running.name, running.id)

@@ -1,0 +1,42 @@
+{# What's on the I2C buses: only what is in use or answers. Asked for again while the page is open. #}
+{% macro one_line(line) %}
+<div class="i2c-line">
+  <code>{{ line.address }}</code>
+  {% if line.row %}
+  <span><a href="{{ line.link }}">{{ line.row.device.name }}</a>{% if line.channel %}<small>{{ _("channel %(number)s", number=line.channel) }}</small>{% endif %}{% if line.row.message %}<small class="bad-text">{{ line.row.message }}</small>{% endif %}</span>
+  <span>{% if line.row.state in ("error", "unknown") and line.answers == False %}<span class="tag error">{{ _("Doesn't answer") }}</span>{% else %}{% with row = line.row %}{% include "partials/state_tag.html" %}{% endwith %}{% endif %}</span>
+  {% elif line.driver %}
+  <span>{{ _("The system's") }}<small>{% if line.channel %}{{ _("channel %(number)s", number=line.channel) }} · {% endif %}{{ _("its driver %(driver)s has it", driver=line.driver) }}</small></span>
+  {% else %}
+  <span class="warn-text">{{ _("Not set up") }}<small>{% if line.channel %}{{ _("channel %(number)s", number=line.channel) }} · {% endif %}
+    {%- if line.could %}{{ _("could be:") }} {% for module in line.could %}{% if may_add %}<a href="/{{ module.kind }}s/add?q={{ module.name|urlencode }}">{{ module.name }}</a>{% else %}{{ module.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+    {%- else %}{{ _("no module of Mycodo's is for this address alone") }}{% endif %}</small></span>
+  {% endif %}
+</div>
+{% endmacro %}
+{% macro on_bus(bus) %}
+  {% if bus.problem %}<p class="error small">{{ bus.problem }}</p>{% endif %}
+  {% if bus.held_low %}<p class="error small">{{ _("Every address answers, which no bus has: its data line (SDA) is held low, by a device or the wiring.") }}</p>{% endif %}
+  {% for line in bus.lines %}{{ one_line(line) }}{% endfor %}
+  {% for mux in bus.under if mux.says %}
+  <div class="i2c-under">
+    <p class="muted small">{% if mux.address %}{{ _("Multiplexer at %(address)s:", address=mux.address) }}{% else %}{{ _("Switched by the board:") }}{% endif %} {{ ngettext("%(used)s of its %(num)d channel has something", "%(used)s of its %(num)d channels have something", mux.channels|length, used=mux.occupied) }}</p>
+    {% for channel in mux.channels if channel.says %}{{ on_bus(channel) }}{% endfor %}
+  </div>
+  {% endfor %}
+{% endmacro %}
+<p class="muted small">{{ _("%(count)s set up", count=i2c.set_up) }}{% if i2c.wrong %}, <span class="bad-text">{{ _("%(count)s in error", count=i2c.wrong) }}</span>{% endif %}.
+  {%- if i2c.searched_at %} {{ _("%(count)s found that aren't set up.", count=i2c.found) if i2c.found != 1 else _("1 found that isn't set up.") }}{% else %} {{ _("Not searched yet for anything else.") }}{% endif %}</p>
+{% if i2c.problem %}<p class="error" role="alert">{{ i2c.problem }}</p>{% endif %}
+{% for bus in i2c.shown %}
+<div class="i2c-bus">
+  <h3>{{ _("Bus %(number)s", number=bus.number) }}{% if bus.words %} <small>{{ bus.words }}</small>{% endif %}</h3>
+  {{ on_bus(bus) }}
+</div>
+{% endfor %}
+{% if i2c.lost %}
+<div class="i2c-bus">
+  <h3>{{ _("On a bus this computer doesn't have now") }}</h3>
+  {% for line in i2c.lost %}{{ one_line(line) }}{% endfor %}
+</div>
+{% endif %}

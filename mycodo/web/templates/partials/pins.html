@@ -1,0 +1,22 @@
+{# The board's pins as they lie on it, two columns with pin 1 at the top left. Asked for again every few seconds. #}
+{% macro half(pin, side) %}
+<div class="pin-half {{ side }} {{ pin.kind }}" title="{{ pin.title }}">
+  <span class="pin-name">{{ pin.name }}</span>
+  {%- if pin.who %}<span class="pin-who">{% if pin.link %}<a href="{{ pin.link }}">{{ pin.who }}</a>{% else %}<span class="muted">{{ pin.who }}</span>{% endif %}{% if pin.more %} <span class="muted">+{{ pin.more|length }}</span>{% endif %}</span>
+  {%- elif pin.also %}<span class="pin-who pin-also">{{ pin.also }}</span>{% endif %}
+  {%- if pin.state %}<span class="pin-state {{ pin.look }}">{{ pin.state }}</span>{% endif %}
+</div>
+{% endmacro %}
+{% if not daemon_up %}
+<p>{{ _("The daemon isn't running, so what the pins are used for isn't known.") }}</p>
+{% elif pins %}
+<p class="muted small">{{ pins.board }}. {{ _("Pin 1 is the square one.") }} {{ ngettext("%(num)d pin is set for a device", "%(num)d pins are set for devices", pins.used) }}, {{ ngettext("%(num)d is free.", "%(num)d are free.", pins.free) }}</p>
+<div class="pin-board">
+  {% for left, right in pins.rows %}
+  <div class="pin-row">{{ half(left, "left") }}<span class="pin {{ left.kind }}{% if left.number == 1 %} first{% endif %}">{{ left.number }}</span><span class="pin {{ right.kind }}">{{ right.number }}</span>{{ half(right, "right") }}</div>
+  {% endfor %}
+</div>
+<div class="pin-key" aria-hidden="true">
+  {% for kind, words in [("used", _("used by a device")), ("idle", _("its device isn't active")), ("bus", _("a bus, or the system's")), ("free", _("free")), ("ground", _("ground")), ("power33", _("3.3 V")), ("power5", _("5 V"))] %}<span><i class="pin {{ kind }}"></i>{{ words }}</span>{% endfor %}
+</div>
+{% endif %}

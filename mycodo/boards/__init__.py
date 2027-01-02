@@ -11,7 +11,7 @@ kernel names.
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -71,6 +71,8 @@ class Board:
     maybe_filters: tuple[str, ...] = ()
     # False for a board file written from documentation, that nobody has run Mycodo on
     tested: bool = True
+    # The header's pins that are no GPIOs, by their number: "3.3 V", "5 V" or "Ground"
+    power: Mapping[int, str] = field(default_factory=dict)
 
     def pin(self, name: str) -> Pin | None:
         wanted = name.strip().upper()
@@ -116,10 +118,11 @@ def _load(file: Path) -> Board:
     data = _read(file)
     try:
         pins_file = HERE / "pins" / f"{data['pins']}.toml"
+        layout = _read(pins_file)
         pwm = data.get("pwm", {})
         channels: Mapping[str, Any] = pwm.get("pins", {})
         pins = []
-        for entry in _read(pins_file)["pin"]:
+        for entry in layout["pin"]:
             routed = channels.get(entry["name"])
             pins.append(
                 Pin(
@@ -148,6 +151,7 @@ def _load(file: Path) -> Board:
             filters=tuple(data.get("filters", ())),
             maybe_filters=tuple(data.get("maybe_filters", ())),
             tested=data.get("tested", True),
+            power={number: name for name, numbers in layout.get("power", {}).items() for number in numbers},
         )
     except (KeyError, TypeError) as error:
         raise BoardError(f"{file.name} isn't a board file Mycodo can use: {error!r}") from None

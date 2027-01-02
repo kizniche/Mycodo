@@ -682,8 +682,7 @@ def _on_bus(site: Site, number: int) -> dict[str, list[DeviceInfo]]:
     here = identity(number)
     for one in site.devices.all():
         module = site.registry.find(one.kind, one.module)
-        for option in module.options if module is not None else []:
-            value = one.options.get(option["id"]) if option["type"] == "i2c" else None
+        for value in option_tools.chosen(module.options, one.options, "i2c") if module is not None else []:
             if not isinstance(value, Mapping) or not value.get("address"):
                 continue
             # A device follows its bus by what it is, whatever number it was saved with

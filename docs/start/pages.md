@@ -10,7 +10,7 @@ The web interface has a menu at the side, which on a phone is opened with the bu
 | **Methods** | Schedules and programs, which change a value over time for a Function to follow. [More](../methods/index.md) |
 | **Blueprints** | Sets up several devices and a dashboard that belong together, from a few questions. [More](../blueprints/index.md) |
 | **Notifications** | Messages to your phone or by email when a device has a problem. [More](../notifications.md) |
-| **System** | The state of Mycodo and of the computer it runs on. |
+| **System** | The state of Mycodo and of the computer it runs on, with its pins and I2C devices. [More](../system/computer.md) |
 
 If you have more than one Mycodo, their tabs in the browser look the same. Under **Title of the browser tab** on the **System** page you can have each title begin with the name of the computer or one you choose, such as "Greenhouse · Overview".
 

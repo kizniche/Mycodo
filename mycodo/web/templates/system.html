@@ -20,6 +20,26 @@
   </dl>
   {% endif %}
 </section>
+<div class="{{ 'hardware' if pins or i2c else 'hardware one' }}">
+  {% if pins or not daemon_up %}
+  <section class="card" id="pins">
+    <h2>{{ _("Pins") }}</h2>
+    <div hx-get="/system/pins" hx-trigger="refresh" data-every="5" hx-swap="innerHTML">{% include "partials/pins.html" %}</div>
+  </section>
+  {% endif %}
+  <div class="stack">
+    {% if i2c %}
+    <section class="card" id="i2c">
+      <h2>{{ _("I2C devices") }}</h2>
+      <div id="i2c-part">{% include "partials/i2c.html" %}</div>
+    </section>
+    {% endif %}
+    <section class="card" id="computer">
+      <h2>{{ _("Computer") }}</h2>
+      <div hx-get="/system/computer" hx-trigger="refresh" data-every="30" hx-swap="innerHTML">{% include "partials/computer.html" %}</div>
+    </section>
+  </div>
+</div>
 <section class="card" id="updates">
   <h2>{{ _("Updates") }}</h2>
   {% if not about %}
@@ -103,8 +123,8 @@
   <dl class="facts">
     <dt>Mycodo</dt><dd>{{ version }}{% if about.commit %} · {{ about.commit[:9] }}{% endif %}{% if about.committed %} · <time data-with-day datetime="{{ about.committed }}">{{ about.committed }}</time>{% endif %}</dd>
     <dt>Python</dt><dd>{{ python }}</dd>
-    <dt>{{ _("Computer") }}</dt><dd>{{ system }}</dd>
-    <dt>{{ _("Free space for data") }}</dt><dd>{{ "%.1f"|format(free_gb) }} GB ({{ data_dir }})</dd>
+    <dt>{{ _("System") }}</dt><dd>{{ system }}</dd>
+    <dt>{{ _("Data") }}</dt><dd>{{ data_dir }}</dd>
   </dl>
 </section>
 {% endblock %}

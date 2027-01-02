@@ -1,6 +1,12 @@
 # The 40-pin header every Raspberry Pi since the B+ has. A pin's line on the GPIO chip is its
 # GPIO number on all of them.
 
+# The header's other pins, which are no GPIOs
+[power]
+"3.3 V" = [1, 17]
+"5 V" = [2, 4]
+"Ground" = [6, 9, 14, 20, 25, 30, 34, 39]
+
 [[pin]]
 name = "GPIO0"
 line = 0
