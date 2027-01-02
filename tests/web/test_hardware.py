@@ -341,7 +341,11 @@ def test_the_computer(client, daemon, system, tmp_path):  # noqa: F811
 
     # What isn't there isn't shown
     bare = client.get("/system/computer", headers=HTMX).text
-    assert "Free space for data" in bare and "Memory" not in bare and "Power supply" not in bare
+    assert (
+        re.search(r"<dt>Storage</dt><dd>[\d.]+ of [\d.]+ GB in use<", bare)
+        and "Memory" not in bare
+        and "Power supply" not in bare
+    )
     put("proc/device-tree/model", "Raspberry Pi 4 Model B Rev 1.4\0")
     put("proc/meminfo", "MemTotal:        3881656 kB\nMemFree: 1 kB\nMemAvailable:    2976360 kB\n")
     put("proc/uptime", "259560.33 1000000.00\n")

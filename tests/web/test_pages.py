@@ -225,7 +225,7 @@ def test_the_system_page_and_the_daemons_state_at_the_top(client, daemon):
     set_up(client)
     page = client.get("/system").text
     assert "Daemon is running" in page and "2 running" in page and "3 waiting to be written" in page
-    assert "9.0.0" in page and "Free space for data" in page
+    assert "9.0.0" in page and "<dt>Storage</dt>" in page
     part = client.get("/live/daemon")
     assert part.status_code == 200 and "<html" not in part.text and "Daemon is running" in part.text
     daemon.answer = RUNNING | {"devices": {"running": 1, "error": 2}}
