@@ -285,7 +285,7 @@ def unpack(archive: tarfile.TarFile, name: str, to: Path) -> None:
     to.mkdir(parents=True)
     for member in archive:
         path = PurePosixPath(member.name)
-        if path.is_absolute() or ".." in path.parts or path.parts[0] != top:
+        if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] != top:
             raise ValueError(f"{member.name} isn't in its folder")
         target = to.joinpath(*path.parts[1:])
         if member.isdir():
