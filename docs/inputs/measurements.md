@@ -23,6 +23,8 @@ A measurement that's already used by a Function can't be turned into a different
 
 Related to this, the duty cycle of an output can be recorded inverted, for a dimmer that's at full brightness at 0 %. This is the setting **Record the duty cycle inverted** of the channel.
 
+For analog pH and EC probes on an ADS1115, there's an Input that does more than this: [ADS1115: Generic Analog pH/EC](../reference/inputs/analog_ph_ec.md). You calibrate it with the probe in two solutions, and it corrects for the temperature of the water.
+
 ## Selecting a value from a message
 
 Devices that publish to MQTT, and LoRaWAN nodes on The Things Network, commonly send several values in one message, formatted as JSON:
