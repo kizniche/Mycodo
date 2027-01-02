@@ -129,7 +129,7 @@ async def header(site: Site, listed: Sequence[DeviceInfo]) -> Header | None:
             users[name].append(device)
         if len(names) > 1:
             several.add(device.id)
-    on_bus = await run_in_threadpool(_count_by_bus, site, listed)
+    on_bus, software = await run_in_threadpool(lambda: (_count_by_bus(site, listed), _software_buses()))
     on_one_wire = [one for one in listed if _is_on(site.registry.find(one.kind, one.module), "1wire")]
     levels = said.get("levels") or {}
 
@@ -147,14 +147,15 @@ async def header(site: Site, listed: Sequence[DeviceInfo]) -> Header | None:
             one.more = tuple(f"also set for {other.name}" for other in others)
             one.state, one.look = _device_state(device, states.get(device.id), live, device.id in several, high)
             return one
-        also = str(pin.get("also") or "")
-        if bus := _BUS_PIN.match(function):
-            count = on_bus.get(int(bus.group(1)), 0)
+        also, holder = str(pin.get("also") or ""), str(pin.get("holder") or "")
+        bus = int(by_chip.group(1)) if (by_chip := _BUS_PIN.match(function)) else software.get(holder)
+        if bus is not None:
+            count = on_bus.get(bus, 0)
             devices = f"{count} device{'' if count == 1 else 's'}" if count else ""
-            return PinView(number, "bus", name, f"I2C bus {bus.group(1)}", "#i2c", also, devices)
+            return PinView(number, "bus", name, f"I2C bus {bus}", "#i2c", also, devices)
         if function not in ("", "input", "output", "none"):
             return PinView(number, "bus", name, _part(function), also=also)
-        if holder := str(pin.get("holder") or ""):
+        if holder:
             who = _holder(holder)
             if who == "1-Wire" and len(on_one_wire) == 1:
                 return PinView(number, "bus", name, on_one_wire[0].name, page_of(on_one_wire[0]), state=who)
@@ -187,7 +188,7 @@ def _holder(holder: str) -> str:
         return holder
     if inside.group(1).startswith(("onewire", "w1")):
         return "1-Wire"
-    return "software I2C" if inside.group(1) in ("sda", "scl") else holder
+    return holder
 
 
 def _device_state(
@@ -311,6 +312,16 @@ def _count_by_bus(site: Site, listed: Sequence[DeviceInfo]) -> dict[int, int]:
 def _paths() -> dict[int, str | None]:
     sys = ROOT / "sys"
     return {number: identity(number, sys) for number in buses(sys)}
+
+
+def _software_buses() -> dict[str, int]:
+    """The buses made of any two pins, by what the daemon says has the pins: Linux names both by the bus."""
+    found = {}
+    for number in buses(ROOT / "sys"):
+        name = _read(ROOT / "sys/bus/i2c/devices" / f"i2c-{number}" / "name")
+        if name:
+            found[f"the system ({name})"] = number
+    return found
 
 
 def _on_buses(site: Site, listed: Sequence[DeviceInfo]) -> Iterator[tuple[DeviceInfo, Mapping[str, Any]]]:

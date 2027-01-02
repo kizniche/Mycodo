@@ -134,6 +134,18 @@ def test_the_pin_of_the_one_wire_bus(client, daemon):  # noqa: F811
     assert (pin.who, pin.link, pin.state) == ("1-Wire", "", "2 devices")
 
 
+@linux
+def test_the_pins_of_a_software_bus(client, daemon, system):  # noqa: F811
+    add_bus(system, 3, "platform/300000002.i2c", "300000002.i2c")
+    gauge(client, "Room", "0x48", bus=3)
+    has_it = {"holder": "the system (300000002.i2c)"}
+    daemon.pin_list = pin_list({"GPIO0": level(True), "GPIO1": level(True)}, GPIO0=has_it, GPIO1=has_it)
+    pins = drawn(client, daemon)
+    assert {(pins[n].kind, pins[n].who, pins[n].link, pins[n].state) for n in (27, 28)} == {
+        ("bus", "I2C bus 3", "#i2c", "1 device")
+    }
+
+
 def test_the_pins_on_the_page(client, daemon):  # noqa: F811
     pump = relay(client, "Pump <1>", "GPIO17")
     daemon.pin_list = pin_list({"GPIO5": level(True)})
