@@ -206,7 +206,7 @@ def test_searching_shows_what_matters_and_the_empty_buses_in_one_line(client, da
     daemon.states = {well.id: RUNNING, broken.id: ERROR, tent.id: RUNNING, gone.id: ERROR}
     # Before a search: Mycodo's own devices, without a word on whether they answer
     page = client.get("/system")
-    assert "4 in use" in page.text and "Not searched yet" in page.text and "doesn't answer" not in page.text
+    assert "4 set up" in page.text and "Not searched yet" in page.text and "doesn't answer" not in page.text
     assert "On a bus this computer doesn't have now" in page.text and "Unplugged" in page.text
     plays(
         daemon,
@@ -224,7 +224,7 @@ def test_searching_shows_what_matters_and_the_empty_buses_in_one_line(client, da
     # Not the one of an HDMI port
     assert daemon.searched == [1, 4, 5, 7]
     text = " ".join(unescape(part.text).split())
-    assert "4 in use" in text and "2 in error" in text and "2 found that aren't set up." in text
+    assert "4 set up" in text and "2 in error" in text and "2 found that aren't set up." in text
     assert text.count("<code>0x62</code>") == 1 and text.count("<code>0x49</code>") == 2
     assert 'href="/inputs/add?q=SCD4' in text and 'href="/inputs/add?q=SHT3' in text
     # A module that takes every address isn't a guess
@@ -256,6 +256,52 @@ def test_a_search_that_doesnt_go_well(client, daemon, four_buses):  # noqa: F811
     daemon.bus = Daemon.bus.__get__(daemon)
     text = client.post("/system/i2c", data={"csrf": token(page)}, headers=HTMX).text
     assert "nothing could be searched" in text and "held low" in text
+
+
+@linux
+def test_a_search_says_nothing_of_what_came_later(client, daemon, four_buses, monkeypatch):  # noqa: F811
+    broken = gauge(client, "Broken", "0x48")
+    daemon.states = {broken.id: ERROR}
+    plays(daemon)
+
+    def says_so():
+        return "doesn't answer" in client.get("/system").text
+
+    def search():
+        client.post("/system/i2c", data={"csrf": token(client.get("/system"))})
+
+    search()
+    assert says_so()
+    # It has measured since, and is in error for another reason
+    daemon.states = {broken.id: ERROR | {"last_measured_at": "2999-01-01T00:00:00+00:00"}}
+    assert not says_so()
+    daemon.states = {broken.id: ERROR | {"last_measured_at": "2020-01-01T00:00:00+00:00"}}
+    assert says_so()
+    # Its settings were saved since
+    client.devices.update(broken.id, name="Mended")
+    assert not says_so()
+    search()
+    assert says_so()
+    # And it was long ago
+    monkeypatch.setattr(hardware, "SAYS_SO_FOR", -1.0)
+    assert not says_so()
+
+
+@linux
+def test_an_address_thats_hidden_is_nobodys(client, daemon, four_buses):  # noqa: F811
+    board = client.devices.add("input", "atlas_ph", name="By USB")
+    serial = {"connection": "uart", "uart": {"device": "/dev/ttyUSB0", "baud": 9600}}
+    hidden = {"i2c": {"bus": 1, "address": "0x63", "path": None}}
+    client.devices.update(board.id, options=board.options | hidden | serial, enabled=True)
+    daemon.states = {board.id: ERROR}
+    plays(daemon, bus1={"found": ["0x63"]})
+    page = client.get("/system")
+    text = client.post("/system/i2c", data={"csrf": token(page)}, headers=HTMX).text
+    assert "By USB" not in text and "0 set up" in text and "1 found" in text and "<code>0x63</code>" in text
+    # By I2C it's the board's
+    client.devices.update(board.id, options=board.options | hidden)
+    text = client.get("/system/i2c", headers=HTMX).text
+    assert "By USB" in text and "1 set up" in text and "0 found" in text
 
 
 @linux

@@ -670,6 +670,14 @@ def follows_a_method(options: Sequence[Mapping[str, Any]], values: Mapping[str, 
     )
 
 
+def chosen(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], option_type: str) -> list[Any]:
+    """What the options of a type are set to, also those in a group_list. Not one that's hidden: its value is
+    only kept for when it's shown again."""
+    return [
+        value for _, option, value, shown in _walk(options, values) if option["type"] == option_type and value and shown
+    ]
+
+
 def _walk(
     options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], prefix: str = "", shown: bool = True
 ) -> Iterator[tuple[str, Mapping[str, Any], Any, bool]]:

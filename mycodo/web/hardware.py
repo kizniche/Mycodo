@@ -7,7 +7,7 @@ import shutil
 import socket
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from mycodo.hardware.i2c import buses, for_hdmi, identity, what
 from mycodo.registry import LoadedModule
+from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 from mycodo.web.devices import KINDS, Row, Site, plain, row_of
@@ -26,6 +27,8 @@ ROOT = Path("/")
 SUGGESTED_OF = 16
 # A search of all buses ends after this, in seconds: one whose line is held takes a while to say so
 SEARCH_TIME = 25.0
+# For this long a search says which devices don't answer, in seconds: later, that may be over
+SAYS_SO_FOR = 600.0
 PATHS = {kind.key: kind.path for kind in KINDS}
 
 
@@ -33,20 +36,9 @@ def page_of(device: DeviceInfo) -> str:
     return f"/{PATHS.get(device.kind, 'inputs')}/{device.id}"
 
 
-def _chosen(module: LoadedModule | None, device: DeviceInfo, wanted: str) -> Iterator[Any]:
-    """What a device's options of a type are set to, also those in a list of groups."""
-
-    def within(options: Iterable[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[Any]:
-        for option in options:
-            value = values.get(option["id"])
-            if option["type"] == wanted and value:
-                yield value
-            elif option["type"] == "group_list":
-                for item in value or []:
-                    yield from within(option["options"], item)
-
-    if module is not None:
-        yield from within(module.options, device.options)
+def _chosen(module: LoadedModule | None, device: DeviceInfo, wanted: str) -> list[Any]:
+    """What a device's options of a type are set to."""
+    return option_tools.chosen(module.options, device.options, wanted) if module is not None else []
 
 
 # ---- Pins ----
@@ -281,7 +273,7 @@ class BusesView:
     # Devices whose bus isn't on this computer now
     lost: list[Line]
     searched_at: str
-    in_use: int
+    set_up: int
     wrong: int
     found: int
     problem: str = ""
@@ -412,7 +404,7 @@ class Search:
             empty=[bus.number for bus in every if bus.problem == "" and not bus.says],
             lost=lost,
             searched_at=self._at,
-            in_use=len(rows),
+            set_up=len(rows),
             wrong=sum(1 for line in rows if line.row is not None and line.row.state == "error"),
             found=sum(1 for line in lines if line.row is None and not line.driver),
             problem=self._problem,
@@ -426,6 +418,16 @@ class Search:
             if answer := self._answers.get(path):
                 found |= answer.found | set(answer.drivers)
         return frozenset(found)
+
+    def _is_newest(self, device: DeviceInfo, status: Mapping[str, Any] | None) -> bool:
+        """Whether the search is the last that's known of whether a device answers: it wasn't long ago, and the
+        device has neither measured nor been changed since."""
+        if not self._at:
+            return False
+        searched, measured = datetime.fromisoformat(self._at), (status or {}).get("last_measured_at")
+        if (datetime.now(UTC) - searched).total_seconds() > SAYS_SO_FOR or device.updated_at > searched:
+            return False
+        return not measured or datetime.fromisoformat(measured) < searched
 
     def _lines(
         self,
@@ -445,7 +447,8 @@ class Search:
             for device in devices:
                 module = site.registry.find(device.kind, device.module)
                 row = row_of(device, module, states.get(device.id), [], [])
-                lines.append(Line(_address(address), row, page_of(device), answers))
+                since = answers if self._is_newest(device, states.get(device.id)) else None
+                lines.append(Line(_address(address), row, page_of(device), since))
         if asked is not None:
             for address, driver in asked.drivers.items():
                 # A multiplexer's own line is the heading of its channels

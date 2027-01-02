@@ -25,7 +25,7 @@
   </div>
   {% endfor %}
 {% endmacro %}
-<p class="muted small">{{ _("%(count)s in use", count=i2c.in_use) }}{% if i2c.wrong %}, <span class="bad-text">{{ _("%(count)s in error", count=i2c.wrong) }}</span>{% endif %}.
+<p class="muted small">{{ _("%(count)s set up", count=i2c.set_up) }}{% if i2c.wrong %}, <span class="bad-text">{{ _("%(count)s in error", count=i2c.wrong) }}</span>{% endif %}.
   {%- if i2c.searched_at %} {{ _("%(count)s found that aren't set up.", count=i2c.found) if i2c.found != 1 else _("1 found that isn't set up.") }}{% else %} {{ _("Not searched yet for anything else.") }}{% endif %}</p>
 {% if i2c.problem %}<p class="error" role="alert">{{ i2c.problem }}</p>{% endif %}
 {% for bus in i2c.shown %}
