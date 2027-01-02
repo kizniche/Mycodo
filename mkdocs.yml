@@ -80,6 +80,7 @@ nav:
     - Kinds of measurement and units: reference/units.md
     - All Inputs:
       - reference/inputs/ads1115.md
+      - reference/inputs/analog_ph_ec.md
       - reference/inputs/atlas_co2.md
       - reference/inputs/atlas_rgb.md
       - reference/inputs/atlas_do.md

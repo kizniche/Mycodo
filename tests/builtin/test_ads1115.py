@@ -17,6 +17,7 @@ def an_adc(pins, recorded=(0, 1, 2, 3), **options):
     def write_register(register, data):
         assert register == 0x01
         told.append(bytes(data).hex())
+        adc.registers[0x01] = bytes(data)
         pin = (data[0] >> 4 & 0b111) - 4
         adc.registers[0x00] = pins[pin].pop(0).to_bytes(2, "big", signed=True)
 
@@ -73,6 +74,24 @@ def test_an_adc_that_isnt_there_or_never_finishes():
     with pytest.raises(ModuleError, match="nothing there"):
         create(ads1115.ADS1115, {}, context).setup()
     _, adc, module, _ = an_adc([[1]], recorded=[0])
-    adc.registers[0x01] = b"\x05\x83"
+    adc.write_register = lambda register, data: adc.registers.update({0x01: b"\x05\x83"})
     with pytest.raises(ModuleError, match="didn't finish"):
+        module.measure()
+
+
+def test_two_inputs_on_one_adc_dont_take_each_others_values():
+    _, adc, module, told = an_adc([[100, 300], [], [], []], recorded=[0], measurements_for_average=1)
+    ours, others = adc.write_register, [b"\xd3\x83"]
+
+    def write_register(register, data):
+        ours(register, data)
+        if others:
+            # The other one has it measure channel 1 before this one's is done
+            adc.registers.update({0x01: others.pop(), 0x00: b"\x7f\x00"})
+
+    adc.write_register = write_register
+    assert module.measure() == {0: pytest.approx(300 * 0.000125)} and len(told) == 2
+    others[:] = [b"\xd3\x83"] * 5
+    adc.write_register = lambda register, data: adc.registers.update({0x01: others.pop()})
+    with pytest.raises(ModuleError, match="kept busy"):
         module.measure()
