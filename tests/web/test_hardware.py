@@ -1,5 +1,6 @@
 """The System page's pins, I2C devices and computer."""
 
+import re
 import sys
 from html import unescape
 from types import SimpleNamespace
@@ -304,6 +305,15 @@ def test_an_address_thats_hidden_is_nobodys(client, daemon, four_buses):  # noqa
     assert "By USB" in text and "1 set up" in text and "0 found" in text
 
 
+def test_the_page_is_one_column_of_sections(client, daemon):  # noqa: F811
+    gauge(client, "Room", "0x48")
+    daemon.pin_list = pin_list()
+    page = client.get("/system").text
+    sections = [unescape(name) for name in re.findall(r'^ *<section class="card"[^>]*>\s*<h2>(.*?)</h2>', page, re.M)]
+    rest = ["Updates", "Title of the browser tab", "Anonymous statistics", "This installation"]
+    assert sections == ["Daemon", "Pins", "I2C devices", "Computer", *rest]
+
+
 @linux
 def test_who_may_search(client, daemon, four_buses):  # noqa: F811
     plays(daemon)
@@ -331,7 +341,11 @@ def test_the_computer(client, daemon, system, tmp_path):  # noqa: F811
 
     # What isn't there isn't shown
     bare = client.get("/system/computer", headers=HTMX).text
-    assert "Free space for data" in bare and "Memory" not in bare and "Power supply" not in bare
+    assert (
+        re.search(r"<dt>Storage</dt><dd>[\d.]+ of [\d.]+ GB in use<", bare)
+        and "Memory" not in bare
+        and "Power supply" not in bare
+    )
     put("proc/device-tree/model", "Raspberry Pi 4 Model B Rev 1.4\0")
     put("proc/meminfo", "MemTotal:        3881656 kB\nMemFree: 1 kB\nMemAvailable:    2976360 kB\n")
     put("proc/uptime", "259560.33 1000000.00\n")

@@ -513,11 +513,7 @@ details.copy-day[open] { flex-basis: 100%; }
 .notice[hidden] { display: none; }
 .apart { margin: var(--gap) 0; }
 
-/* The System page: the board's pins beside the I2C devices and the computer */
-.hardware { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); align-items: start; }
-.hardware.one, .hardware > .stack:only-child { grid-column: 1 / -1; }
-.hardware .stack { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
-.hardware h2 { margin-top: 0; }
+/* The System page: the board's pins */
 .pin-board { max-width: 640px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 0; }
 .pin-row { display: grid; grid-template-columns: minmax(0, 1fr) 24px 24px minmax(0, 1fr); gap: 2px; height: 26px; align-items: center; }
 .pin-row:hover { background: var(--menu-hover); }
@@ -543,14 +539,13 @@ details.copy-day[open] { flex-basis: 100%; }
 .pin-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: .84rem; color: var(--muted); }
 .pin-key span { display: inline-flex; gap: 5px; align-items: center; }
 .pin-key .pin { width: 14px; height: 14px; }
-.i2c-bus { border-top: 1px solid var(--line); padding: 6px 0; }
+.i2c-bus { max-width: 640px; border-top: 1px solid var(--line); padding: 6px 0; }
 .i2c-bus h3 { margin: 0 0 4px; font-size: .95rem; } .i2c-bus h3 small { font-weight: 400; color: var(--muted); }
 .i2c-bus > summary { cursor: pointer; color: var(--muted); } .i2c-bus ul { margin: 4px 0; }
 .i2c-line { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 2px 0; }
 .i2c-line code { font-family: var(--mono); font-size: .86rem; }
 .i2c-line small { display: block; color: var(--muted); } .i2c-line small.bad-text { color: var(--bad); }
 .i2c-under { margin-left: 14px; } .i2c-under p { margin: 4px 0 0; }
-@media (max-width: 1000px) { .hardware { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) {
   .pin-half { padding: 0 4px; gap: 5px; font-size: .86rem; }
   .pin-name { font-size: .78rem; }

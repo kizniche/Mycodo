@@ -29,6 +29,6 @@ Buses without anything on them are combined into a single line, which you can op
 
 ## Computer
 
-The model, temperature, memory and disk space, how long the computer has been on, and its address in your network.
+The model, temperature, memory and storage in use, how long the computer has been on, and its address in your network.
 
 On a Raspberry Pi, **Power supply** says whether the voltage is high enough at the moment. If it's too weak, the computer slows down, and it can restart or damage its SD card. That's often the cause of problems that seem to have no explanation. Use a better power supply, a shorter cable, or a powered hub for your USB devices.
