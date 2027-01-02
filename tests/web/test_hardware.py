@@ -306,6 +306,7 @@ def test_an_address_thats_hidden_is_nobodys(client, daemon, four_buses):  # noqa
 
 
 def test_the_page_is_one_column_of_sections(client, daemon):  # noqa: F811
+    gauge(client, "Room", "0x48")
     daemon.pin_list = pin_list()
     page = client.get("/system").text
     sections = [unescape(name) for name in re.findall(r'^ *<section class="card"[^>]*>\s*<h2>(.*?)</h2>', page, re.M)]
