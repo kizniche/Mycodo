@@ -3536,6 +3536,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../system/computer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The computer, its pins and its I2C devices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../system/updating/" class="md-nav__link">
         
   
@@ -3940,7 +3968,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="when-it-doesnt-work">When it doesn't work<a class="headerlink" href="#when-it-doesnt-work" title="Permanent link">&para;</a></h2>
 <p>If the state is <strong>Error</strong>, the line beside it gives the reason. With an I2C sensor, it's usually one of these:</p>
 <ul>
-<li><strong>Nothing answers at the address.</strong> A wire is loose or two are swapped, or the sensor uses a different address than the one selected. <strong>See what answers</strong> will tell you which: if the sensor appears at another address, select that one, and if nothing appears at all, check the wiring.</li>
+<li><strong>Nothing answers at the address.</strong> A wire is loose or two are swapped, or the sensor uses a different address than the one selected. <strong>See what answers</strong> will tell you which: if the sensor appears at another address, select that one, and if nothing appears at all, check the wiring. The <strong>System</strong> page <a href="../../system/computer/#i2c-devices">searches all buses at once</a>.</li>
 <li><strong>There's no I2C bus.</strong> I2C hasn't been enabled yet. Do the first step above, then restart the computer.</li>
 </ul>
 <p>You don't have to reactivate the Input after correcting the problem. It tries again at every period, and the error clears with the first measurement that succeeds.</p>
