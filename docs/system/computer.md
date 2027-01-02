@@ -6,10 +6,10 @@ The **System** page shows what's connected to the computer Mycodo runs on and ho
 
 If Mycodo runs on a [board it knows](../reference/boards.md), such as a Raspberry Pi, its 40 pins are shown in the same arrangement as on the board. Pin 1 is the square one at the top left. Each pin has the name Mycodo uses for it, and what it's used for:
 
-- **A device of yours**, with its name, which opens its page. An Output also shows whether it's on or off, or its duty cycle, and an Input whether the pin is high or low at the moment.
-- **A device that isn't active.** The pin is free right now, but it's needed again once the device is activated, so choose another one for whatever you're about to connect.
-- **A bus**, such as I2C, SPI, 1-Wire or a serial port. It only appears while the bus is turned on. The pins of a bus that's turned off can be used like any other.
-- **The system**, which Mycodo doesn't offer you.
+- A device of yours, with its name, which opens its page. An Output also shows whether it's on or off, or its duty cycle, and an Input whether the pin is high or low at the moment.
+- A device that isn't active. The pin is free right now, but it's needed again once the device is activated, so choose another one for whatever you're about to connect.
+- A bus, such as I2C, SPI, 1-Wire or a serial port. It only appears while the bus is turned on. The pins of a bus that's turned off can be used like any other.
+- The system, which Mycodo doesn't offer you.
 
 The rest are free, and show their other use, if they have one, and whether they're high or low. Mycodo only reads this, so an open page has no effect on your outputs. It comes from `pinctrl`, a command of Raspberry Pi OS that older versions don't have. Without it, the pins are shown without high and low, and without the buses.
 

@@ -206,7 +206,7 @@ def test_searching_shows_what_matters_and_the_empty_buses_in_one_line(client, da
     daemon.states = {well.id: RUNNING, broken.id: ERROR, tent.id: RUNNING, gone.id: ERROR}
     # Before a search: Mycodo's own devices, without a word on whether they answer
     page = client.get("/system")
-    assert "4 set up" in page.text and "Not searched yet" in page.text and "doesn't answer" not in page.text
+    assert "4 set up" in page.text and "Not searched yet" in page.text and "Doesn't answer" not in page.text
     assert "On a bus this computer doesn't have now" in page.text and "Unplugged" in page.text
     plays(
         daemon,
@@ -229,7 +229,7 @@ def test_searching_shows_what_matters_and_the_empty_buses_in_one_line(client, da
     assert 'href="/inputs/add?q=SCD4' in text and 'href="/inputs/add?q=SHT3' in text
     # A module that takes every address isn't a guess
     assert "Atlas" not in text
-    assert text.count("doesn't answer") == 1 and "rtc-ds1307" in text and "pca954x" not in text
+    assert text.count("Doesn't answer") == 1 and "rtc-ds1307" in text and "pca954x" not in text
     assert "Multiplexer at 0x70: 1 of its 2 channels has something" in text or "1 of its 2 channels have" in text
     assert "Nothing found on 2 buses: 5, 7" in text and "Bus 20: an HDMI port's own bus" in text
     # It's kept, and the timer's part is without the list of buses
@@ -250,7 +250,7 @@ def test_a_search_that_doesnt_go_well(client, daemon, four_buses):  # noqa: F811
     text = client.post("/system/i2c", data={"csrf": token(page)}, headers=HTMX).text
     # The others are searched all the same. What didn't respond says nothing of a device on it
     assert daemon.searched == [1, 4, 5, 7] and "didn't respond in time" in text.replace("&#39;", "'")
-    assert "held low" in text and "doesn't answer" not in text and "Nothing found on 2 buses:" in text
+    assert "held low" in text and "Doesn't answer" not in text and "Nothing found on 2 buses:" in text
     # The daemon is down: what was found before stays, with why there's nothing newer
     daemon.up = False
     daemon.bus = Daemon.bus.__get__(daemon)
@@ -265,7 +265,7 @@ def test_a_search_says_nothing_of_what_came_later(client, daemon, four_buses, mo
     plays(daemon)
 
     def says_so():
-        return "doesn't answer" in client.get("/system").text
+        return "Doesn't answer" in client.get("/system").text
 
     def search():
         client.post("/system/i2c", data={"csrf": token(client.get("/system"))})

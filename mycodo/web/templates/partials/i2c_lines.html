@@ -4,7 +4,7 @@
   <code>{{ line.address }}</code>
   {% if line.row %}
   <span><a href="{{ line.link }}">{{ line.row.device.name }}</a>{% if line.channel %}<small>{{ _("channel %(number)s", number=line.channel) }}</small>{% endif %}{% if line.row.message %}<small class="bad-text">{{ line.row.message }}</small>{% endif %}</span>
-  <span>{% if line.row.state in ("error", "unknown") and line.answers == False %}<span class="tag error">{{ _("doesn't answer") }}</span>{% else %}{% with row = line.row %}{% include "partials/state_tag.html" %}{% endwith %}{% endif %}</span>
+  <span>{% if line.row.state in ("error", "unknown") and line.answers == False %}<span class="tag error">{{ _("Doesn't answer") }}</span>{% else %}{% with row = line.row %}{% include "partials/state_tag.html" %}{% endwith %}{% endif %}</span>
   {% elif line.driver %}
   <span>{{ _("The system's") }}<small>{% if line.channel %}{{ _("channel %(number)s", number=line.channel) }} · {% endif %}{{ _("its driver %(driver)s has it", driver=line.driver) }}</small></span>
   {% else %}
