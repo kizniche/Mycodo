@@ -24,12 +24,12 @@ def doser(registry, devices, write_module):
     return cls, device
 
 
-def made(devices, probe, **options):
+def made(devices, probe, period=0.3, **options):
     """What it measures is a temperature here: it goes by any number."""
     # On a slow computer more doses can be given than a test waits for: it isn't stopped after some
     options = {"ph_measurement": temperature(probe), "effect_doses": 0} | options
     device = devices.add("function", "regulate_ph_ec", options=options)
-    return devices.update(device.id, period=0.3, enabled=True)
+    return devices.update(device.id, period=period, enabled=True)
 
 
 async def dosed(daemon, devices, device, channel):
@@ -47,10 +47,19 @@ async def test_it_can_be_added_before_anything_is_chosen(devices, builtin):
 async def test_a_relay_is_on_for_one_dose_at_a_time(daemon, devices, valves, builtin, probe, air):
     relay = add(devices, "Pumps").channels[0]
     air(6.5)
-    device = made(devices, probe, ph_lower_output=on(relay), ph_lower_seconds=0.1)
+    # Long enough that the relay is seen to be off in between, also on a slow computer
+    device = made(devices, probe, period=1.5, ph_lower_output=on(relay), ph_lower_seconds=0.1)
     await daemon.start()
     await goes_to(daemon, relay, "on")
     await goes_to(daemon, relay, "off")
+
+    def switched():
+        calls = [call[1] for call in valves.calls if call[0] == 0]
+        # Without the "off" that it starts with
+        return calls[calls.index("on") :]
+
+    await eventually(lambda: len(switched()) >= 4)
+    assert switched()[:4] == ["on", "off", "on", "off"]
     await shows(daemon, device, "pH 6.5 °C (in range from 5.5 to 6.2 °C)", " doses since")
     air(6.0)
     await shows(daemon, device, "pH 6 °C")
