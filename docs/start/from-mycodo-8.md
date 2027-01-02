@@ -68,7 +68,7 @@ This is the part to read before you install it, because something you rely on ma
 - __Python code__ that you enter on a page, in a Conditional, an Input, an Output, or a widget. For now, it has to be [a module](../develop/modules.md). Widgets of your own aren't possible yet.
 - __Shell commands__, as an Input, an Output, or an Action.
 - __Most Actions__, such as calling a webhook, publishing by MQTT, sending a photo by email, and restarting the computer. These are [the ones there are](../functions/actions.md).
-- __Many Functions__, such as PID Autotune, the regulation of pH and electrical conductivity, and those that calculate with several measurements.
+- __Many Functions__, such as PID Autotune and those that calculate with several measurements.
 - __Cameras, notes, and displays__ that are connected to the computer.
 - __Backup and restore.__ The settings are copied before an update, but you can't make a backup yourself on a page, or restore one on another computer.
 - __Exporting measurements__ as a file.

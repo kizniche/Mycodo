@@ -95,7 +95,8 @@ _UNITS: tuple[tuple[str, str, str, str | None, int | str | Fraction, int | str |
     ("rpm", "Revolutions per minute", "rpm", None, 1, 0),
     ("counts_per_minute", "Counts per minute", "cpm", None, 1, 0),
     ("microsievert_per_hour", "Microsieverts per hour", "µSv/h", None, 1, 0),
-    ("microsiemens_per_centimeter", "Microsiemens per centimeter", "µS/cm", None, 1, 0),
+    ("microsiemens_per_centimeter", "Microsiemens per centimeter", "µS/cm", "conductivity", 1, 0),
+    ("millisiemens_per_centimeter", "Millisiemens per centimeter", "mS/cm", "conductivity", 1000, 0),
     ("microtesla", "Microtesla", "µT", None, 1, 0),
     ("milligram_per_liter", "Milligrams per liter", "mg/L", None, 1, 0),
     ("microgram_per_cubic_meter", "Micrograms per cubic meter", "µg/m³", None, 1, 0),
@@ -123,6 +124,12 @@ _DIMENSIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("current", "Current", "ampere", ("ampere", "milliampere")),
     ("volume", "Volume", "liter", ("liter", "milliliter")),
     ("mass", "Mass", "kilogram", ("kilogram", "gram")),
+    (
+        "conductivity",
+        "Conductivity",
+        "microsiemens_per_centimeter",
+        ("microsiemens_per_centimeter", "millisiemens_per_centimeter"),
+    ),
     ("flow", "Volume flow", "liter_per_second", ("liter_per_second", "liter_per_minute", "liter_per_hour")),
 )
 
@@ -168,7 +175,7 @@ _KINDS: tuple[Kind, ...] = (
     _kind("duration_time", "Duration", "duration", "second", "minute", "hour", "day"),
     _kind("duty_cycle", "Duty cycle", "percentage"),
     _kind("edge", "GPIO edge", None, "bool"),
-    _kind("electrical_conductivity", "Electrical conductivity", None, "microsiemens_per_centimeter"),
+    _kind("electrical_conductivity", "Electrical conductivity", "conductivity"),
     _kind("electrical_current", "Electrical current", "current"),
     _kind("electrical_potential", "Electrical potential", "voltage"),
     _kind("energy", "Energy", None, "kilowatt_hour"),

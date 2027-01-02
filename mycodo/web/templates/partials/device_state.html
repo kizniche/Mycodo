@@ -14,8 +14,9 @@
 {# An Output's channels have a card of their own #}
 {% if kind.key != "output" %}
 <dl class="facts values-list">
-  {# One that never ran has nothing to show yet: what it records is in the table of its measurements #}
-  {% for value in row.values if value.measurement.enabled and (value.text or row.state != "inactive") %}
+  {# One that never ran has nothing to show yet: what it records is in the table of its measurements. Nor is it a
+     fault that a Function hasn't recorded something, such as the doses of a pump that it doesn't have #}
+  {% for value in row.values if value.measurement.enabled and (value.text or (kind.key == "input" and row.state != "inactive")) %}
   <dt>{{ value.name }}</dt>
   <dd{% if value.old %} class="old"{% endif %}>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %} <time class="muted small" datetime="{{ value.time }}">{{ value.time|clock }}</time>{% else %}<span class="muted">{{ _("no value yet") }}</span>{% endif %}</dd>
   {% endfor %}

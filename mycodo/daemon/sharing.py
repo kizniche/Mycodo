@@ -445,7 +445,10 @@ class Sharing:
         share = self._shares.get(channel_id)
         if share is None:
             found = self._find(channel_id)
-            return About("amount", level=found is not None and not found[0].channels[found[1]].dose)
+            if found is None:
+                return About("amount")
+            channel = found[0].channels[found[1]]
+            return About("amount", level=not channel.dose, reports=channel.dose and channel.reported is not None)
         decision = share.demand.decide(_now())
         override = " and ".join(decision.by) or "a user" if decision.source == OVERRIDE else ""
         asked = share.demand.asked(function, _now()) is not None

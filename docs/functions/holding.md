@@ -93,7 +93,9 @@ This differs from **Hold**, which keeps the output at whatever the controller la
 
 ## Dosing pumps
 
-Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:
+Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. For a nutrient solution, there's a Function made for this: [Regulate pH and EC](dosing.md). It also notices when a bottle is empty.
+
+A PID can control a dosing pump too, but it will overdose unless it's configured for that:
 
 - Set **Ki** to 0. The integral part would keep adding acid to make up for errors that have already been corrected.
 - Set a **Period** long enough for each dose to mix before the next measurement is taken, such as 10 minutes.

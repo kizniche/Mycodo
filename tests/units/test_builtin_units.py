@@ -55,6 +55,8 @@ PINT = {
     "liter_per_second": "liter / second",
     "liter_per_minute": "liter / minute",
     "liter_per_hour": "liter / hour",
+    "microsiemens_per_centimeter": "microsiemens / centimeter",
+    "millisiemens_per_centimeter": "millisiemens / centimeter",
 }
 
 
