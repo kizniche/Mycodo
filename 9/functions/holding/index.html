@@ -18,7 +18,7 @@
         <link rel="prev" href="../">
       
       
-        <link rel="next" href="../rules/">
+        <link rel="next" href="../dosing/">
       
       
         
@@ -2253,6 +2253,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../dosing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Regulating pH and EC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../rules/" class="md-nav__link">
         
   
@@ -2289,10 +2317,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_5" >
         
           
-          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_5" id="__nav_5_5_label" tabindex="0">
             
   
   
@@ -2310,8 +2338,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_4">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2420,6 +2448,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     PID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/functions/regulate_ph_ec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Regulate pH and Electrical Conductivity
   
 
     
@@ -2568,10 +2624,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_6" >
         
           
-          <label class="md-nav__link" for="__nav_5_5" id="__nav_5_5_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_6" id="__nav_5_6_label" tabindex="0">
             
   
   
@@ -2589,8 +2645,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_5">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4031,7 +4087,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>If Mycodo is restarted, your setting stays, unless it was off for more than 10 minutes. After that nobody knows whether it's still what you want, and the controller regulates again.</p>
 <p>This differs from <strong>Hold</strong>, which keeps the output at whatever the controller last gave, and from <strong>Pause</strong>, which lets go of the output altogether. None of the three stops a program that the controller follows: <a href="../../methods/running/#stopping-the-program-or-one-heater">that's done in Run a Program</a>.</p>
 <h2 id="dosing-pumps">Dosing pumps<a class="headerlink" href="#dosing-pumps" title="Permanent link">&para;</a></h2>
-<p>Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:</p>
+<p>Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. For a nutrient solution, there's a Function made for this: <a href="../dosing/">Regulate pH and EC</a>. It also notices when a bottle is empty.</p>
+<p>A PID can control a dosing pump too, but it will overdose unless it's configured for that:</p>
 <ul>
 <li>Set <strong>Ki</strong> to 0. The integral part would keep adding acid to make up for errors that have already been corrected.</li>
 <li>Set a <strong>Period</strong> long enough for each dose to mix before the next measurement is taken, such as 10 minutes.</li>
@@ -4091,13 +4148,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="../rules/" class="md-footer__link md-footer__link--next" aria-label="Next: Rules">
+          <a href="../dosing/" class="md-footer__link md-footer__link--next" aria-label="Next: Regulating pH and EC">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Rules
+                Regulating pH and EC
               </div>
             </div>
             <div class="md-footer__button md-icon">

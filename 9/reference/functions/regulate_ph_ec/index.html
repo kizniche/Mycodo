@@ -1,0 +1,5055 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The manual of Mycodo 9">
+      
+      
+        <meta name="author" content="Kyle T. Gabriel">
+      
+      
+        <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/reference/functions/regulate_ph_ec/">
+      
+      
+        <link rel="prev" href="../pid/">
+      
+      
+        <link rel="next" href="../rule/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Regulate pH and Electrical Conductivity - Mycodo</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#regulate-ph-and-electrical-conductivity" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            
+<strong>Mycodo 9 isn't released yet.</strong> This manual is written as it's being built, and both still change.
+The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycodo 8</a>.
+
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="Mycodo" class="md-header__button md-logo" aria-label="Mycodo" data-md-component="logo">
+      
+  <img src="../../../images/favicon.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Mycodo
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Regulate pH and Electrical Conductivity
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="teal"  aria-label="Switch to dark"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="teal"  aria-label="Switch to light"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/kizniche/Mycodo" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    kizniche/Mycodo
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="Mycodo" class="md-nav__button md-logo" aria-label="Mycodo" data-md-component="logo">
+      
+  <img src="../../../images/favicon.png" alt="logo">
+
+    </a>
+    Mycodo
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/kizniche/Mycodo" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    kizniche/Mycodo
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What Mycodo is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/from-mycodo-8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coming from Mycodo 8
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install Mycodo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/pages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The pages of Mycodo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/first-sensor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first sensor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/first-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/first-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../start/parts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the parts work together
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inputs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Inputs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../inputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About Inputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../inputs/measurements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurements and units
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kinds of measurement and units
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    All Inputs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    All Inputs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/ads1115/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADS1115
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_co2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas CO2 (Carbon Dioxide Gas)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_rgb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas Color
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas DO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_ec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas EC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_flow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas Flow Meter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_humidity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas Humidity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_o2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas O2 (Oxygen Gas)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_orp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas ORP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_ph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas pH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_pressure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas Pressure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/atlas_pt1000/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Atlas PT-1000
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/system_cpu_load/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU load
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/system_temperature/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU temperature
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/system_disk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk space
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/ds18b20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DS18B20
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/fan_speed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fan speed
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/pulse_counter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO pin: pulses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/gpio_switch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO pin: switch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/htu21d/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTU21D
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/system_memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/mqtt_subscribe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MQTT: values from topics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/raspberry_pi_power/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raspberry Pi: power supply
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/scd4x/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCD4x (40, 41)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/sht3x/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHT3x (30, 31, 35)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/ttn_storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Things Network: values of a device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/tmp006/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TMP006
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../inputs/system_uptime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uptime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Outputs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About Outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../outputs/control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who decides about an output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    All Outputs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    All Outputs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/gpio_on_off/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO pin: on and off
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/gpio_pwm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPIO pin: PWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/kasa_plug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kasa plug
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/kasa_strip_2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kasa strip with 2 outlets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/kasa_strip_3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kasa strip with 3 outlets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/kasa_strip_6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kasa strip with 6 outlets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/linked_outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linked outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/mqtt_value/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MQTT: a value
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/mqtt_duty_cycle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MQTT: duty cycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/mqtt_on_off/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MQTT: on and off
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../outputs/pump_atlas_ezo_pmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Peristaltic Pump: Atlas Scientific
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Functions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Functions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../functions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About Functions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../functions/holding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holding a setpoint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../functions/dosing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Regulating pH and EC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../functions/rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5_5" id="__nav_5_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    All Functions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    All Functions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../at_time/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    At Set Times
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bang_bang/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bang-Bang Control
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../follow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Follow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Regulate pH and Electrical Conductivity
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Regulate pH and Electrical Conductivity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-often-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How often it runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pH
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EC
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-something-is-wrong" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When something is wrong
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#its-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Its Actions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dose-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dose Again
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pause" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pause
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#resume" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reset-totals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reset Totals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-over" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start over
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run_program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run_actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Actions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Timer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_6" id="__nav_5_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Actions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Actions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../functions/actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About Actions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/activate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Activate or deactivate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Log a line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/ramp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ramp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/command/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a command
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/message/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Send a message
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../actions/wait/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wait
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methods
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Methods
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/schedules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schedules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/waiting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Steps that wait for the measurement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/to-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Steps with something for you to do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../methods/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    While a program runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blueprints
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Blueprints
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../blueprints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../blueprints/all-grain-brewing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    All-Grain Brewing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../blueprints/keep-temperature/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keep a Temperature
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../blueprints/system-measurements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System Measurements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../blueprints/writing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboards
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Dashboards
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../dashboards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About dashboards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../dashboards/widgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Widgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Notifications
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    System
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../system/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Starting, stopping and failing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../system/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../system/statistics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Anonymous statistics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mycodo-admin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The mycodo-admin command
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../boards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Boards and their pins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modules and the API
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modules and the API
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../develop/modules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modules, and where their code runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-often-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How often it runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What it records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pH
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EC
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-something-is-wrong" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When something is wrong
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#its-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Its Actions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dose-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dose Again
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pause" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pause
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#resume" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reset-totals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reset Totals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-over" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start over
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="regulate-ph-and-electrical-conductivity">Regulate pH and Electrical Conductivity<a class="headerlink" href="#regulate-ph-and-electrical-conductivity" title="Permanent link">&para;</a></h1>
+<p><a href="../../../functions/#all-functions">← All Functions</a></p>
+<p>Keeps a nutrient solution in range, as for hydroponics: acid and base for the pH, and up to four nutrients for the electrical conductivity (EC). It gives a small dose, waits for it to mix, and measures again.</p>
+<p>Every period it looks at the pH and the EC, and gives one dose when something is out of range. What comes first is a pH in the danger range. Then come the nutrients, since they change the pH too, and then the pH.</p>
+<p>To set it up: choose the measurements, the outputs of your pumps, and how much one dose is. An output is a relay that's on for some seconds, or a pump that gives a volume. Either of the two measurements can be left out, and so can any pump that you don't have.</p>
+<p>Begin with small doses. Two doses that are too small cost you ten minutes. Acid that's too much has to be corrected with base.</p>
+<p>The period has to be long enough for a dose to mix and for the sensors to see it. The next dose also waits for a measurement that was taken after the last one.</p>
+<p>When several doses change nothing, it stops giving that solution and runs the Actions for it: the bottle may be empty, or the sensor isn't in the water. Press Dose Again once you've found out.</p>
+<p>To empty a tube of air or to dose by hand, press Pause first. The pumps are yours then, until you resume it.</p>
+<h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
+<p>Every 5 minutes, unless you change its period. How long it waits from one dose to the next, so that it can mix.</p>
+<h2 id="what-it-records">What it records<a class="headerlink" href="#what-it-records" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th>Kind</th>
+<th>Given in</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Base</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Acid</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Nutrient A</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Nutrient B</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Nutrient C</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Nutrient D</td>
+<td>Volume</td>
+<td>mL</td>
+<td>Each dose of a pump that gives a volume.</td>
+</tr>
+<tr>
+<td>Base, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+<tr>
+<td>Acid, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+<tr>
+<td>Nutrient A, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+<tr>
+<td>Nutrient B, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+<tr>
+<td>Nutrient C, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+<tr>
+<td>Nutrient D, time</td>
+<td>Duration</td>
+<td>s</td>
+<td>Each dose of a pump that's on or off: for how long it was on.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
+<h3 id="ph">pH<a class="headerlink" href="#ph" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>pH Measurement</strong></td>
+<td>A measurement of another device</td>
+<td>Empty: the pH isn't regulated.</td>
+</tr>
+<tr>
+<td><strong>pH Max Age</strong></td>
+<td>Seconds. At least 1. At first 360</td>
+<td>Nothing is given by a measurement that's older than this. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>pH Setpoint from</strong></td>
+<td>• A number <em>(at first)</em><br>• A schedule<br>• A program<br>• Another measurement</td>
+<td><em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>pH Setpoint</strong> (needed)</td>
+<td>A value of the measurement, in its unit. At first 5.85</td>
+<td><em>Shown when "pH Setpoint from" is "A number".</em></td>
+</tr>
+<tr>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
+<td><em>Shown when "pH Setpoint from" is "A schedule".</em></td>
+</tr>
+<tr>
+<td><strong>Run by</strong> (needed)</td>
+<td>Another device</td>
+<td>The Run a Program Function with the program. It takes the program through its steps, and has the buttons to freeze it, to stop it and to go on. This then goes by the step that it's in. <em>Shown when "pH Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which of its programs</strong> (needed)</td>
+<td>A program</td>
+<td><em>Shown when "pH Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which value of the program</strong></td>
+<td>One of the program's values</td>
+<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "pH Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Where a step has none, go by the program's own value</strong></td>
+<td>Yes or no. At first no</td>
+<td><em>Shown when something is chosen under "Which value of the program".</em></td>
+</tr>
+<tr>
+<td><strong>Wait until the clock is right</strong></td>
+<td>Yes or no. At first yes</td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "pH Setpoint from" is "A schedule".</em></td>
+</tr>
+<tr>
+<td><strong>Measurement to follow</strong> (needed)</td>
+<td>A measurement of another device</td>
+<td><em>Shown when "pH Setpoint from" is "Another measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Offset</strong></td>
+<td>A difference, in the measurement's unit. At first 0</td>
+<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "pH Setpoint from" is "Another measurement" or "A schedule" or "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Maximum age</strong></td>
+<td>Seconds. At least 1. At first 120</td>
+<td>An older measurement isn't followed: there's no value then. <em>Shown when "pH Setpoint from" is "Another measurement".</em></td>
+</tr>
+<tr>
+<td><strong>pH Hysteresis</strong> (needed)</td>
+<td>A difference, in the measurement's unit. At least 0. At first 0.35</td>
+<td>How far it may be from the setpoint, above and below. With 5.85 and 0.35, nothing is given from 5.5 to 6.2. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>pH Danger Range: Low</strong></td>
+<td>A value of the measurement, in its unit. At first 5</td>
+<td>Below this, base is given before anything else. Empty: there's none. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>pH Danger Range: High</strong></td>
+<td>A value of the measurement, in its unit. At first 7</td>
+<td>Above this, acid is given before anything else. Empty: there's none. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Output: pH Dose Raise (Base)</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with the solution that raises the pH. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: pH Dose Raise (Base)" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: pH Dose Raise (Base)" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: pH Dose Raise (Base)" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: pH Dose Raise (Base)" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Output: pH Dose Lower (Acid)</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with the solution that lowers the pH. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: pH Dose Lower (Acid)" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: pH Dose Lower (Acid)" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: pH Dose Lower (Acid)" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: pH Dose Lower (Acid)" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+</tbody>
+</table>
+<h3 id="ec">EC<a class="headerlink" href="#ec" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>EC Measurement</strong></td>
+<td>A measurement of another device</td>
+<td>Empty: the EC isn't regulated.</td>
+</tr>
+<tr>
+<td><strong>EC Max Age</strong></td>
+<td>Seconds. At least 1. At first 360</td>
+<td>Nothing is given by a measurement that's older than this. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>EC Setpoint from</strong></td>
+<td>• A number <em>(at first)</em><br>• A schedule<br>• A program<br>• Another measurement</td>
+<td><em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>EC Setpoint</strong> (needed)</td>
+<td>A value of the measurement, in its unit</td>
+<td><em>Shown when "EC Setpoint from" is "A number".</em></td>
+</tr>
+<tr>
+<td><strong>Schedule</strong> (needed)</td>
+<td>A schedule</td>
+<td><em>Shown when "EC Setpoint from" is "A schedule".</em></td>
+</tr>
+<tr>
+<td><strong>Run by</strong> (needed)</td>
+<td>Another device</td>
+<td>The Run a Program Function with the program. It takes the program through its steps, and has the buttons to freeze it, to stop it and to go on. This then goes by the step that it's in. <em>Shown when "EC Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which of its programs</strong> (needed)</td>
+<td>A program</td>
+<td><em>Shown when "EC Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Which value of the program</strong></td>
+<td>One of the program's values</td>
+<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "EC Setpoint from" is "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Where a step has none, go by the program's own value</strong></td>
+<td>Yes or no. At first no</td>
+<td><em>Shown when something is chosen under "Which value of the program".</em></td>
+</tr>
+<tr>
+<td><strong>Wait until the clock is right</strong></td>
+<td>Yes or no. At first yes</td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "EC Setpoint from" is "A schedule".</em></td>
+</tr>
+<tr>
+<td><strong>Measurement to follow</strong> (needed)</td>
+<td>A measurement of another device</td>
+<td><em>Shown when "EC Setpoint from" is "Another measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Offset</strong></td>
+<td>A difference, in the measurement's unit. At first 0</td>
+<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "EC Setpoint from" is "Another measurement" or "A schedule" or "A program".</em></td>
+</tr>
+<tr>
+<td><strong>Maximum age</strong></td>
+<td>Seconds. At least 1. At first 120</td>
+<td>An older measurement isn't followed: there's no value then. <em>Shown when "EC Setpoint from" is "Another measurement".</em></td>
+</tr>
+<tr>
+<td><strong>EC Hysteresis</strong> (needed)</td>
+<td>A difference, in the measurement's unit. At least 0</td>
+<td>How far it may be from the setpoint, above and below. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Output: EC Dose Nutrient A</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with this nutrient. How much of each is given is their ratio. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: EC Dose Nutrient A" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: EC Dose Nutrient A" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient A" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient A" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Output: EC Dose Nutrient B</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with this nutrient. How much of each is given is their ratio. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: EC Dose Nutrient B" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: EC Dose Nutrient B" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient B" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient B" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Output: EC Dose Nutrient C</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with this nutrient. How much of each is given is their ratio. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: EC Dose Nutrient C" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: EC Dose Nutrient C" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient C" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient C" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Output: EC Dose Nutrient D</strong></td>
+<td>A channel of an Output</td>
+<td>The pump with this nutrient. How much of each is given is their ratio. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (s). At least 0. At first 2</td>
+<td>How long the pump is on for one dose. <em>Shown when the channel under "Output: EC Dose Nutrient D" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Amount</strong></td>
+<td>A number (mL). At least 0. At first 2</td>
+<td>How much one dose is. <em>Shown when the channel under "Output: EC Dose Nutrient D" is one for: an amount.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (s). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient D" is one for: on and off.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Most per Day</strong></td>
+<td>A number (mL). At least 0</td>
+<td>Not more than this within 24 hours, which begin with the first dose and then anew. Empty: no limit. <em>Shown when the channel under "Output: EC Dose Nutrient D" is one for: an amount.</em> <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Wait Between Nutrients</strong></td>
+<td>Seconds. At least 0. At first 30</td>
+<td>They're given one after the other, since some of them form a solid where they meet undiluted. This is how long it waits after each. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+</tbody>
+</table>
+<h3 id="when-something-is-wrong">When something is wrong<a class="headerlink" href="#when-something-is-wrong" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Stop After Doses Without Effect</strong></td>
+<td>A whole number. From 0 to 1000. At first 10</td>
+<td>After this many doses that changed too little together, the solution isn't given any more until you press Dose Again. 0: it's never stopped.</td>
+</tr>
+<tr>
+<td><strong>Smallest Effect on the pH</strong></td>
+<td>A difference, in the measurement's unit. At least 0. At first 0.1</td>
+<td>What those doses have to change together. Lower it, or allow more doses, for a large tank. <em>Shown when something is chosen under "pH Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Smallest Effect on the EC</strong></td>
+<td>A difference, in the measurement's unit. At least 0. At first 100</td>
+<td>The same for the nutrients. <em>Shown when something is chosen under "EC Measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Tell Again After</strong></td>
+<td>Seconds. At least 0. At first 43200</td>
+<td>The Actions run once when something goes wrong, and again after this long if it's still so. 0: only once.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="its-actions">Its Actions<a class="headerlink" href="#its-actions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>List</th>
+<th>When they run</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>When the pH is in the danger range</strong></td>
+<td>Such as a message to your phone.</td>
+</tr>
+<tr>
+<td><strong>When the EC is too high</strong></td>
+<td>No nutrient can lower it. Have a message sent, or open a valve for fresh water for some seconds.</td>
+</tr>
+<tr>
+<td><strong>When a measurement is missing</strong></td>
+<td>The pH or the EC has no value that's new enough, so nothing is given for it.</td>
+</tr>
+<tr>
+<td><strong>When a solution isn't given any more</strong></td>
+<td>Its doses changed nothing, or it's had the most per day.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
+<p>They're on its page while it's active.</p>
+<h3 id="dose-again">Dose Again<a class="headerlink" href="#dose-again" title="Permanent link">&para;</a></h3>
+<p>After it stopped giving a solution since the doses changed nothing.</p>
+<h3 id="pause">Pause<a class="headerlink" href="#pause" title="Permanent link">&para;</a></h3>
+<p>Gives nothing until it's resumed, also after a restart. The pumps are yours meanwhile.</p>
+<h3 id="resume">Resume<a class="headerlink" href="#resume" title="Permanent link">&para;</a></h3>
+<p>Goes on after Pause. It waits for a period first, so that what you gave by hand can mix.</p>
+<h3 id="reset-totals">Reset Totals<a class="headerlink" href="#reset-totals" title="Permanent link">&para;</a></h3>
+<p>Counts from 0 again, for instance with a new bottle.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Of</strong> (needed)</td>
+<td>• All of them <em>(at first)</em><br>• Base<br>• Acid<br>• Nutrient A<br>• Nutrient B<br>• Nutrient C<br>• Nutrient D</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="start-over">Start over<a class="headerlink" href="#start-over" title="Permanent link">&para;</a></h3>
+<p>Begins the method again from its start, as if this had been activated now.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Which</strong> (needed)</td>
+<td>• Schedule (ph_setpoint_method)<br>• Schedule (ec_setpoint_method)</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="in-the-api-and-in-files">In the API and in files<a class="headerlink" href="#in-the-api-and-in-files" title="Permanent link">&para;</a></h2>
+<p>Where it's named by its ID, such as in the API, a module or a <a href="../../../blueprints/writing/">Blueprint</a>, that's <code>regulate_ph_ec</code>.</p>
+<p>Its settings by their IDs:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ID</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pH Measurement</td>
+<td><code>ph_measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>pH Max Age</td>
+<td><code>ph_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>pH Setpoint from</td>
+<td><code>ph_setpoint_source</code></td>
+<td><code>number</code>, <code>schedule</code>, <code>program</code>, <code>measurement</code></td>
+</tr>
+<tr>
+<td>pH Setpoint</td>
+<td><code>ph_setpoint</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Schedule</td>
+<td><code>ph_setpoint_method</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Run by</td>
+<td><code>ph_setpoint_run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which of its programs</td>
+<td><code>ph_setpoint_program</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which value of the program</td>
+<td><code>ph_setpoint_value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Where a step has none, go by the program's own value</td>
+<td><code>ph_setpoint_or_own</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>ph_setpoint_wait_for_clock</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurement to follow</td>
+<td><code>ph_setpoint_measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Offset</td>
+<td><code>ph_setpoint_offset</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Maximum age</td>
+<td><code>ph_setpoint_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>pH Hysteresis</td>
+<td><code>ph_hysteresis</code></td>
+<td></td>
+</tr>
+<tr>
+<td>pH Danger Range: Low</td>
+<td><code>ph_danger_low</code></td>
+<td></td>
+</tr>
+<tr>
+<td>pH Danger Range: High</td>
+<td><code>ph_danger_high</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: pH Dose Raise (Base)</td>
+<td><code>ph_raise_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ph_raise_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ph_raise_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ph_raise_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ph_raise_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: pH Dose Lower (Acid)</td>
+<td><code>ph_lower_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ph_lower_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ph_lower_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ph_lower_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ph_lower_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>EC Measurement</td>
+<td><code>ec_measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>EC Max Age</td>
+<td><code>ec_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>EC Setpoint from</td>
+<td><code>ec_setpoint_source</code></td>
+<td><code>number</code>, <code>schedule</code>, <code>program</code>, <code>measurement</code></td>
+</tr>
+<tr>
+<td>EC Setpoint</td>
+<td><code>ec_setpoint</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Schedule</td>
+<td><code>ec_setpoint_method</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Run by</td>
+<td><code>ec_setpoint_run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which of its programs</td>
+<td><code>ec_setpoint_program</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Which value of the program</td>
+<td><code>ec_setpoint_value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Where a step has none, go by the program's own value</td>
+<td><code>ec_setpoint_or_own</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>ec_setpoint_wait_for_clock</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurement to follow</td>
+<td><code>ec_setpoint_measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Offset</td>
+<td><code>ec_setpoint_offset</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Maximum age</td>
+<td><code>ec_setpoint_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>EC Hysteresis</td>
+<td><code>ec_hysteresis</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: EC Dose Nutrient A</td>
+<td><code>ec_a_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_a_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_a_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_a_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_a_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: EC Dose Nutrient B</td>
+<td><code>ec_b_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_b_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_b_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_b_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_b_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: EC Dose Nutrient C</td>
+<td><code>ec_c_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_c_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_c_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_c_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_c_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output: EC Dose Nutrient D</td>
+<td><code>ec_d_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_d_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Amount</td>
+<td><code>ec_d_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_d_most_seconds</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per Day</td>
+<td><code>ec_d_most_volume</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait Between Nutrients</td>
+<td><code>ec_wait</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Stop After Doses Without Effect</td>
+<td><code>effect_doses</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Smallest Effect on the pH</td>
+<td><code>ph_effect</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Smallest Effect on the EC</td>
+<td><code>ec_effect</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Tell Again After</td>
+<td><code>tell_again</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../pid/" class="md-footer__link md-footer__link--prev" aria-label="Previous: PID">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                PID
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../rule/" class="md-footer__link md-footer__link--next" aria-label="Next: Rule">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Rule
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.footer", "navigation.top", "toc.follow", "content.code.copy"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
